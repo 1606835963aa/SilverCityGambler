@@ -1,0 +1,250 @@
+<div align="center">
+
+<img src="assets/logo.png" alt="Silver City Gambler Logo" width="152" />
+
+# Silver City Gambler · 白银城赌神
+
+**Open-source strategy engine, bilingual vision recognizer & sequential auto-progression desktop app**  
+**for *Scarlet Gambit* (红藤秘弈 · Balatro-like card minigame) in *Silver Palace* (《白银之城》)**
+
+<p>
+  <a href="README.md">简体中文</a> &nbsp;|&nbsp; <b>English</b>
+</p>
+
+<p>
+  <a href="https://github.com/1606835963aa/SilverCityGambler/releases/latest">
+    <img src="https://img.shields.io/github/v/release/1606835963aa/SilverCityGambler?style=flat-square&color=8E1C36&label=Download" alt="Latest Release" />
+  </a>
+  <a href="https://github.com/1606835963aa/SilverCityGambler/actions/workflows/ci.yml">
+    <img src="https://img.shields.io/github/actions/workflow/status/1606835963aa/SilverCityGambler/ci.yml?style=flat-square&label=CI" alt="CI Status" />
+  </a>
+  <a href="LICENSE">
+    <img src="https://img.shields.io/badge/License-AGPL--3.0-2F6FEB?style=flat-square" alt="License: AGPL-3.0" />
+  </a>
+  <img src="https://img.shields.io/badge/Windows-10%20%2F%2011-0078D6?style=flat-square" alt="Windows 10/11" />
+  <a href="#benchmarks">
+    <img src="https://img.shields.io/badge/Live%20Cleared-Red%20Rose%20I--VIII-1F883D?style=flat-square" alt="Live Verified Red Rose I-VIII" />
+  </a>
+</p>
+
+<p>
+  <a href="#quick-start">📥 Download</a> &nbsp;·&nbsp;
+  <a href="#highlights">✨ Highlights</a> &nbsp;·&nbsp;
+  <a href="#benchmarks">🏆 Benchmarks</a> &nbsp;·&nbsp;
+  <a href="#dev">🛠️ Build & Dev</a> &nbsp;·&nbsp;
+  <a href="README.md">🇨🇳 简体中文文档</a>
+</p>
+
+</div>
+
+---
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/images/preview_catalog_dark.webp" alt="Silver City Gambler Dark Mode Card Catalog" />
+      <br />
+      <sub><b>Dark Mode · Bilingual Card Catalog</b> (73 cards · 44 UID-free artworks)</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/images/preview_console_light.webp" alt="Silver City Gambler Light Mode Console" />
+      <br />
+      <sub><b>Light Mode · Control Console</b> (Auto I → VIII progression · Live hand & strategy overlay)</sub>
+    </td>
+  </tr>
+</table>
+
+> [!IMPORTANT]
+> - **Pure Vision · Zero Intrusion**: Built strictly on screen capture, local Windows WinRT OCR, and OS-level mouse input (`SendInput`). **No memory reading, DLL injection, packet interception, or anti-cheat bypass.**
+> - **Zero Stamina / Free Time Spend**: Hard-coded safety guard ensures the assistant **never clicks the stamina-consuming "Claim Reward" (Free Time) button** on settlement screens.
+> - **Unofficial & Risk Notice**: Licensed under [GNU AGPL-3.0](LICENSE) for computer vision & deckbuilder AI research. Not affiliated with *Silver Palace* or its developers. Automated input may violate online game terms of service — use at your own risk.
+
+---
+
+<a id="quick-start"></a>
+
+## 📥 30-Second Quick Start
+
+No Python installation required — download the standalone Windows desktop app:
+
+1. Download `SilverCityGambler-v1.0.0-win64.zip` from **[GitHub Releases](https://github.com/1606835963aa/SilverCityGambler/releases/latest)**.
+2. **Extract the entire ZIP** to any folder (both ASCII and CJK paths supported), then double-click **`SilverCityGambler.exe`** to open the native desktop app (no browser tab, no console window).
+3. Launch *Silver Palace* in any **16:9** window or fullscreen, open *Scarlet Gambit*, and press **`F9`** (or click **Start**) to begin.
+
+> [!TIP]
+> - **Administrator Elevation (Windows UIPI)**: If *Silver Palace* runs elevated, click **"Relaunch as Admin"** in the top bar so OS clicks are not blocked. Previewing, browsing the Card Catalog, and running offline simulations work without elevation.
+> - **Instant Failsafes**: **`F9`** Start/Stop · **`F12`** / **`Pause`** Emergency Stop · Flick mouse to **top-left `(0, 0)`** to abort · Alt-tabbing out pauses gently without stealing window focus.
+> - **Checksum Verification**: Because open-source builds are unsigned, Windows SmartScreen may warn on first launch. Verify via `SHA256SUMS.txt` on the release page or build directly from source below.
+
+---
+
+<a id="highlights"></a>
+
+## ✨ Highlights
+
+| Feature | What It Does |
+| :--- | :--- |
+| 🎯 **Auto Progression (I → VIII)** | Pixel-scans green clear checks `✓`, playable stages `○`, and lock icons `×`; automatically skips cleared difficulties and pushes sequentially until `8/8` clear, with retry-cap circuit breaking. |
+| 🧠 **Zero-UI Strategy Engine** | Exact top-to-bottom scoring simulator modeling Informant triggers, enchantments (Fear / Cunning / Joy / Fated), seals, and rule overrides; pairs a live deck tracker with Monte Carlo draw-EV discard search, 5-clue interest management, Fated-card unsellable protection, and drag-to-reorder positioning. |
+| 👁️ **Hybrid Vision & Bilingual OCR** | Pure-vision rank & 4-suit hand recognition (works natively across EN & ZH), backed by card artwork template matching and a persistent WinRT OCR worker (with 3D `TextAngle` correction) scaling seamlessly across 720p / 1080p / 2K / 4K (16:9). |
+| 🍎 **Apple-Inspired Native Desktop App** | Zero-build Edge WebView2 desktop shell with instant Light/Dark themes & EN/ZH UI switching; includes a live console, 73-card bilingual catalog, UID-free unknown-card review queue, offline benchmark sandbox, and an always-on-top Mini Pill. |
+
+---
+
+<a id="benchmarks"></a>
+
+## 🏆 Live Verification & Offline Benchmarks
+
+Verified end-to-end on live *Silver Palace* (`1920×1080`) with **Auto Sequential Progression** enabled, clearing **Red Rose Difficulties V → VI → VII → VIII** back-to-back (`4/8` → `8/8` auto-stop) with **`0` blocked inputs** and **`0` Free Time spent**:
+
+| Live Stage Cleared | Room Modifiers | Result | Final Round Live Score |
+| :--- | :--- | :---: | :---: |
+| **Red Rose · Difficulty V** | Round Table Parlor · 12 Rounds | **1st-Try Clear** | R12: `23,816 / 16,000` |
+| **Red Rose · Difficulty VI** | Velvet Alcove · 12 Rounds · Fated | **1st-Try Clear** | R12: `40,386` |
+| **Red Rose · Difficulty VII** | 14 Rounds · `-1` Discard | **1st-Try Clear** | R14: `42,476` |
+| **Red Rose · Difficulty VIII** | 14 Rounds · `-1` Discard · Fated | **Cleared on Auto-Retry #2** | R14: **`44,026 / 37,500`** → auto-stop at `8/8` |
+
+<details>
+<summary><b>📊 Expand: Full 6-Opponent Offline Benchmark (10 games each) & Data Honesty Note</b></summary>
+
+<br />
+
+> **Data Honesty Note**: Per-round score thresholds in `data/rules.json` are fully verified for Difficulties I–V (`thresholds_verified: true`). A few intermediate rounds in VI (R11–12), VII (R11–12), and VIII (R10–11) remain flagged `thresholds_verified: false` (live runs always prioritize real-time OCR targets). Opponents 02–06 (Alf through Gratia) are verified in the offline engine with pagination logic ready; community live feedback is welcome.
+
+Deterministic seeded benchmark across randomized decks and shops (`python -X utf8 tools/benchmark_sim.py`):
+
+| Opponent | Difficulty | Win Rate | Avg Peak Hand | Avg Ending Clues |
+| :--- | :--- | :---: | :---: | :---: |
+| 01 Red Rose (红蔷薇) | II (8 Rounds) | **100%** (10/10) | 9,531 | 46.8 |
+| 01 Red Rose (红蔷薇) | IV (12 Rounds) | **100%** (10/10) | 21,505 | 45.3 |
+| 01 Red Rose (红蔷薇) | VI (Fated) | **100%** (10/10) | 23,711 | 44.4 |
+| 01 Red Rose (红蔷薇) | VIII (`-1` Discard, 45% Fated) | **100%** (10/10) | 30,861 | 35.7 |
+| 02 Alf (6 Slots, 3 Plays) | VI | **90%** (9/10) | 23,851 | 23.0 |
+| 03 Lorraine (No Face Cards) | VI | **100%** (10/10) | 21,967 | 45.2 |
+| 04 Bentham (No Interest) | VI | **100%** (10/10) | 35,022 | 18.1 |
+| 05 Argos (10 Hand, 4 Slots) | VI | **100%** (10/10) | 25,386 | 42.5 |
+| 06 Gratia (2-Suit Deck) | VI | **100%** (10/10) | 22,148 | 43.2 |
+
+</details>
+
+---
+
+<a id="dev"></a>
+
+## 🛠️ Build from Source & Development
+
+<details>
+<summary><b>💻 Run from Source, Headless CLI & Build Portable Windows EXE</b></summary>
+
+<br />
+
+**Requirements**: Windows 10 / 11 + Python 3.10+ (uses built-in Windows WinRT OCR & Edge WebView2; no PyTorch or CUDA required).
+
+```powershell
+# 1. Clone & install lightweight dependencies
+git clone https://github.com/1606835963aa/SilverCityGambler.git
+cd SilverCityGambler
+pip install -r requirements.txt
+
+# 2. Launch native desktop app (or double-click launch_gui.bat)
+python -X utf8 -m scarlet_gambit.gui.app
+
+# 3. Headless CLI mode (auto-progress / read-only dry run)
+python -X utf8 -m scarlet_gambit.runner.assistant --locale auto --opponent red_rose --auto-shop --auto-progress
+python -X utf8 -m scarlet_gambit.runner.assistant --dry-run
+
+# 4. Build portable standalone Windows ZIP (outputs to dist/SilverCityGambler-v1.0.0-win64.zip)
+python -X utf8 tools/build_release.py --version v1.0.0
+```
+
+</details>
+
+<details>
+<summary><b>🧪 Unit Tests, Benchmarks & Privacy Hygiene Gate</b></summary>
+
+<br />
+
+Before opening a Pull Request, run all three checks:
+
+```powershell
+# 1. Deterministic offline test suite (engine + vision/FSM + GUI API + data/privacy contracts, 29 tests)
+python -X utf8 -m unittest discover -s tests -v
+
+# 2. Offline strategy win-rate benchmark
+python -X utf8 tools/benchmark_sim.py --difficulties II IV VI VIII --opponent red_rose --games 25
+
+# 3. Repo privacy & hygiene gate (scans working tree & publishable Git history for UIDs, hostnames, paths, blobs)
+python -X utf8 tools/check_hygiene.py --check-history
+```
+
+</details>
+
+<details>
+<summary><b>📂 Repository Layout</b></summary>
+
+<br />
+
+```text
+├── LICENSE                    # Full GNU AGPL-3.0 license text
+├── README.md / README_EN.md   # Bilingual documentation (Chinese / English)
+├── requirements.txt           # Lightweight Python dependencies
+├── assets/                    # Transparent project logo (logo.png) & Windows app icon (app_icon.ico)
+├── docs/images/               # UID-free Light & Dark desktop preview images
+├── launch_gui.bat             # One-click Windows desktop launcher
+├── launch_admin.bat           # Elevated CLI auto-progression launcher
+├── data/                      # V2 bilingual card DB (73 cards), rules, 44 card icons, vision templates
+├── locales/                   # Chinese (zh_CN.json) & English (en_US.json) UI lexicons
+├── packaging/                 # PyInstaller standalone desktop entrypoint
+├── scarlet_gambit/
+│   ├── engine/                # Zero-UI strategy engine (scorer, deck tracker, Monte Carlo, shop AI)
+│   ├── vision/                # 16:9 scaling, suit/rank CV, stage check scanner, icon matching, WinRT OCR
+│   ├── runner/                # Bilingual FSM, clue ledger, failsafe input driver, sequential runner
+│   └── gui/                   # Modern Apple-style desktop GUI (local HTTP/SSE + Edge WebView2 shell)
+├── tools/                     # Hygiene gate, card ingestion CLI, simulator benchmark, release builder
+└── tests/                     # Windowless deterministic unit tests with redacted OCR fixtures
+```
+
+</details>
+
+<details>
+<summary><b>🤝 Contributing New Cards & PR Guidelines</b></summary>
+
+<br />
+
+When an uncatalogued card (or missing EN/ZH translation) appears in the shop, the assistant automatically deduplicates and saves a **UID-free single-card crop** to local `pending_cards/` (gitignored). Review it directly inside the GUI **Pending Review** tab, or via CLI:
+
+```powershell
+python -X utf8 tools/card_ingest.py list
+python -X utf8 tools/card_ingest.py template
+# Fill in bilingual names & structured effects in pending_cards/review.json, then apply:
+python -X utf8 tools/card_ingest.py apply pending_cards/review.json
+```
+
+**Contributions Welcome**:
+- Missing English/Chinese card translations and verified effect primitives;
+- Exact live round thresholds for Difficulties VI–VIII and live validation for Opponents 02–06 (Alf–Gratia);
+- Always pass `unittest discover` and `tools/check_hygiene.py --check-history`, and **never commit full-screen game screenshots containing personal UIDs**.
+
+</details>
+
+<details>
+<summary><b>⚖️ License & Full Disclaimer (GNU AGPL-3.0)</b></summary>
+
+<br />
+
+Licensed under the **[GNU Affero General Public License v3.0 (AGPL-3.0)](LICENSE)** (see [LICENSE](LICENSE) for full legal terms):
+- You are free to use, study, modify, and redistribute this project;
+- Any modified version that is **distributed** or **offered to users over a network / cloud service** must release its **complete corresponding source code under AGPL-3.0** and preserve all copyright and license notices;
+- *Silver Palace* (`《白银之城》`), its characters, artwork, and gameplay belong to their respective copyright holders. This software is provided **"AS IS"** without warranty of any kind.
+
+</details>
+
+---
+
+<div align="center">
+
+<sub>
+  Keywords: Silver Palace · 白银之城 · Scarlet Gambit · 红藤秘弈 · Silver Palace Balatro · 白银之城小丑牌 · Silver City Gambler · 白银城赌神 · Deckbuilder AI · Computer Vision · WinRT OCR · Windows Desktop App (AGPL-3.0)
+</sub>
+
+</div>

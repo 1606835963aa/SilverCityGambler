@@ -166,6 +166,8 @@ def build_release(version: str, *, skip_pyinstaller: bool = False) -> tuple[Path
     )
     shutil.copy2(REPO_ROOT / "LICENSE", app_dir / "LICENSE")
     shutil.copy2(REPO_ROOT / "README.md", app_dir / "README.md")
+    if (REPO_ROOT / "README_EN.md").is_file():
+        shutil.copy2(REPO_ROOT / "README_EN.md", app_dir / "README_EN.md")
     (app_dir / "使用说明.txt").write_text(QUICKSTART_TXT, encoding="utf-8")
 
     zip_name = f"{APP_NAME}-{version}-win64.zip"
