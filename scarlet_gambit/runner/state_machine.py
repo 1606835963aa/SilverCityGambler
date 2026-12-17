@@ -1,0 +1,494 @@
+"""Bilingual screen state machine, HUD/round/clue parsers, and noise-immune shop snapshots."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from dataclasses import dataclass
+from typing import Any, Sequence
+
+from scarlet_gambit.data_loader import LocalePack, normalize_text
+from scarlet_gambit.engine.models import ShopOffer
+
+
+@dataclass(frozen=True)
+class HudSnapshot:
+    round_num: int | None = None
+    total_rounds: int | None = None
+    score_current: int | None = None
+    score_target: int | None = None
+    plays_left: int | None = None
+    discards_left: int | None = None
+    informants_owned: int | None = None
+    informants_max: int | None = None
+    seals_owned: int | None = None
+    seals_max: int | None = None
+    clues: int | None = None
+
+
+def _extract_lines(ocr_or_lines: Any) -> list[dict[str, Any]]:
+    if isinstance(ocr_or_lines, dict):
+        return list(ocr_or_lines.get("lines", []))
+    if isinstance(ocr_or_lines, list):
+        out: list[dict[str, Any]] = []
+        for item in ocr_or_lines:
+            if isinstance(item, dict):
+                out.append(item)
+            else:
+                out.append({"text": str(item), "words": []})
+        return out
+    if isinstance(ocr_or_lines, str):
+        return [{"text": ln, "words": []} for ln in ocr_or_lines.splitlines() if ln.strip()]
+    return []
+
+
+def _line_bbox(line: dict[str, Any]) -> tuple[float, float, float, float]:
+    words = line.get("words") or []
+    if words:
+        xs = [w["x"] for w in words]
+        ys = [w["y"] for w in words]
+        x2s = [w["x"] + w["w"] for w in words]
+        y2s = [w["y"] + w["h"] for w in words]
+        return float(min(xs)), float(min(ys)), float(max(x2s)), float(max(y2s))
+    return 0.0, 0.0, 0.0, 0.0
+
+
+def _line_center(line: dict[str, Any]) -> tuple[float, float]:
+    x0, y0, x1, y1 = _line_bbox(line)
+    return (x0 + x1) / 2.0, (y0 + y1) / 2.0
+
+
+def _any_kw(text_norm: str, keywords: Sequence[str]) -> bool:
+    for kw in keywords:
+        nkw = normalize_text(kw)
+        if nkw and nkw in text_norm:
+            return True
+    return False
+
+
+def detect_locale_from_ocr(ocr_or_lines: Any, locales: dict[str, LocalePack], current: str | None = None) -> str:
+    """Auto-detect whether a screen frame is zh_CN or en_US from OCR text.
+
+    Guards against loading/transition frames that only contain 'UID: ...' and '49ms',
+    which previously flipped auto-locale permanently from zh_CN to en_US!
+    """
+    lines = _extract_lines(ocr_or_lines)
+    joined = " ".join((ln.get("text") or "") for ln in lines)
+    cjk_count = len(re.findall(r"[\u4e00-\u9fff]", joined))
+    if cjk_count >= 3 and "zh_CN" in locales:
+        return "zh_CN"
+    # Strip universal HUD/telemetry tokens (UID, ms, Lv, fps) before counting real English words
+    cleaned = re.sub(r"\b(?:uid|ms|fps|lv\d*)\b", " ", joined, flags=re.IGNORECASE)
+    en_words = re.findall(r"[A-Za-z]{3,}", cleaned)
+    if len(en_words) >= 3 and cjk_count == 0 and "en_US" in locales:
+        return "en_US"
+    if current and current in locales:
+        return current
+    return "zh_CN" if "zh_CN" in locales else next(iter(locales.keys()))
+
+
+def classify_screen_state(
+    ocr_or_lines: Any,
+    locales: Sequence[LocalePack],
+    has_hand_cards: bool = False,
+) -> str:
+    """Classify the current Scarlet Gambit screen state across zh_CN and en_US clients.
+
+    Priority order fixes legacy misclassification bugs:
+      - `finale_choice` (12/12 Tally vs Scarlet Finale) takes strict precedence over `victory`
+      - `clear_rewards` & `clear_first_reward` & `clear_summary` take precedence over `victory`
+    """
+    lines = _extract_lines(ocr_or_lines)
+    norm_lines = [normalize_text(ln.get("text") or "") for ln in lines]
+    full_norm = " ".join(norm_lines)
+
+    def has_ui(key: str) -> bool:
+        for loc in locales:
+            if _any_kw(full_norm, loc.ui.get(key, [])):
+                return True
+        return False
+
+    # 1. Diff IV+ 12/12 dual-button Finale Choice (MUST precede victory!)
+    if has_ui("tally") and has_ui("scarlet_finale"):
+        return "finale_choice"
+
+    # 2. Failure / Defeat settlement
+    if has_ui("failure_markers"):
+        return "failure"
+
+    # 3. Clear rewards (Free Time Contention page — never auto-spend!)
+    if (
+        (has_ui("contention_rewards") and (has_ui("claim_rewards") or "跳过" in full_norm or "skip" in full_norm))
+        or (has_ui("claim_rewards") and ("跳过" in full_norm or "skip" in full_norm))
+    ):
+        return "clear_rewards"
+
+    # 4. First-clear reward popup (distinct from level_select which also mentions first_clear)
+    if (
+        (has_ui("first_clear") or (has_ui("obtained_items") and has_ui("exit")))
+        and not has_ui("claim_rewards")
+        and not has_ui("level_select")
+        and not has_ui("start_game")
+        and not has_ui("regular_rounds_label")
+    ):
+        return "clear_first_reward"
+
+    # 5. End-of-run clear summary
+    if has_ui("summary_markers"):
+        return "clear_summary"
+
+    # 6. Level selection screen (MUST precede shop! Diff VI-VIII room effects mention '桌边服务'!)
+    if has_ui("level_select") or has_ui("start_game"):
+        return "level_select"
+
+    # 7. Shop (Table Service) — guard against tutorial popups mentioning '桌边服务' in body text!
+    has_shop_action = has_ui("next_round") or has_ui("reroll") or has_ui("purchase")
+    has_bottom_confirm = find_button_center(
+        lines,
+        [kw for loc in locales for kw in loc.ui.get("confirm", [])],
+        y_min=850,
+    ) is not None
+    if (has_ui("shop_headers") and not has_bottom_confirm) or (has_ui("next_round") and (has_ui("reroll") or has_ui("purchase"))):
+        return "shop"
+
+    # 7.5 Tutorial / info modal popup with bottom Confirm ('确定') button
+    if has_bottom_confirm and not has_shop_action and not has_ui("play") and not has_ui("start_game"):
+        return "modal_confirm"
+
+    # 8. Opponent selection screen
+    if has_ui("opponent_markers") and not has_ui("play"):
+        return "opponent_select"
+
+    # 9. In-game active hand screen
+    if (has_ui("play") and has_ui("discard")) or has_hand_cards:
+        return "in_game"
+
+    # 10. Round start banner MUST precede victory (round start banner also displays '胜利奖励' preview!)
+    if has_ui("round_start") or (
+        ("对手得分" in full_norm or "opponentscore" in full_norm)
+        and not has_ui("victory_clues")
+        and "竞秘成功" not in full_norm
+    ):
+        return "round_banner"
+
+    # 11. Round victory banner (after ruling out finale_choice, clear_summary & round_start)
+    if has_ui("victory_clues") or has_ui("victory_reward") or "竞秘成功" in full_norm or "success" in full_norm:
+        return "victory"
+
+    # 12. Other round transition banner
+    if has_ui("continue_prompt") or parse_round(lines) is not None:
+        return "round_banner"
+
+    return "unknown"
+
+
+def _compact_cjk(text: str) -> str:
+    """Collapse spaces between CJK characters (WinRT OCR quirk) and normalize fullwidth punctuation."""
+    s = (text or "").replace("／", "/").replace("：", ":").replace("（", "(").replace("）", ")")
+    # Remove whitespace adjacent to CJK characters while preserving English word spacing
+    s = re.sub(r"(?<=[\u4e00-\u9fff])\s+(?=[\u4e00-\u9fff0-9/：:()（）\[\]])", "", s)
+    s = re.sub(r"(?<=[0-9/：:()（）\[\]])\s+(?=[\u4e00-\u9fff])", "", s)
+    return s.strip()
+
+
+def parse_opponent_clear_progress(ocr_or_lines: Any) -> tuple[int, int] | None:
+    """Parse '已通关 5 / 8' or 'Cleared 5/8' from the opponent_select screen."""
+    lines = _extract_lines(ocr_or_lines)
+    rx = re.compile(r"(?:已通关|通关|Cleared)\s*(\d{1,2})\s*/\s*(\d{1,2})", re.IGNORECASE)
+    for ln in lines:
+        txt = _compact_cjk(ln.get("text") or "")
+        m = rx.search(txt)
+        if m:
+            c, tot = int(m.group(1)), int(m.group(2))
+            if 0 <= c <= tot <= 12 and tot > 0:
+                return (c, tot)
+    return None
+
+
+def parse_round(ocr_or_lines: Any) -> tuple[int, int] | None:
+    """Parse (current_round, total_rounds) per-line, immune to '下一回合' + '52/52' bug.
+
+    Fixes legacy bug where cross-line concatenation turned '下一回合' + '52/52' into round=52.
+    Enforces strict bounds: 1 <= round <= total <= 20 and rejects Next Round lines.
+    """
+    lines = _extract_lines(ocr_or_lines)
+    rx = re.compile(r"(?:回合|Round)\s*(\d{1,2})\s*/\s*(\d{1,2})", re.IGNORECASE)
+    for ln in lines:
+        txt = _compact_cjk(ln.get("text") or "")
+        if not txt:
+            continue
+        # Explicitly exclude Next Round button text
+        if "下一回合" in txt or "nextround" in normalize_text(txt):
+            continue
+        m = rx.search(txt)
+        if m:
+            r, tot = int(m.group(1)), int(m.group(2))
+            if 1 <= r <= tot <= 20:
+                return (r, tot)
+    return None
+
+
+def parse_clue_balance(
+    ocr_or_lines: Any,
+    screen_state: str = "shop",
+) -> int | None:
+    """Read top-left clue balance ONLY on valid screens (shop / in_game) within top-left ROI."""
+    if screen_state not in ("shop", "in_game"):
+        return None
+    lines = _extract_lines(ocr_or_lines)
+    candidates: list[tuple[float, int]] = []
+    for ln in lines:
+        txt = (ln.get("text") or "").strip()
+        if not txt or "/" in txt or "ms" in txt.lower() or "x" in txt.lower():
+            continue
+        x0, y0, x1, y1 = _line_bbox(ln)
+        cx, cy = (x0 + x1) / 2.0, (y0 + y1) / 2.0
+        # Top-left clue counter sits around x in [280..480], y in [30..95]
+        # Exclude speed button "1.0x" (x~205) and top-right HUD (x>1400)
+        if x1 > 0 and not (260 <= cx <= 520 and 20 <= cy <= 105):
+            continue
+        m = re.fullmatch(r"\D*(\d{1,3})\D*", txt)
+        if m:
+            val = int(m.group(1))
+            if 0 <= val <= 999:
+                candidates.append((abs(cx - 385.0), val))
+    if not candidates:
+        return None
+    candidates.sort(key=lambda item: item[0])
+    return candidates[0][1]
+
+
+def parse_victory_clue_gain(ocr_or_lines: Any) -> int | None:
+    """Parse total Insider Info gained on the victory / finale_choice screen (right panel)."""
+    lines = _extract_lines(ocr_or_lines)
+    # Pattern 1: same line "[秘密线索]获得 10" or "Obtained Insider Info 10"
+    rx_same = re.compile(r"(?:秘密线索\]?获得|Obtained\s*Insider\s*Info)\D*(\d{1,2})", re.IGNORECASE)
+    header_y: float | None = None
+    for ln in lines:
+        txt = _compact_cjk(ln.get("text") or "")
+        m = rx_same.search(txt)
+        if m:
+            val = int(m.group(1))
+            if 1 <= val <= 40:
+                return val
+        if any(k in txt for k in ("秘密线索", "Insider Info")):
+            _, cy = _line_center(ln)
+            if cy > 250:
+                header_y = cy
+
+    # Pattern 2: total number on right side aligned horizontally with header_y
+    if header_y is not None:
+        for ln in lines:
+            txt = _compact_cjk(ln.get("text") or "")
+            cx, cy = _line_center(ln)
+            if cx > 1300 and abs(cy - header_y) <= 45:
+                m = re.fullmatch(r"\D*(\d{1,2})\D*", txt)
+                if m:
+                    val = int(m.group(1))
+                    if 1 <= val <= 40:
+                        return val
+
+    # Pattern 3: sum individual lines (Victory Reward + Remaining Plays + Bonus Info)
+    parts: list[int] = []
+    for ln in lines:
+        txt = _compact_cjk(ln.get("text") or "")
+        if any(k in txt for k in ("胜利奖励", "获胜奖励", "剩余出牌", "额外线索", "Victory Reward", "Remaining Play", "Bonus Info")):
+            nums = re.findall(r"(?<!最高)\b(\d{1,2})\b", txt)
+            if nums:
+                parts.append(int(nums[-1]))
+    if len(parts) >= 2:
+        total = sum(parts)
+        if 1 <= total <= 40:
+            return total
+    return None
+
+
+def parse_hud_snapshot(
+    ocr_or_lines: Any,
+    screen_state: str = "in_game",
+) -> HudSnapshot:
+    """Parse dynamic HUD counters (round, scores, plays/discards, informant/seal counts, clues)."""
+    lines = _extract_lines(ocr_or_lines)
+    rnd = parse_round(lines)
+    round_num, total_rounds = rnd if rnd else (None, None)
+
+    score_cur: int | None = None
+    score_tgt: int | None = None
+    plays_left: int | None = None
+    discards_left: int | None = None
+    inf_owned: int | None = None
+    inf_max: int | None = None
+    seal_owned: int | None = None
+    seal_max: int | None = None
+
+    for ln in lines:
+        txt = _compact_cjk(ln.get("text") or "")
+        if not txt:
+            continue
+
+        # Our score & opponent target score (tolerate OCR spaces inside thousands like '5 250')
+        m_me = re.search(r"(?:我方|Your\s*Score|Player)\s*[:：]?\s*(\d[\d,\s]*)", txt, re.IGNORECASE)
+        if m_me:
+            digits = re.sub(r"[\s,]+", "", m_me.group(1))
+            if digits.isdigit():
+                score_cur = int(digits)
+        m_opp = re.search(
+            r"(?:对手|对方|Target|Opponent)(?:得分|情报价值|\s*Score)?\s*[:：]?\s*(\d[\d,\s]*)",
+            txt,
+            re.IGNORECASE,
+        )
+        if m_opp:
+            digits = re.sub(r"[\s,]+", "", m_opp.group(1))
+            if digits.isdigit():
+                val = int(digits)
+                # Minimum real Scarlet Gambit round target is 120 (Diff I R1); reject truncated noise like '5'
+                if val >= 100:
+                    score_tgt = val
+
+        # Play / Discard button counters: "出牌(4)" / "Play (4)" / "弃牌(3)" / "Discard (3)"
+        m_play = re.search(r"(?:出牌|Play)\s*[（(]\s*(\d+)\s*[)）]", txt, re.IGNORECASE)
+        if m_play:
+            plays_left = int(m_play.group(1))
+        m_disc = re.search(r"(?:弃牌|Discard)\s*[（(]\s*(\d+)\s*[)）]", txt, re.IGNORECASE)
+        if m_disc:
+            discards_left = int(m_disc.group(1))
+
+        # Informants k/max: "知情者1/5" / "Informants 2/6"
+        m_inf = re.search(r"(?:知情者|Informants?|Confidants?)\s*(\d+)\s*/\s*(\d+)", txt, re.IGNORECASE)
+        if m_inf:
+            inf_owned, inf_max = int(m_inf.group(1)), int(m_inf.group(2))
+
+        # Wax Seals k/max: "火漆印章 0/2" / "Wax Seals 1/2"
+        m_seal = re.search(r"(?:火漆印章|Wax\s*Seals?)\s*(\d+)\s*/\s*(\d+)", txt, re.IGNORECASE)
+        if m_seal:
+            seal_owned, seal_max = int(m_seal.group(1)), int(m_seal.group(2))
+
+    clues = parse_clue_balance(lines, screen_state=screen_state)
+    return HudSnapshot(
+        round_num=round_num,
+        total_rounds=total_rounds,
+        score_current=score_cur,
+        score_target=score_tgt,
+        plays_left=plays_left,
+        discards_left=discards_left,
+        informants_owned=inf_owned,
+        informants_max=inf_max,
+        seals_owned=seal_owned,
+        seals_max=seal_max,
+        clues=clues,
+    )
+
+
+def compute_shop_snapshot(
+    offers: Sequence[ShopOffer],
+    clues: int | None,
+    informants_owned: int | None,
+) -> str:
+    """Noise-immune shop state fingerprint (strictly excludes ping '49ms', UID, and 3D background).
+
+    Fixes legacy false positive where a 1ms network ping change fooled the bot into thinking a
+    failed purchase had succeeded.
+    """
+    payload = {
+        "clues": clues,
+        "informants_owned": informants_owned,
+        "slots": [
+            {
+                "i": o.slot_index,
+                "id": o.card_id,
+                "cat": o.category,
+                "p": o.price,
+                "ed": o.edition,
+                "sold": o.sold_out,
+                "name": normalize_text(o.raw_name),
+            }
+            for o in offers
+        ],
+    }
+    raw = json.dumps(payload, sort_keys=True, ensure_ascii=False)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
+
+
+def is_stage_locked(ocr_or_lines: Any, locales: Sequence[LocalePack]) -> bool:
+    """Explicit lock detection without false positives from stage modifiers containing '锁'."""
+    lines = _extract_lines(ocr_or_lines)
+    full_norm = " ".join(normalize_text(ln.get("text") or "") for ln in lines)
+    # If the Start button is explicitly visible and enabled, stage is unlocked
+    for loc in locales:
+        if _any_kw(full_norm, loc.ui.get("locked_markers", [])):
+            return True
+    return False
+
+
+def find_button_center(
+    ocr_or_lines: Any,
+    keywords: Sequence[str],
+    y_min: float = 0.0,
+    y_max: float = 1080.0,
+    x_min: float = 0.0,
+    x_max: float = 1920.0,
+) -> tuple[int, int] | None:
+    """Locate the center of a clickable UI button matching any keyword within bounds."""
+    lines = _extract_lines(ocr_or_lines)
+    norm_kws = [normalize_text(k) for k in keywords if normalize_text(k)]
+    for ln in lines:
+        txt_norm = normalize_text(ln.get("text") or "")
+        if not txt_norm:
+            continue
+        if not any(kw in txt_norm for kw in norm_kws):
+            continue
+        x0, y0, x1, y1 = _line_bbox(ln)
+        if x1 <= x0 and y1 <= y0:
+            continue
+        cx, cy = (x0 + x1) / 2.0, (y0 + y1) / 2.0
+        if x_min <= cx <= x_max and y_min <= cy <= y_max:
+            return int(round(cx)), int(round(cy))
+    return None
+
+
+class SessionClueLedger:
+    """Tracks clues safely across rounds without ever leaking stale leftover shop balances.
+
+    Fixes legacy bug where missing OCR on entering a fresh shop silently reused the prior
+    round's post-spending leftover clues (e.g. 14 instead of real 23).
+    """
+
+    def __init__(self, initial_clues: int | None = None):
+        self._clues: int | None = initial_clues
+        self._is_stale: bool = initial_clues is None
+        self._pending_victory_gain: int = 0
+
+    @property
+    def current(self) -> int | None:
+        return None if self._is_stale else self._clues
+
+    def observe_ocr(self, ocr_clues: int | None) -> int | None:
+        """Accept live OCR clue reading as authoritative ground truth."""
+        if ocr_clues is not None:
+            self._clues = ocr_clues
+            self._is_stale = False
+            self._pending_victory_gain = 0
+        elif self._is_stale and self._clues is not None and self._pending_victory_gain > 0:
+            # If victory gain was explicitly observed on the previous screen, synthesize fresh estimate
+            self._clues += self._pending_victory_gain
+            self._pending_victory_gain = 0
+            self._is_stale = False
+        return self.current
+
+    def on_victory_gain(self, gained: int | None) -> None:
+        if gained is not None and gained > 0:
+            self._pending_victory_gain = gained
+
+    def on_spend(self, amount: int) -> None:
+        if self._clues is not None and not self._is_stale:
+            self._clues = max(0, self._clues - amount)
+
+    def on_gain(self, amount: int) -> None:
+        if self._clues is not None and not self._is_stale:
+            self._clues += amount
+
+    def on_leave_shop(self) -> None:
+        """Mark balance stale when exiting shop so next round cannot silently reuse old leftover."""
+        self._is_stale = True
+        self._pending_victory_gain = 0

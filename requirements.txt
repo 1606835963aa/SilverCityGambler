@@ -1,0 +1,5 @@
+numpy>=1.24
+opencv-python>=4.8
+Pillow>=10.0
+pywin32>=306; sys_platform == "win32"
+pywebview>=5.0  # BSD-3-Clause native desktop GUI shell (optional: --web works without it)

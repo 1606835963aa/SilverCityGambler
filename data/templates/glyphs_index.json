@@ -1,0 +1,443 @@
+{
+  "count": 56,
+  "shape": [
+    56,
+    34,
+    46
+  ],
+  "note": "56 个牌角点数模板；features 是 34x46 归一化二值字形；labels 是点数。index 自左至右逐张对应；见 build_templates.py 的截图标注。",
+  "items": [
+    {
+      "source": "003_回合1_初始手牌.png",
+      "slot": 0,
+      "label": "A",
+      "layout": "clean"
+    },
+    {
+      "source": "003_回合1_初始手牌.png",
+      "slot": 1,
+      "label": "A",
+      "layout": "clean"
+    },
+    {
+      "source": "003_回合1_初始手牌.png",
+      "slot": 2,
+      "label": "J",
+      "layout": "clean"
+    },
+    {
+      "source": "003_回合1_初始手牌.png",
+      "slot": 3,
+      "label": "9",
+      "layout": "clean"
+    },
+    {
+      "source": "003_回合1_初始手牌.png",
+      "slot": 4,
+      "label": "9",
+      "layout": "clean"
+    },
+    {
+      "source": "003_回合1_初始手牌.png",
+      "slot": 5,
+      "label": "5",
+      "layout": "clean"
+    },
+    {
+      "source": "003_回合1_初始手牌.png",
+      "slot": 6,
+      "label": "5",
+      "layout": "clean"
+    },
+    {
+      "source": "003_回合1_初始手牌.png",
+      "slot": 7,
+      "label": "4",
+      "layout": "clean"
+    },
+    {
+      "source": "011_回合2_初始手牌.png",
+      "slot": 0,
+      "label": "A",
+      "layout": "clean"
+    },
+    {
+      "source": "011_回合2_初始手牌.png",
+      "slot": 1,
+      "label": "J",
+      "layout": "clean"
+    },
+    {
+      "source": "011_回合2_初始手牌.png",
+      "slot": 2,
+      "label": "10",
+      "layout": "clean"
+    },
+    {
+      "source": "011_回合2_初始手牌.png",
+      "slot": 3,
+      "label": "7",
+      "layout": "clean"
+    },
+    {
+      "source": "011_回合2_初始手牌.png",
+      "slot": 4,
+      "label": "7",
+      "layout": "clean"
+    },
+    {
+      "source": "011_回合2_初始手牌.png",
+      "slot": 5,
+      "label": "6",
+      "layout": "clean"
+    },
+    {
+      "source": "011_回合2_初始手牌.png",
+      "slot": 6,
+      "label": "4",
+      "layout": "clean"
+    },
+    {
+      "source": "011_回合2_初始手牌.png",
+      "slot": 7,
+      "label": "2",
+      "layout": "clean"
+    },
+    {
+      "source": "016_回合3_初始手牌.png",
+      "slot": 0,
+      "label": "K",
+      "layout": "clean"
+    },
+    {
+      "source": "016_回合3_初始手牌.png",
+      "slot": 1,
+      "label": "10",
+      "layout": "clean"
+    },
+    {
+      "source": "016_回合3_初始手牌.png",
+      "slot": 2,
+      "label": "10",
+      "layout": "clean"
+    },
+    {
+      "source": "016_回合3_初始手牌.png",
+      "slot": 3,
+      "label": "9",
+      "layout": "clean"
+    },
+    {
+      "source": "016_回合3_初始手牌.png",
+      "slot": 4,
+      "label": "8",
+      "layout": "clean"
+    },
+    {
+      "source": "016_回合3_初始手牌.png",
+      "slot": 5,
+      "label": "7",
+      "layout": "clean"
+    },
+    {
+      "source": "016_回合3_初始手牌.png",
+      "slot": 6,
+      "label": "6",
+      "layout": "clean"
+    },
+    {
+      "source": "016_回合3_初始手牌.png",
+      "slot": 7,
+      "label": "5",
+      "layout": "clean"
+    },
+    {
+      "source": "031_回合5_弃4张后手牌_AQJ1010875.png",
+      "slot": 0,
+      "label": "A",
+      "layout": "clean"
+    },
+    {
+      "source": "031_回合5_弃4张后手牌_AQJ1010875.png",
+      "slot": 1,
+      "label": "Q",
+      "layout": "clean"
+    },
+    {
+      "source": "031_回合5_弃4张后手牌_AQJ1010875.png",
+      "slot": 2,
+      "label": "J",
+      "layout": "clean"
+    },
+    {
+      "source": "031_回合5_弃4张后手牌_AQJ1010875.png",
+      "slot": 3,
+      "label": "10",
+      "layout": "clean"
+    },
+    {
+      "source": "031_回合5_弃4张后手牌_AQJ1010875.png",
+      "slot": 4,
+      "label": "10",
+      "layout": "clean"
+    },
+    {
+      "source": "031_回合5_弃4张后手牌_AQJ1010875.png",
+      "slot": 5,
+      "label": "8",
+      "layout": "clean"
+    },
+    {
+      "source": "031_回合5_弃4张后手牌_AQJ1010875.png",
+      "slot": 6,
+      "label": "7",
+      "layout": "clean"
+    },
+    {
+      "source": "031_回合5_弃4张后手牌_AQJ1010875.png",
+      "slot": 7,
+      "label": "5",
+      "layout": "clean"
+    },
+    {
+      "source": "047_回合8_初始手牌_A K J J 10 9 6 3.png",
+      "slot": 0,
+      "label": "A",
+      "layout": "clean"
+    },
+    {
+      "source": "047_回合8_初始手牌_A K J J 10 9 6 3.png",
+      "slot": 1,
+      "label": "K",
+      "layout": "clean"
+    },
+    {
+      "source": "047_回合8_初始手牌_A K J J 10 9 6 3.png",
+      "slot": 2,
+      "label": "J",
+      "layout": "clean"
+    },
+    {
+      "source": "047_回合8_初始手牌_A K J J 10 9 6 3.png",
+      "slot": 3,
+      "label": "J",
+      "layout": "clean"
+    },
+    {
+      "source": "047_回合8_初始手牌_A K J J 10 9 6 3.png",
+      "slot": 4,
+      "label": "10",
+      "layout": "clean"
+    },
+    {
+      "source": "047_回合8_初始手牌_A K J J 10 9 6 3.png",
+      "slot": 5,
+      "label": "9",
+      "layout": "clean"
+    },
+    {
+      "source": "047_回合8_初始手牌_A K J J 10 9 6 3.png",
+      "slot": 6,
+      "label": "6",
+      "layout": "clean"
+    },
+    {
+      "source": "047_回合8_初始手牌_A K J J 10 9 6 3.png",
+      "slot": 7,
+      "label": "3",
+      "layout": "clean"
+    },
+    {
+      "source": "037_回合6_双发2级_选区.png",
+      "slot": 0,
+      "label": "K",
+      "layout": "selected",
+      "bbox": [
+        524,
+        745,
+        29,
+        31
+      ]
+    },
+    {
+      "source": "037_回合6_双发2级_选区.png",
+      "slot": 1,
+      "label": "Q",
+      "layout": "selected",
+      "bbox": [
+        644,
+        815,
+        27,
+        26
+      ]
+    },
+    {
+      "source": "037_回合6_双发2级_选区.png",
+      "slot": 2,
+      "label": "J",
+      "layout": "selected",
+      "bbox": [
+        763,
+        815,
+        8,
+        25
+      ]
+    },
+    {
+      "source": "037_回合6_双发2级_选区.png",
+      "slot": 3,
+      "label": "9",
+      "layout": "selected",
+      "bbox": [
+        862,
+        749,
+        21,
+        29
+      ]
+    },
+    {
+      "source": "037_回合6_双发2级_选区.png",
+      "slot": 4,
+      "label": "9",
+      "layout": "selected",
+      "bbox": [
+        973,
+        749,
+        21,
+        29
+      ]
+    },
+    {
+      "source": "037_回合6_双发2级_选区.png",
+      "slot": 5,
+      "label": "7",
+      "layout": "selected",
+      "bbox": [
+        1084,
+        749,
+        19,
+        29
+      ]
+    },
+    {
+      "source": "037_回合6_双发2级_选区.png",
+      "slot": 6,
+      "label": "7",
+      "layout": "selected",
+      "bbox": [
+        1194,
+        749,
+        20,
+        29
+      ]
+    },
+    {
+      "source": "037_回合6_双发2级_选区.png",
+      "slot": 7,
+      "label": "2",
+      "layout": "selected",
+      "bbox": [
+        1311,
+        815,
+        18,
+        26
+      ]
+    },
+    {
+      "source": "042_回合7_三方2级60x5_选区.png",
+      "slot": 0,
+      "label": "9",
+      "layout": "selected",
+      "bbox": [
+        531,
+        749,
+        21,
+        29
+      ]
+    },
+    {
+      "source": "042_回合7_三方2级60x5_选区.png",
+      "slot": 1,
+      "label": "7",
+      "layout": "selected",
+      "bbox": [
+        642,
+        749,
+        20,
+        29
+      ]
+    },
+    {
+      "source": "042_回合7_三方2级60x5_选区.png",
+      "slot": 2,
+      "label": "5",
+      "layout": "selected",
+      "bbox": [
+        753,
+        750,
+        18,
+        28
+      ]
+    },
+    {
+      "source": "042_回合7_三方2级60x5_选区.png",
+      "slot": 3,
+      "label": "5",
+      "layout": "selected",
+      "bbox": [
+        863,
+        749,
+        19,
+        30
+      ]
+    },
+    {
+      "source": "042_回合7_三方2级60x5_选区.png",
+      "slot": 4,
+      "label": "5",
+      "layout": "selected",
+      "bbox": [
+        971,
+        746,
+        19,
+        29
+      ]
+    },
+    {
+      "source": "042_回合7_三方2级60x5_选区.png",
+      "slot": 5,
+      "label": "4",
+      "layout": "selected",
+      "bbox": [
+        1089,
+        815,
+        19,
+        25
+      ]
+    },
+    {
+      "source": "042_回合7_三方2级60x5_选区.png",
+      "slot": 6,
+      "label": "3",
+      "layout": "selected",
+      "bbox": [
+        1201,
+        815,
+        16,
+        25
+      ]
+    },
+    {
+      "source": "042_回合7_三方2级60x5_选区.png",
+      "slot": 7,
+      "label": "2",
+      "layout": "selected",
+      "bbox": [
+        1311,
+        815,
+        18,
+        25
+      ]
+    }
+  ]
+}

@@ -1,0 +1,569 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="sg-token" content="__SG_SESSION_TOKEN__" />
+  <title>白银城赌神 · 红藤秘弈控制中心</title>
+  <link rel="icon" href="/logo.ico" />
+  <link rel="stylesheet" href="/tokens.css" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <!-- ====================================================================
+       Full Desktop Shell
+       ==================================================================== -->
+  <div class="app-shell">
+    <aside class="sidebar" aria-label="Primary Navigation">
+      <div class="brand">
+        <img class="brand-mark" src="/logo.png" alt="" width="52" height="52" />
+        <div class="brand-text">
+          <div class="brand-title" data-i18n="brand_title">白银城赌神</div>
+          <div class="brand-sub" data-i18n="brand_sub">红藤秘弈 · 自动策略助手</div>
+        </div>
+      </div>
+
+      <div class="nav-section-label" data-i18n="nav_workspace">工作台</div>
+      <nav class="nav-list">
+        <button class="nav-item active" data-view="console">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polygon points="6 4 20 12 6 20 6 4" /></svg>
+          <span data-i18n="nav_console">挂机控制台</span>
+        </button>
+        <button class="nav-item" data-view="catalog">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="7" height="16" rx="2" /><rect x="14" y="4" width="7" height="7" rx="2" /><rect x="14" y="14" width="7" height="6" rx="2" /></svg>
+          <span data-i18n="nav_catalog">卡牌图鉴</span>
+          <span class="nav-badge tabular" id="badge-cards">73</span>
+        </button>
+        <button class="nav-item" data-view="pending">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4 13V6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v7" /><path d="M4 13h5l2 3h2l2-3h5v5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-5z" /></svg>
+          <span data-i18n="nav_pending">待入库审核</span>
+          <span class="nav-badge tabular" id="badge-pending">0</span>
+        </button>
+        <button class="nav-item" data-view="simulator">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 20h18" /><rect x="5" y="11" width="3" height="6" rx="1" /><rect x="10.5" y="7" width="3" height="10" rx="1" /><rect x="16" y="4" width="3" height="13" rx="1" /></svg>
+          <span data-i18n="nav_simulator">策略模拟</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="sidebar-pref-row">
+          <span class="pref-label" data-i18n="pref_theme">外观</span>
+          <div class="segmented" id="seg-theme" role="group" aria-label="Theme">
+            <button data-theme-val="light" class="active" data-i18n="theme_light">浅色</button>
+            <button data-theme-val="dark" data-i18n="theme_dark">深色</button>
+          </div>
+        </div>
+        <div class="sidebar-pref-row">
+          <span class="pref-label" data-i18n="pref_lang">语言</span>
+          <div class="segmented" id="seg-lang" role="group" aria-label="Language">
+            <button data-lang-val="zh" class="active">中文</button>
+            <button data-lang-val="en">EN</button>
+          </div>
+        </div>
+        <div class="hotkey-hint">
+          <span><span class="kbd">F9</span> <span data-i18n="hk_toggle">启停</span></span>
+          <span><span class="kbd">F12</span> <span data-i18n="hk_stop">急停</span></span>
+        </div>
+      </div>
+    </aside>
+
+    <div class="main-area">
+      <header class="topbar">
+        <div class="topbar-title-group">
+          <h1 class="page-title" id="topbar-title">挂机控制台</h1>
+          <span class="page-subtitle" id="topbar-subtitle">纯截屏识别与系统模拟输入 · 绝不抢占游戏焦点</span>
+        </div>
+
+        <div class="topbar-chips">
+          <span class="status-chip" id="chip-admin">
+            <span class="status-dot"></span>
+            <span id="chip-admin-text">检测权限中…</span>
+          </span>
+          <button class="btn btn-secondary btn-sm" id="btn-elevate" style="display:none;" data-i18n="btn_elevate">以管理员重启</button>
+
+          <span class="status-chip" id="chip-window">
+            <span class="status-dot"></span>
+            <span id="chip-window-text">检测游戏窗口…</span>
+          </span>
+          <button class="btn btn-ghost btn-icon" id="btn-refresh-env" title="重新检测窗口" aria-label="Refresh Window">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36" /><polyline points="21 3 21 9 15 9" /></svg>
+          </button>
+          <button class="btn btn-secondary btn-sm" id="btn-mini-mode">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="8" width="18" height="8" rx="4" /></svg>
+            <span data-i18n="btn_mini">迷你胶囊</span>
+          </button>
+        </div>
+      </header>
+
+      <main class="content-scroll">
+        <!-- ==============================================================
+             VIEW 1: CONSOLE
+             ============================================================== -->
+        <section class="view-panel active" id="view-console">
+          <div class="alert-banner" id="banner-admin-hint" style="display:none;">
+            <div class="alert-banner-content">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l8 4v6c0 5-3.5 8.5-8 10-4.5-1.5-8-5-8-10V6l8-4z" /><path d="M12 8v4" /><circle cx="12" cy="16" r="0.8" fill="currentColor" /></svg>
+              <div>
+                <div class="alert-title" data-i18n="uipi_title">当前以普通权限运行（默认已安全开启「只读演练」模式）</div>
+                <div class="alert-desc" data-i18n="uipi_desc">如果《白银之城》以管理员身份运行，Windows 会拦截低权限程序的鼠标点击。需要自动代打时，点击右侧按钮一键提权即可；普通权限下可正常预览、逛图鉴和跑模拟。</div>
+              </div>
+            </div>
+            <button class="btn btn-secondary btn-sm" id="btn-banner-elevate" data-i18n="btn_elevate">以管理员重启</button>
+          </div>
+
+          <div class="card hero-control">
+            <div class="hero-status-block">
+              <div class="hero-orb" id="hero-orb">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9" /><polygon points="10 8 16 12 10 16 10 8" /></svg>
+              </div>
+              <div>
+                <h2 class="hero-headline" id="hero-headline">准备就绪</h2>
+                <p class="hero-sub" id="hero-sub">点击开始或按 F9 后，切回游戏窗口即自动开始识别与策略决策。</p>
+              </div>
+            </div>
+            <div class="hero-actions">
+              <div class="segmented lg" id="seg-run-mode" role="group" aria-label="Run Mode">
+                <button data-dry="true" class="active" data-i18n="mode_dry">只读演练</button>
+                <button data-dry="false" data-i18n="mode_live">自动实战</button>
+              </div>
+              <button class="btn btn-primary btn-lg" id="btn-start-stop">
+                <svg id="btn-start-icon" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4" /></svg>
+                <span id="btn-start-label">开始运行</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="metrics-grid">
+            <div class="metric-card">
+              <div class="metric-label" data-i18n="m_round">当前回合</div>
+              <div class="metric-value-row">
+                <span class="metric-value tabular" id="m-round">—</span>
+                <span class="metric-unit tabular" id="m-screen-state">空闲</span>
+              </div>
+            </div>
+            <div class="metric-card">
+              <div class="metric-label" data-i18n="m_score">本局得分 / 目标</div>
+              <div class="metric-value-row">
+                <span class="metric-value tabular" id="m-score">—</span>
+                <span class="metric-unit tabular" id="m-target"></span>
+              </div>
+            </div>
+            <div class="metric-card">
+              <div class="metric-label" data-i18n="m_clues">秘密线索</div>
+              <div class="metric-value-row">
+                <span class="metric-value tabular" id="m-clues">—</span>
+                <span class="metric-unit" data-i18n="unit_clues">线索</span>
+              </div>
+            </div>
+            <div class="metric-card">
+              <div class="metric-label" data-i18n="m_actions">剩余出牌 / 弃牌</div>
+              <div class="metric-value-row">
+                <span class="metric-value tabular" id="m-plays-discards">—</span>
+                <span class="metric-unit" data-i18n="unit_pd">次</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="console-grid">
+            <div class="stack-lg">
+              <!-- Live Telemetry & Hand -->
+              <div class="card">
+                <div class="card-header">
+                  <h3 class="card-title" data-i18n="sec_live_board">实时手牌与决策透视</h3>
+                  <span class="card-caption tabular" id="live-locale-tag">识别 · 自动双语</span>
+                </div>
+                <div class="hand-stage" id="hand-stage">
+                  <span class="card-caption" data-i18n="hand_empty">启动并切回牌桌后，这里将实时显示识别到的手牌、选中高亮与最优决策理由。</span>
+                </div>
+                <div class="decision-box" id="decision-box">
+                  <span class="decision-action" id="decision-action" data-i18n="dec_idle">等待策略决策</span>
+                  <span class="decision-reason" id="decision-reason">—</span>
+                </div>
+                <div class="informant-strip" id="active-informants" style="display:none;"></div>
+              </div>
+
+              <!-- Live Log -->
+              <div class="card">
+                <div class="card-header">
+                  <h3 class="card-title" data-i18n="sec_logs">实时事件日志</h3>
+                  <button class="btn btn-ghost btn-sm" id="btn-clear-logs" data-i18n="btn_clear_logs">清空</button>
+                </div>
+                <div class="log-list mono" id="log-list"></div>
+              </div>
+            </div>
+
+            <!-- Configuration Panel -->
+            <div class="card">
+              <div class="card-header">
+                <h3 class="card-title" data-i18n="sec_config">运行参数</h3>
+                <span class="card-caption" data-i18n="cfg_autosave">修改即时生效</span>
+              </div>
+
+              <div class="config-grid-2">
+                <div class="field-group">
+                  <label class="field-label" for="cfg-opponent" data-i18n="cfg_opponent">对局对手</label>
+                  <select class="select" id="cfg-opponent"></select>
+                </div>
+                <div class="field-group">
+                  <label class="field-label" for="cfg-difficulty" data-i18n="cfg_difficulty">难度阶梯</label>
+                  <select class="select" id="cfg-difficulty"></select>
+                </div>
+              </div>
+
+              <div class="config-grid-2">
+                <div class="field-group">
+                  <label class="field-label" for="cfg-locale" data-i18n="cfg_ocr_lang">游戏文字识别</label>
+                  <select class="select" id="cfg-locale">
+                    <option value="auto" data-i18n="opt_auto">自动中英双语</option>
+                    <option value="zh_CN">简体中文</option>
+                    <option value="en_US">English</option>
+                  </select>
+                </div>
+                <div class="field-group">
+                  <label class="field-label" for="cfg-mc" data-i18n="cfg_mc">蒙特卡洛采样</label>
+                  <input class="input tabular" id="cfg-mc" type="number" min="20" max="200" step="10" value="80" />
+                </div>
+              </div>
+
+              <div class="toggle-row">
+                <div class="toggle-text">
+                  <div class="toggle-title" data-i18n="cfg_auto_progress">自动顺序推关（I → VIII）</div>
+                  <div class="toggle-desc" data-i18n="cfg_auto_progress_desc">自动识别已通绿勾与未打关卡，跳过已通关卡一路打到第八关全通后自动停机</div>
+                </div>
+                <label class="switch"><input type="checkbox" id="cfg-auto-progress" checked /><span class="switch-track"></span></label>
+              </div>
+
+              <div class="toggle-row">
+                <div class="toggle-text">
+                  <div class="toggle-title" data-i18n="cfg_auto_shop">自动商店构筑</div>
+                  <div class="toggle-desc" data-i18n="cfg_auto_shop_desc">自动评估流派收益、吃利息、买牌并拖拽排序</div>
+                </div>
+                <label class="switch"><input type="checkbox" id="cfg-auto-shop" checked /><span class="switch-track"></span></label>
+              </div>
+
+              <div class="toggle-row">
+                <div class="toggle-text">
+                  <div class="toggle-title" data-i18n="cfg_auto_continue">自动续局与重开</div>
+                  <div class="toggle-desc" data-i18n="cfg_auto_continue_desc">通关结算或失败后自动开始下一局（永不消耗免费时间领奖）</div>
+                </div>
+                <label class="switch"><input type="checkbox" id="cfg-auto-continue" /><span class="switch-track"></span></label>
+              </div>
+
+              <div class="toggle-row">
+                <div class="toggle-text">
+                  <div class="toggle-title" data-i18n="cfg_enter_finale">12/12 进入红藤终幕</div>
+                  <div class="toggle-desc" data-i18n="cfg_enter_finale_desc">关闭则在第 12 回合稳妥点击结算；开启则挑战终幕</div>
+                </div>
+                <label class="switch"><input type="checkbox" id="cfg-enter-finale" /><span class="switch-track"></span></label>
+              </div>
+
+              <div class="toggle-row">
+                <div class="toggle-text">
+                  <div class="toggle-title" data-i18n="cfg_save_unknown">未知卡牌自动入队</div>
+                  <div class="toggle-desc" data-i18n="cfg_save_unknown_desc">仅保存不含 UID 的卡牌局部裁剪图到待审核队列</div>
+                </div>
+                <label class="switch"><input type="checkbox" id="cfg-save-unknown" checked /><span class="switch-track"></span></label>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ==============================================================
+             VIEW 2: CARD CATALOG
+             ============================================================== -->
+        <section class="view-panel" id="view-catalog">
+          <div class="catalog-toolbar">
+            <div class="segmented lg" id="seg-cat-filter" role="group" aria-label="Category Filter">
+              <button data-cat="all" class="active" data-i18n="cat_all">全部</button>
+              <button data-cat="informant" data-i18n="cat_informant">线人</button>
+              <button data-cat="lager" data-i18n="cat_lager">拉格</button>
+              <button data-cat="seal" data-i18n="cat_seal">火漆印</button>
+            </div>
+
+            <div style="display:flex; align-items:center; gap:12px;">
+              <span class="card-caption tabular" id="catalog-summary">—</span>
+              <div class="search-box">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7" /><path d="M21 21l-4.35-4.35" /></svg>
+                <input class="input" id="catalog-search" type="search" placeholder="搜索中英文名或效果…" />
+              </div>
+            </div>
+          </div>
+
+          <div class="catalog-grid" id="catalog-grid"></div>
+        </section>
+
+        <!-- ==============================================================
+             VIEW 3: PENDING REVIEW
+             ============================================================== -->
+        <section class="view-panel" id="view-pending">
+          <div id="pending-empty" class="card empty-state" style="display:none;">
+            <div class="empty-icon-wrap" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5" /></svg>
+            </div>
+            <h2 class="empty-title" data-i18n="pending_empty_title">当前没有待审核的新卡牌</h2>
+            <p class="empty-desc" data-i18n="pending_empty_desc">运行助手逛商店时，如果遇到卡库里尚未收录的新卡，系统会自动去重并截取无 UID 卡牌图加入这里，方便你一键补充中英文名与效果。</p>
+            <button class="btn btn-primary" id="btn-manual-add-card" data-i18n="btn_manual_add">手动录入新卡牌</button>
+          </div>
+
+          <div id="pending-workbench" class="pending-layout" style="display:none;">
+            <div class="card card-compact">
+              <div class="card-header" style="margin-bottom:12px;">
+                <h3 class="card-title" data-i18n="pending_queue_title">待审核队列</h3>
+                <button class="btn btn-ghost btn-sm" id="btn-manual-add-card-2" data-i18n="btn_manual_add_short">+ 手动新增</button>
+              </div>
+              <div class="pending-list" id="pending-list"></div>
+            </div>
+
+            <div class="card" id="pending-editor-card">
+              <div class="card-header">
+                <h3 class="card-title" id="pending-editor-title">审核并入库</h3>
+                <button class="btn btn-ghost btn-sm" id="btn-pending-dismiss" data-i18n="btn_dismiss">忽略此条</button>
+              </div>
+
+              <div class="modal-card-hero" id="pending-preview-wrap" style="display:none;">
+                <img class="modal-card-art" id="pending-preview-img" alt="Pending card crop" />
+                <div>
+                  <div class="meta-k" data-i18n="pending_ocr_raw">商店 OCR 原文</div>
+                  <div class="meta-v" id="pending-ocr-text" style="margin-top:4px; line-height:1.5;">—</div>
+                  <div class="card-caption tabular" id="pending-meta-line" style="margin-top:8px;">—</div>
+                </div>
+              </div>
+
+              <form id="pending-form">
+                <input type="hidden" id="pf-queue-id" />
+                <div class="config-grid-2">
+                  <div class="field-group">
+                    <label class="field-label" for="pf-id" data-i18n="pf_card_id">卡牌编号（如 inf_new_card）</label>
+                    <input class="input mono" id="pf-id" required placeholder="inf_..." />
+                  </div>
+                  <div class="field-group">
+                    <label class="field-label" for="pf-category" data-i18n="pf_cat">分类</label>
+                    <select class="select" id="pf-category">
+                      <option value="informant">线人</option>
+                      <option value="lager">拉格</option>
+                      <option value="seal">火漆印</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="config-grid-2">
+                  <div class="field-group">
+                    <label class="field-label" for="pf-rarity" data-i18n="pf_rarity">稀有度</label>
+                    <select class="select" id="pf-rarity">
+                      <option value="common">普通</option>
+                      <option value="uncommon">非凡</option>
+                      <option value="rare">稀有</option>
+                      <option value="epic">史诗</option>
+                      <option value="supreme">至高</option>
+                      <option value="legendary">传奇</option>
+                      <option value="none">常规</option>
+                    </select>
+                  </div>
+                  <div class="field-group">
+                    <label class="field-label" for="pf-price" data-i18n="pf_price">基础价格（不含版本加价）</label>
+                    <input class="input tabular" id="pf-price" type="number" min="0" max="30" placeholder="5" />
+                  </div>
+                </div>
+                <div class="config-grid-2">
+                  <div class="field-group">
+                    <label class="field-label" for="pf-name-zh" data-i18n="pf_name_zh">中文名称</label>
+                    <input class="input" id="pf-name-zh" placeholder="例如：银月信使" />
+                  </div>
+                  <div class="field-group">
+                    <label class="field-label" for="pf-name-en" data-i18n="pf_name_en">英文名称</label>
+                    <input class="input" id="pf-name-en" placeholder="e.g. Silver Courier" />
+                  </div>
+                </div>
+                <div class="field-group" style="margin-bottom:14px;">
+                  <label class="field-label" for="pf-effect-zh" data-i18n="pf_effect_zh">中文效果描述</label>
+                  <textarea class="textarea" id="pf-effect-zh" placeholder="输入卡牌效果…"></textarea>
+                </div>
+                <div class="field-group" style="margin-bottom:16px;">
+                  <label class="field-label" for="pf-effect-en" data-i18n="pf_effect_en">英文效果描述</label>
+                  <textarea class="textarea" id="pf-effect-en" placeholder="Effect text in English…"></textarea>
+                </div>
+                <div style="display:flex; justify-content:flex-end; gap:10px;">
+                  <button type="button" class="btn btn-secondary" id="btn-manual-cancel" style="display:none;" data-i18n="btn_cancel">取消</button>
+                  <button type="submit" class="btn btn-primary" data-i18n="btn_ingest">确认并写入双语卡库</button>
+                </div>
+              </form>
+            </div>
+          </div>
+        </section>
+
+        <!-- ==============================================================
+             VIEW 4: STRATEGY SANDBOX SIMULATOR
+             ============================================================== -->
+        <section class="view-panel" id="view-simulator">
+          <div class="card" style="margin-bottom:24px;">
+            <div class="sim-controls-bar" style="margin-bottom:0;">
+              <div class="field-group">
+                <label class="field-label" for="sim-opponent" data-i18n="cfg_opponent">对局对手</label>
+                <select class="select" id="sim-opponent"></select>
+              </div>
+              <div class="field-group">
+                <label class="field-label" for="sim-difficulty" data-i18n="cfg_difficulty">难度阶梯</label>
+                <select class="select" id="sim-difficulty"></select>
+              </div>
+              <div class="field-group" style="min-width:110px;">
+                <label class="field-label" for="sim-games" data-i18n="sim_games">模拟局数</label>
+                <input class="input tabular" id="sim-games" type="number" min="1" max="60" value="12" />
+              </div>
+              <div class="field-group" style="min-width:110px;">
+                <label class="field-label" for="sim-seed" data-i18n="sim_seed">随机种子</label>
+                <input class="input tabular" id="sim-seed" type="number" value="1000" />
+              </div>
+              <div style="margin-left:auto; display:flex; gap:10px;">
+                <button class="btn btn-secondary" id="btn-sim-cancel" style="display:none;" data-i18n="btn_cancel">取消</button>
+                <button class="btn btn-primary" id="btn-sim-run">
+                  <svg viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4" /></svg>
+                  <span data-i18n="btn_sim_run">开始离线压测</span>
+                </button>
+              </div>
+            </div>
+            <div class="progress-track" id="sim-progress-wrap" style="margin-bottom:0; margin-top:16px; display:none;">
+              <div class="progress-fill" id="sim-progress-fill"></div>
+            </div>
+          </div>
+
+          <div id="sim-empty" class="card empty-state">
+            <div class="empty-icon-wrap" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 20h18" /><rect x="5" y="11" width="3" height="6" rx="1" /><rect x="10.5" y="7" width="3" height="10" rx="1" /><rect x="16" y="4" width="3" height="13" rx="1" /></svg>
+            </div>
+            <h2 class="empty-title" data-i18n="sim_empty_title">策略引擎离线沙盒</h2>
+            <p class="empty-desc" data-i18n="sim_empty_desc">无需启动游戏，直接用内置策略引擎离线跑完完整对局，检验不同对手与高难度下的胜率、峰值单手分与高频核心线人。</p>
+          </div>
+
+          <div id="sim-results" style="display:none;">
+            <div class="metrics-grid">
+              <div class="metric-card">
+                <div class="metric-label" data-i18n="sim_winrate">通关胜率</div>
+                <div class="metric-value-row">
+                  <span class="metric-value tabular" id="sim-m-winrate">0%</span>
+                  <span class="metric-unit tabular" id="sim-m-wl">0/0</span>
+                </div>
+              </div>
+              <div class="metric-card">
+                <div class="metric-label" data-i18n="sim_rounds">平均通关回合</div>
+                <div class="metric-value-row">
+                  <span class="metric-value tabular" id="sim-m-rounds">0</span>
+                  <span class="metric-unit tabular" id="sim-m-elapsed">0s</span>
+                </div>
+              </div>
+              <div class="metric-card">
+                <div class="metric-label" data-i18n="sim_peak">平均单手峰值分</div>
+                <div class="metric-value-row">
+                  <span class="metric-value tabular" id="sim-m-peak">0</span>
+                  <span class="metric-unit tabular" id="sim-m-max"></span>
+                </div>
+              </div>
+              <div class="metric-card">
+                <div class="metric-label" data-i18n="sim_clues">平均结余线索</div>
+                <div class="metric-value-row">
+                  <span class="metric-value tabular" id="sim-m-clues">0</span>
+                  <span class="metric-unit" data-i18n="unit_clues">线索</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="sim-split">
+              <div class="card">
+                <div class="card-header">
+                  <h3 class="card-title" data-i18n="sim_runs_title">单局战绩明细</h3>
+                  <span class="card-caption tabular" id="sim-status-label"></span>
+                </div>
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>#</th>
+                      <th data-i18n="col_result">结果</th>
+                      <th class="num" data-i18n="col_rounds">回合</th>
+                      <th class="num" data-i18n="col_peak">峰值单手</th>
+                      <th class="num" data-i18n="col_clues">结余</th>
+                      <th data-i18n="col_build">终局线人</th>
+                    </tr>
+                  </thead>
+                  <tbody id="sim-runs-tbody"></tbody>
+                </table>
+              </div>
+
+              <div class="card">
+                <div class="card-header">
+                  <h3 class="card-title" data-i18n="sim_top_inf">高频核心线人</h3>
+                  <span class="card-caption" data-i18n="sim_pick_rate">出场率</span>
+                </div>
+                <div id="sim-top-informants"></div>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <!-- ====================================================================
+       Card Detail Inspector Modal
+       ==================================================================== -->
+  <div class="modal-backdrop" id="card-modal" role="dialog" aria-modal="true" aria-labelledby="modal-card-title">
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <div>
+          <h2 class="card-title" id="modal-card-title" style="font-size:20px;">—</h2>
+          <div class="card-caption" id="modal-card-sub" style="margin-top:2px;">—</div>
+        </div>
+        <button class="btn btn-ghost btn-icon" id="btn-close-modal" aria-label="Close">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12" /></svg>
+        </button>
+      </div>
+      <div class="modal-card-hero">
+        <img class="modal-card-art" id="modal-card-art" alt="Card artwork" />
+        <div style="flex:1; min-width:0;">
+          <div style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom:10px;" id="modal-card-badges"></div>
+          <div style="font-size:14px; color:var(--text-primary); line-height:1.55;" id="modal-effect-zh">—</div>
+          <div style="font-size:12px; color:var(--text-muted); margin-top:6px; line-height:1.5;" id="modal-effect-en">—</div>
+        </div>
+      </div>
+      <div class="meta-kv-grid" id="modal-meta-grid"></div>
+    </div>
+  </div>
+
+  <!-- ====================================================================
+       Mini Always-On-Top Pill HUD (Desktop Native Mini Mode)
+       ==================================================================== -->
+  <div class="mini-pill-bar pywebview-drag-region" id="mini-pill-bar">
+    <div class="mini-left">
+      <span class="status-dot" id="mini-dot"></span>
+      <div style="min-width:0;">
+        <div class="mini-title tabular" id="mini-title">红藤秘弈 · 准备就绪</div>
+        <div class="mini-sub tabular" id="mini-sub">F9 启停 · F12 急停</div>
+      </div>
+    </div>
+    <div class="mini-actions">
+      <button class="btn btn-primary btn-sm" id="mini-btn-toggle">开始</button>
+      <button class="btn btn-secondary btn-icon" id="mini-btn-expand" title="恢复完整窗口" aria-label="Expand Window">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9" /><polyline points="9 21 3 21 3 15" /><line x1="21" y1="3" x2="14" y2="10" /><line x1="3" y1="21" x2="10" y2="14" /></svg>
+      </button>
+    </div>
+  </div>
+
+  <!-- Browser fallback Mini Pill Preview Dock -->
+  <div class="mini-preview-dock" id="mini-preview-dock">
+    <div class="mini-left">
+      <span class="status-dot" id="mini-p-dot"></span>
+      <div style="min-width:0;">
+        <div class="mini-title tabular" id="mini-p-title">红藤秘弈 · 准备就绪</div>
+        <div class="mini-sub tabular" id="mini-p-sub">迷你置顶胶囊预览（桌面窗可贴边置顶）</div>
+      </div>
+    </div>
+    <div class="mini-actions">
+      <button class="btn btn-primary btn-sm" id="mini-p-toggle">开始</button>
+      <button class="btn btn-ghost btn-icon" id="mini-p-close" aria-label="Close Preview">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12" /></svg>
+      </button>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

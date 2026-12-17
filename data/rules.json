@@ -1,0 +1,231 @@
+{
+  "schema_version": 1,
+  "economy": {
+    "base_starting_clues": 5,
+    "base_victory_reward": 4,
+    "remaining_play_clue_bonus": 1,
+    "interest_step": 5,
+    "interest_per_step": 1,
+    "interest_cap": 5,
+    "reroll_base_cost": 4,
+    "reroll_increment": 1,
+    "sell_refund_ratio": 0.5
+  },
+  "ranks": {
+    "order": ["2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K", "A"],
+    "chips": {
+      "2": 2, "3": 3, "4": 4, "5": 5, "6": 6, "7": 7, "8": 8, "9": 9,
+      "10": 10, "J": 10, "Q": 10, "K": 10, "A": 11
+    },
+    "values": {
+      "2": 2, "3": 3, "4": 4, "5": 5, "6": 6, "7": 7, "8": 8, "9": 9,
+      "10": 10, "J": 11, "Q": 12, "K": 13, "A": 14
+    },
+    "face_ranks": ["J", "Q", "K"],
+    "odd_ranks": ["A", "3", "5", "7", "9"],
+    "even_ranks": ["2", "4", "6", "8", "10"]
+  },
+  "suits": ["moon", "rose", "snowflake", "feather"],
+  "hand_types": {
+    "straight_flush": { "rank": 9, "base_chips": 100, "base_mult": 10, "level_chips": 40, "level_mult": 5 },
+    "four_of_a_kind": { "rank": 8, "base_chips": 80,  "base_mult": 8,  "level_chips": 40, "level_mult": 4 },
+    "full_house":     { "rank": 7, "base_chips": 60,  "base_mult": 6,  "level_chips": 25, "level_mult": 3 },
+    "flush":          { "rank": 6, "base_chips": 50,  "base_mult": 6,  "level_chips": 15, "level_mult": 3 },
+    "straight":       { "rank": 5, "base_chips": 40,  "base_mult": 4,  "level_chips": 30, "level_mult": 3 },
+    "three_of_a_kind":{ "rank": 4, "base_chips": 40,  "base_mult": 3,  "level_chips": 20, "level_mult": 2 },
+    "two_pair":       { "rank": 3, "base_chips": 40,  "base_mult": 2,  "level_chips": 20, "level_mult": 2 },
+    "one_pair":       { "rank": 2, "base_chips": 30,  "base_mult": 2,  "level_chips": 15, "level_mult": 2 },
+    "high_card":      { "rank": 1, "base_chips": 10,  "base_mult": 1,  "level_chips": 10, "level_mult": 2 }
+  },
+  "editions": {
+    "fear":    { "op": "add_chips", "value": 50,  "price_markup": 2 },
+    "cunning": { "op": "add_mult",  "value": 10,  "price_markup": 3 },
+    "delight": { "op": "mul_mult",  "value": 1.5, "price_markup": 5 },
+    "fated":   { "op": "tag",       "unsellable": true, "price_markup": 0 }
+  },
+  "insignias": {
+    "seize":       { "trigger": "on_card_scored", "op": "add_chips", "value": 30 },
+    "bellow":      { "trigger": "on_card_scored", "op": "add_mult",  "value": 4 },
+    "fear":        { "trigger": "on_card_scored", "op": "add_chips", "value": 50 },
+    "cunning":     { "trigger": "on_card_scored", "op": "add_mult",  "value": 10 },
+    "delight":     { "trigger": "on_card_scored", "op": "mul_mult",  "value": 1.5 },
+    "morph":       { "trigger": "passive_card",   "op": "wild_suit" },
+    "chaos":       { "trigger": "on_card_scored", "op": "add_chips", "value": 50, "no_rank_no_suit": true },
+    "lurk":        { "trigger": "on_held_in_hand","op": "mul_mult",  "value": 1.5 },
+    "bind":        { "trigger": "on_round_end_held", "op": "grant_clues", "value": 3 },
+    "sacrifice":   { "trigger": "on_card_scored", "op": "mul_mult",  "value": 2.0, "destroy_chance": 0.25 },
+    "opportunity": { "trigger": "on_card_scored", "op": "chance_bonus", "mult_chance": 0.20, "mult_value": 20, "clue_chance": 0.07, "clue_value": 20 }
+  },
+  "opponents": {
+    "red_rose": {
+      "index": 1,
+      "name": { "en": "Red Rose", "zh": "红蔷薇" },
+      "ability": "lone_thorn",
+      "starting_clues_bonus": 10,
+      "hand_size": 8,
+      "informant_slots": 5,
+      "seal_slots": 2,
+      "plays_per_round": 4,
+      "discards_per_round": 4,
+      "deck_preset": "standard_52",
+      "available_difficulties": ["I", "II", "III", "IV", "V", "VI", "VII", "VIII"]
+    },
+    "alf": {
+      "index": 2,
+      "name": { "en": "Alf", "zh": "阿尔夫" },
+      "ability": "unsated_curiosity",
+      "starting_clues_bonus": 0,
+      "hand_size": 8,
+      "informant_slots": 6,
+      "seal_slots": 2,
+      "plays_per_round": 3,
+      "discards_per_round": 4,
+      "deck_preset": "standard_52",
+      "available_difficulties": ["VI", "VII", "VIII"]
+    },
+    "lorin": {
+      "index": 3,
+      "name": { "en": "Lorin", "zh": "洛林" },
+      "ability": "the_crownless",
+      "starting_clues_bonus": 0,
+      "hand_size": 8,
+      "informant_slots": 5,
+      "seal_slots": 2,
+      "plays_per_round": 4,
+      "discards_per_round": 4,
+      "deck_preset": "no_face_cards",
+      "available_difficulties": ["VI", "VII", "VIII"]
+    },
+    "bentham": {
+      "index": 4,
+      "name": { "en": "Bentham", "zh": "边沁" },
+      "ability": "flowing_source",
+      "starting_clues_bonus": 0,
+      "hand_size": 8,
+      "informant_slots": 5,
+      "seal_slots": 2,
+      "plays_per_round": 4,
+      "discards_per_round": 4,
+      "deck_preset": "standard_52",
+      "no_interest_bonus": true,
+      "remaining_discards_clue_bonus": 1,
+      "available_difficulties": ["VI", "VII", "VIII"]
+    },
+    "argos": {
+      "index": 5,
+      "name": { "en": "Argos", "zh": "阿戈斯" },
+      "ability": "hearty_banquet",
+      "starting_clues_bonus": 0,
+      "hand_size": 10,
+      "informant_slots": 4,
+      "seal_slots": 2,
+      "plays_per_round": 4,
+      "discards_per_round": 4,
+      "deck_preset": "standard_52",
+      "available_difficulties": ["VI", "VII", "VIII"]
+    },
+    "gratia": {
+      "index": 6,
+      "name": { "en": "Gratia", "zh": "格拉蒂娅" },
+      "ability": "pure_of_heart",
+      "starting_clues_bonus": 0,
+      "hand_size": 8,
+      "informant_slots": 5,
+      "seal_slots": 2,
+      "plays_per_round": 4,
+      "discards_per_round": 4,
+      "deck_preset": "moon_feather_52",
+      "available_difficulties": ["VI", "VII", "VIII"]
+    }
+  },
+  "difficulties": {
+    "I": {
+      "roman": "I",
+      "lounge": { "en": "Outsiders' Hall", "zh": "外客大厅" },
+      "regular_rounds": 6,
+      "victory_clue_delta": 0,
+      "discard_delta": 0,
+      "fated_chance": 0.0,
+      "has_finale": false,
+      "thresholds_verified": true,
+      "thresholds": [120, 225, 300, 1000, 1500, 2000]
+    },
+    "II": {
+      "roman": "II",
+      "lounge": { "en": "Public Parlour", "zh": "公共休息室" },
+      "regular_rounds": 8,
+      "victory_clue_delta": 0,
+      "discard_delta": 0,
+      "fated_chance": 0.0,
+      "has_finale": false,
+      "thresholds_verified": true,
+      "thresholds": [150, 225, 300, 1000, 1500, 2000, 3000, 4500]
+    },
+    "III": {
+      "roman": "III",
+      "lounge": { "en": "Silent Corridor", "zh": "静谧长廊" },
+      "regular_rounds": 10,
+      "victory_clue_delta": 0,
+      "discard_delta": 0,
+      "fated_chance": 0.0,
+      "has_finale": false,
+      "thresholds_verified": true,
+      "thresholds": [150, 225, 300, 1000, 1500, 2000, 3000, 4500, 6000, 7000]
+    },
+    "IV": {
+      "roman": "IV",
+      "lounge": { "en": "Contender Lounge", "zh": "竞逐休息室" },
+      "regular_rounds": 12,
+      "victory_clue_delta": -1,
+      "discard_delta": 0,
+      "fated_chance": 0.0,
+      "has_finale": true,
+      "thresholds_verified": true,
+      "thresholds": [150, 225, 300, 1000, 1500, 2000, 3000, 4500, 6000, 7000, 10500, 14000]
+    },
+    "V": {
+      "roman": "V",
+      "lounge": { "en": "Round Table Hall", "zh": "圆桌小厅" },
+      "regular_rounds": 12,
+      "victory_clue_delta": -1,
+      "discard_delta": 0,
+      "fated_chance": 0.0,
+      "has_finale": true,
+      "thresholds_verified": true,
+      "thresholds": [150, 225, 300, 1100, 1650, 2200, 3500, 5250, 7000, 8000, 14000, 16000]
+    },
+    "VI": {
+      "roman": "VI",
+      "lounge": { "en": "Velvet Chamber", "zh": "丝绒耳室" },
+      "regular_rounds": 12,
+      "victory_clue_delta": -1,
+      "discard_delta": 0,
+      "fated_chance": 0.2,
+      "has_finale": true,
+      "thresholds_verified": false,
+      "thresholds": [150, 225, 300, 1100, 1650, 2200, 3500, 5250, 7000, 8000, 14000, 20000]
+    },
+    "VII": {
+      "roman": "VII",
+      "lounge": { "en": "Candlelit Dais", "zh": "烛光高台" },
+      "regular_rounds": 14,
+      "victory_clue_delta": -1,
+      "discard_delta": -1,
+      "fated_chance": 0.35,
+      "has_finale": true,
+      "thresholds_verified": false,
+      "thresholds": [150, 225, 300, 1100, 1650, 2200, 3500, 5250, 7000, 8000, 12000, 16000, 20000, 30000]
+    },
+    "VIII": {
+      "roman": "VIII",
+      "lounge": { "en": "Scarlet Depths", "zh": "绯红深渊" },
+      "regular_rounds": 14,
+      "victory_clue_delta": -1,
+      "discard_delta": -1,
+      "fated_chance": 0.45,
+      "has_finale": true,
+      "thresholds_verified": false,
+      "thresholds": [150, 225, 300, 1500, 2250, 3000, 4000, 6000, 8000, 10000, 15000, 20000, 25000, 37500]
+    }
+  }
+}

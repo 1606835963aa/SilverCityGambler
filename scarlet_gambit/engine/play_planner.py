@@ -1,0 +1,503 @@
+"""Goal-aware play enumeration and Monte Carlo EV discard planner."""
+
+from __future__ import annotations
+
+import itertools
+import random
+from collections import Counter
+from typing import Sequence
+
+from .models import (
+    EVEN_RANKS,
+    ODD_RANKS,
+    OwnedInformant,
+    PlayDecision,
+    PlayingCard,
+    RoundState,
+    ScoreBreakdown,
+)
+from .scoring import ScoringEngine
+
+
+class PlayPlanner:
+    """Chooses optimal Play or Discard actions using exact scoring + Monte Carlo EV."""
+
+    def __init__(
+        self,
+        scoring: ScoringEngine | None = None,
+        mc_samples: int = 120,
+    ):
+        self.scoring = scoring or ScoringEngine()
+        self.mc_samples = mc_samples
+
+    def _owned_ids(self, informants: Sequence[OwnedInformant]) -> set[str]:
+        return {inf.card_id for inf in informants}
+
+    def _subset_priority_score(
+        self,
+        br: ScoreBreakdown,
+        played: list[PlayingCard],
+        held: list[PlayingCard],
+        state: RoundState,
+        owned_ids: set[str],
+    ) -> float:
+        """Secondary value of a play beyond raw chips*mult (scaling, clues, preservation)."""
+        bonus = 0.0
+        remaining_rounds = max(1, state.total_rounds - state.round_num + 1)
+        # Permanent scaling gains are worth a lot across remaining rounds
+        bonus += br.scaling_mult_gained * (45.0 * remaining_rounds)
+        bonus += br.scaling_chips_gained * (12.0 * remaining_rounds)
+        if br.hand_upgrade_triggered:
+            bonus += 180.0 * remaining_rounds
+        bonus += br.clues_gained * 80.0
+
+        # Favor keeping bind/lurk cards safely in hand
+        for hc in held:
+            if hc.insignia == "bind":
+                bonus += 40.0
+            elif hc.insignia == "lurk":
+                bonus += 25.0
+        # Slight penalty for risking Sacrifice card destruction on an easy win
+        for pc in played:
+            if pc.insignia == "sacrifice":
+                bonus -= 60.0
+        # If Unicorn Crown owned and easy round, High Card adds free random insignia
+        if "inf_unicorn_crown" in owned_ids and br.hand_type == "high_card":
+            if any(played[i].insignia is None for i in br.scoring_indices):
+                bonus += 35.0
+        # Slightly prefer spending fewer high cards if tied (unless unscored/radiation wants padding)
+        if not ({"inf_radiation", "inf_solitary_crown", "inf_discarded_crown"} & owned_ids):
+            bonus -= sum(pc.chip_value for pc in played) * 0.25
+        return bonus
+
+    def _fast_candidate_subsets(
+        self,
+        hand: list[PlayingCard],
+        four_card_fs: bool,
+        want_padding: bool,
+    ) -> list[tuple[int, ...]]:
+        """Generate ~10-18 highest-potential 1..5 card subsets for fast Monte Carlo inner loops."""
+        n = len(hand)
+        if n <= 5:
+            return [tuple(range(n))]
+
+        seen: set[tuple[int, ...]] = set()
+        out: list[tuple[int, ...]] = []
+
+        def add(idxs: Sequence[int]) -> None:
+            t = tuple(sorted(idxs))
+            if t and len(t) <= 5 and t not in seen:
+                seen.add(t)
+                out.append(t)
+
+        def pad_to_five(core: list[int]) -> list[int]:
+            if len(core) >= 5:
+                return core[:5]
+            core_set = set(core)
+            # Pick lowest-value cards as padding (or highest if radiation scores all)
+            extras = [i for i in range(n) if i not in core_set]
+            extras.sort(key=lambda i: hand[i].chip_value, reverse=want_padding)
+            return core + extras[: 5 - len(core)]
+
+        needed_fs = 4 if four_card_fs else 5
+        # 1. Rank groups
+        by_rank: dict[int, list[int]] = {}
+        for i, c in enumerate(hand):
+            if not c.is_chaos:
+                by_rank.setdefault(c.rank_value, []).append(i)
+        groups = sorted(by_rank.items(), key=lambda kv: (len(kv[1]), kv[0]), reverse=True)
+
+        if groups:
+            # Best pair / trips / quads / full house / two pair
+            g0 = groups[0][1]
+            add(g0[:4])
+            if want_padding:
+                add(pad_to_five(g0[:4]))
+            if len(groups) >= 2:
+                g1 = groups[1][1]
+                if len(g0) >= 3 and len(g1) >= 2:
+                    add(g0[:3] + g1[:2])  # Full house
+                if len(g0) >= 2 and len(g1) >= 2:
+                    add(g0[:2] + g1[:2])  # Two pair
+                    if want_padding:
+                        add(pad_to_five(g0[:2] + g1[:2]))
+            # High card
+            highest = max(range(n), key=lambda i: hand[i].rank_value)
+            add([highest])
+            if want_padding:
+                add(pad_to_five([highest]))
+
+        # 2. Flushes
+        for suit in ("moon", "rose", "snowflake", "feather"):
+            matched = [i for i, c in enumerate(hand) if (not c.is_chaos) and (c.suit == suit or c.is_wild_suit)]
+            if len(matched) >= needed_fs:
+                matched.sort(key=lambda i: hand[i].chip_value, reverse=True)
+                add(matched[:5])
+                if needed_fs == 4 and len(matched) == 4 and want_padding:
+                    add(pad_to_five(matched[:4]))
+
+        # 3. Straights (top run)
+        val_best: dict[int, int] = {}
+        for i, c in enumerate(hand):
+            if c.is_chaos:
+                continue
+            v = c.rank_value
+            if v not in val_best or hand[i].insignia is not None:
+                val_best[v] = i
+        vals = set(val_best.keys())
+        for top in range(14, needed_fs - 1, -1):
+            run = list(range(top, top - needed_fs, -1))
+            if all(r in vals for r in run):
+                idxs = [val_best[r] for r in run]
+                add(idxs)
+                if len(idxs) < 5 and want_padding:
+                    add(pad_to_five(idxs))
+                break
+        low_run = [14] + list(range(2, needed_fs + 1))
+        if all(r in vals for r in low_run):
+            add([val_best[r] for r in low_run])
+
+        # 4. Chaos cards combo
+        chaos = [i for i, c in enumerate(hand) if c.is_chaos]
+        if chaos:
+            add(pad_to_five(chaos[:5]))
+
+        return out or [(0,)]
+
+    def best_play_exact(
+        self,
+        state: RoundState,
+        plays_left_override: int | None = None,
+        discards_left_override: int | None = None,
+    ) -> tuple[tuple[int, ...], ScoreBreakdown, list[tuple[tuple[int, ...], ScoreBreakdown]]]:
+        """Exhaustively score all 1..5 card subsets of state.hand."""
+        hand = state.hand
+        n = len(hand)
+        plays_left = state.plays_left if plays_left_override is None else plays_left_override
+        discards_left = state.discards_left if discards_left_override is None else discards_left_override
+        owned_ids = self._owned_ids(state.informants)
+
+        all_results: list[tuple[tuple[int, ...], ScoreBreakdown]] = []
+        best_win: tuple[float, tuple[int, ...], ScoreBreakdown] | None = None
+        best_any: tuple[float, tuple[int, ...], ScoreBreakdown] | None = None
+        deficit = state.deficit
+
+        max_k = min(5, n)
+        for k in range(1, max_k + 1):
+            for combo in itertools.combinations(range(n), k):
+                played = [hand[i] for i in combo]
+                combo_set = set(combo)
+                held = [hand[i] for i in range(n) if i not in combo_set]
+                br = self.scoring.score_play(
+                    played,
+                    held=held,
+                    hand_levels=state.hand_levels,
+                    informants=state.informants,
+                    plays_left=plays_left,
+                    discards_left=discards_left,
+                    consecutive_high_card=state.consecutive_high_card,
+                    deck_chaos_count=state.deck_chaos_count,
+                )
+                all_results.append((combo, br))
+                sec = self._subset_priority_score(br, played, held, state, owned_ids)
+
+                if br.total_score >= deficit:
+                    # Winning play: prioritize permanent scaling/clues/preservation, then excess score
+                    win_key = sec + min(br.total_score - deficit, 500) * 0.01
+                    if best_win is None or win_key > best_win[0]:
+                        best_win = (win_key, combo, br)
+
+                # Non-winning objective: raw score + modest scaling tie-breaker
+                any_key = br.total_score + sec * 0.35
+                if best_any is None or any_key > best_any[0]:
+                    best_any = (any_key, combo, br)
+
+        if best_win is not None:
+            return best_win[1], best_win[2], all_results
+        assert best_any is not None
+        return best_any[1], best_any[2], all_results
+
+    def _best_play_fast_score(
+        self,
+        hand: list[PlayingCard],
+        state: RoundState,
+        four_card_fs: bool,
+        want_padding: bool,
+        discards_left: int,
+    ) -> tuple[int, float]:
+        """Fast best playable score (and secondary bonus) for MC rollouts."""
+        subsets = self._fast_candidate_subsets(hand, four_card_fs=four_card_fs, want_padding=want_padding)
+        best_score = -1
+        best_val = -1.0
+        n = len(hand)
+        for combo in subsets:
+            played = [hand[i] for i in combo]
+            cset = set(combo)
+            held = [hand[i] for i in range(n) if i not in cset]
+            br = self.scoring.score_play(
+                played,
+                held=held,
+                hand_levels=state.hand_levels,
+                informants=state.informants,
+                plays_left=state.plays_left,
+                discards_left=discards_left,
+                consecutive_high_card=state.consecutive_high_card,
+                deck_chaos_count=state.deck_chaos_count,
+            )
+            val = br.total_score + br.scaling_mult_gained * 35.0 + br.scaling_chips_gained * 10.0
+            if val > best_val:
+                best_val = val
+                best_score = br.total_score
+        return best_score, best_val
+
+    def _generate_discard_candidates(self, state: RoundState) -> list[tuple[int, ...]]:
+        """Generate focused, high-leverage discard candidates (1..5 cards)."""
+        hand = state.hand
+        n = len(hand)
+        owned_ids = self._owned_ids(state.informants)
+        candidates: list[tuple[int, ...]] = []
+        seen: set[tuple[int, ...]] = set()
+
+        def add_keep(keep: set[int]) -> None:
+            disc = [i for i in range(n) if i not in keep]
+            if not disc:
+                return
+            # Cap discard at 5 cards (drop lowest chip cards first)
+            if len(disc) > 5:
+                disc.sort(key=lambda i: (hand[i].insignia is not None, hand[i].chip_value))
+                disc = disc[:5]
+            t = tuple(sorted(disc))
+            if t not in seen:
+                seen.add(t)
+                candidates.append(t)
+
+        # Protect held-in-hand Lurk/Bind cards when building discard lists
+        protected = {i for i, c in enumerate(hand) if c.insignia in ("lurk", "bind")}
+
+        # 1. Flush chases for any suit with >= 3 cards (or >= 2 if Flush is upgraded / flush informants owned)
+        flush_boosted = (
+            state.hand_levels.get("flush", 1) >= 2
+            or bool(owned_ids & {"inf_bloodline_crown", "inf_shared_joy_crown", "inf_crescent_crown", "inf_gale_crown", "inf_frost_crown", "inf_bloodrose_crown", "inf_clemency"})
+        )
+        min_suit = 2 if flush_boosted else 3
+        for suit in ("moon", "rose", "snowflake", "feather"):
+            matched = {i for i, c in enumerate(hand) if (not c.is_chaos) and (c.suit == suit or c.is_wild_suit)}
+            if len(matched) >= min_suit and len(matched) < n:
+                add_keep(matched | protected)
+
+        # 2. Keep pairs / two pairs / trips / quads -> chase Full House / Four of a Kind
+        by_rank: dict[int, list[int]] = {}
+        for i, c in enumerate(hand):
+            if not c.is_chaos:
+                by_rank.setdefault(c.rank_value, []).append(i)
+        groups = sorted(by_rank.items(), key=lambda kv: (len(kv[1]), kv[0]), reverse=True)
+        if groups and len(groups[0][1]) >= 2:
+            top_keep = set(groups[0][1]) | protected
+            add_keep(top_keep)
+            if len(groups) >= 2 and len(groups[1][1]) >= 2:
+                add_keep(set(groups[0][1]) | set(groups[1][1]) | protected)
+
+        # 3. Straight chase (best 3-4 card window of span <= 5)
+        val_to_idx: dict[int, int] = {}
+        for i, c in enumerate(hand):
+            if not c.is_chaos and c.rank_value not in val_to_idx:
+                val_to_idx[c.rank_value] = i
+        best_win_keep: set[int] = set()
+        for start in range(2, 11):
+            window = set(range(start, start + 5))
+            hit = {val_to_idx[v] for v in window if v in val_to_idx}
+            if len(hit) > len(best_win_keep):
+                best_win_keep = hit
+        if len(best_win_keep) >= 3:
+            add_keep(best_win_keep | protected)
+
+        # 4. Synergy card keepers (Face / Odd / Even)
+        if owned_ids & {"inf_debut", "inf_high_society", "inf_encore"}:
+            faces = {i for i, c in enumerate(hand) if c.is_face}
+            if 1 <= len(faces) < n:
+                add_keep(faces | protected)
+        if "inf_wonder_crown" in owned_ids:
+            odds = {i for i, c in enumerate(hand) if c.rank in ODD_RANKS}
+            if 2 <= len(odds) < n:
+                add_keep(odds | protected)
+        if "inf_convergence_crown" in owned_ids:
+            evens = {i for i, c in enumerate(hand) if c.rank in EVEN_RANKS}
+            if 2 <= len(evens) < n:
+                add_keep(evens | protected)
+
+        # 5. Pure discard of 3, 4, or 5 weakest cards (keep highest ranks)
+        ranked_idxs = sorted(range(n), key=lambda i: (hand[i].insignia is not None, hand[i].rank_value))
+        for drop_k in (3, 4, 5):
+            if drop_k < n:
+                keep = set(ranked_idxs[drop_k:]) | protected
+                add_keep(keep)
+
+        # 6. Commoner's Chronicle: discard 2+ insignia cards for +5 clues if safe
+        if "inf_commoners_chronicle" in owned_ids:
+            ins_idxs = [i for i, c in enumerate(hand) if c.insignia is not None]
+            if len(ins_idxs) >= 2:
+                t = tuple(sorted(ins_idxs[:5]))
+                if t not in seen:
+                    seen.add(t)
+                    candidates.append(t)
+
+        return candidates
+
+    def choose_action(
+        self,
+        state: RoundState,
+        rng: random.Random | None = None,
+    ) -> PlayDecision:
+        """Choose optimal Play or Discard action for the current round state."""
+        if not state.hand:
+            return PlayDecision(action="play", indices=(), hand_type="high_card", expected_score=0.0, reason="empty hand")
+
+        local_rng = rng or random.Random(42)
+        owned_ids = self._owned_ids(state.informants)
+        mods = self.scoring.active_rules(state.informants)
+        deficit = state.deficit
+
+        best_idxs, best_br, all_plays = self.best_play_exact(state)
+
+        # 1. Immediate one-shot win -> ALWAYS take it (saves remaining plays = +1 clue each!)
+        if best_br.total_score >= deficit:
+            return PlayDecision(
+                action="play",
+                indices=best_idxs,
+                hand_type=best_br.hand_type,
+                expected_score=float(best_br.total_score),
+                reason=f"one-shot clear ({best_br.total_score} >= {deficit})",
+            )
+
+        # 2. Check Last Stand staging: if we have plays_left > 1 and can't one-shot now,
+        # check if our current strongest hand would one-shot on the final play (x3 mult).
+        if "inf_last_stand" in owned_ids and state.plays_left > 1 and state.discards_left == 0:
+            last_idxs, last_br, _ = self.best_play_exact(state, plays_left_override=1)
+            if last_br.total_score >= deficit and best_br.total_score * state.plays_left < deficit:
+                # Play a 1-card throwaway NOT in last_idxs so we keep the winning hand for plays_left==1
+                keep_set = set(last_idxs)
+                junk = [i for i in range(len(state.hand)) if i not in keep_set]
+                if junk:
+                    junk.sort(key=lambda i: state.hand[i].chip_value)
+                    throw_idx = (junk[0],)
+                    t_br = self.scoring.score_play(
+                        [state.hand[junk[0]]],
+                        held=[state.hand[i] for i in range(len(state.hand)) if i != junk[0]],
+                        hand_levels=state.hand_levels,
+                        informants=state.informants,
+                        plays_left=state.plays_left,
+                        discards_left=state.discards_left,
+                    )
+                    return PlayDecision(
+                        action="play",
+                        indices=throw_idx,
+                        hand_type=t_br.hand_type,
+                        expected_score=float(t_br.total_score),
+                        reason=f"stage combo for Last Stand x3 ({last_br.total_score} >= {deficit})",
+                    )
+
+        # 3. Consider Monte Carlo EV Discard when discards_left > 0 and deck has unseen cards
+        if state.discards_left > 0 and state.deck_remaining:
+            needed_per_play = deficit / max(1, state.plays_left)
+            # Check Asceticism (苦修) protection: keep discards_left >= 3 unless we're genuinely threatened
+            protect_asceticism = (
+                "inf_asceticism" in owned_ids
+                and state.discards_left <= 3
+                and best_br.total_score * state.plays_left >= deficit * 1.15
+            )
+            # Also don't waste discards if our current play easily beats per-play pace (unless we can chase 1-shot!)
+            should_evaluate_discard = (not protect_asceticism) and (
+                best_br.total_score < deficit
+                and (
+                    best_br.total_score < needed_per_play * 1.10
+                    or state.plays_left == 1
+                    or (best_br.total_score < deficit and state.discards_left >= 2)
+                )
+            )
+
+            if should_evaluate_discard:
+                want_padding = bool(
+                    owned_ids & {"inf_radiation", "inf_solitary_crown", "inf_discarded_crown", "inf_high_stability"}
+                )
+                candidates = self._generate_discard_candidates(state)
+                deck = state.deck_remaining
+                deck_len = len(deck)
+                next_discards = state.discards_left - 1
+
+                # Baseline: value of playing immediately (and keeping our discard intact)
+                baseline_val = float(best_br.total_score)
+                # Slight hurdle to prevent pointless 2-point micro-discards that waste a discard
+                hurdle = max(25.0, baseline_val * 0.08)
+                # Heavy hurdle if breaking Asceticism's 3-discard threshold
+                if "inf_asceticism" in owned_ids and state.discards_left == 3:
+                    hurdle += max(200.0, deficit * 0.30)
+
+                best_disc_ev = -1.0
+                best_disc: tuple[int, ...] | None = None
+                best_disc_win_rate = 0.0
+
+                samples = self.mc_samples
+                for disc in candidates:
+                    disc_set = set(disc)
+                    kept = [state.hand[i] for i in range(len(state.hand)) if i not in disc_set]
+                    draw_k = min(len(disc), deck_len)
+                    if draw_k <= 0:
+                        continue
+
+                    # Betrayer bonus for discarding face cards
+                    betrayer_bonus = 0.0
+                    if "inf_betrayer" in owned_ids:
+                        face_disc = sum(1 for i in disc if state.hand[i].is_face)
+                        betrayer_bonus = face_disc * 5.0 * 4.0
+
+                    # Commoner's Chronicle bonus
+                    chronicle_bonus = 0.0
+                    if "inf_commoners_chronicle" in owned_ids:
+                        ins_disc = sum(1 for i in disc if state.hand[i].insignia is not None)
+                        if ins_disc >= 2:
+                            chronicle_bonus = 120.0
+
+                    total_ev = 0.0
+                    wins = 0
+                    for _ in range(samples):
+                        drawn = local_rng.sample(deck, draw_k)
+                        sim_hand = kept + drawn
+                        sc, val = self._best_play_fast_score(
+                            sim_hand,
+                            state,
+                            four_card_fs=mods["four_card_flush_straight"],
+                            want_padding=want_padding,
+                            discards_left=next_discards,
+                        )
+                        if sc >= deficit:
+                            wins += 1
+                            # Reward achieving one-shot win (saves a play = +1 clue + guarantees survival)
+                            total_ev += max(val, float(deficit)) + 90.0
+                        else:
+                            total_ev += val
+
+                    ev = (total_ev / samples) + betrayer_bonus + chronicle_bonus
+                    if ev > best_disc_ev:
+                        best_disc_ev = ev
+                        best_disc = disc
+                        best_disc_win_rate = wins / samples
+
+                if best_disc is not None and best_disc_ev > baseline_val + hurdle:
+                    return PlayDecision(
+                        action="discard",
+                        indices=best_disc,
+                        hand_type=best_br.hand_type,
+                        expected_score=best_disc_ev,
+                        reason=(
+                            f"MC discard EV {best_disc_ev:.0f} > play {baseline_val:.0f} "
+                            f"(1-shot prob {best_disc_win_rate:.0%})"
+                        ),
+                    )
+
+        return PlayDecision(
+            action="play",
+            indices=best_idxs,
+            hand_type=best_br.hand_type,
+            expected_score=float(best_br.total_score),
+            reason=f"best play {best_br.hand_type} ({best_br.total_score} / deficit {deficit})",
+        )

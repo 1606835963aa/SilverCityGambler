@@ -1,0 +1,80 @@
+{
+  "locale": "zh_CN",
+  "ocr_language": "zh-Hans-CN",
+  "game_title": "红藤秘弈",
+  "categories": {
+    "informant": "知情者",
+    "lager": "拉格",
+    "seal": "火漆印章",
+    "other": "其他"
+  },
+  "suits": {
+    "moon": "月牙",
+    "rose": "蔷薇",
+    "snowflake": "雪花",
+    "feather": "羽毛"
+  },
+  "rarities": {
+    "common": ["普通"],
+    "uncommon": ["罕见"],
+    "rare": ["稀有"],
+    "epic": ["史诗"],
+    "supreme": ["至高"],
+    "legendary": ["传说"]
+  },
+  "editions": {
+    "fear": ["恐惧"],
+    "cunning": ["狡猾"],
+    "delight": ["愉悦"],
+    "fated": ["宿命", "命定", "Fated"]
+  },
+  "hand_types": {
+    "straight_flush": ["族中秘闻", "同花顺"],
+    "four_of_a_kind": ["四家族", "四条"],
+    "full_house": ["三二互证", "葫芦"],
+    "flush": ["同族", "同花"],
+    "straight": ["连环", "顺子"],
+    "three_of_a_kind": ["三方", "三条"],
+    "two_pair": ["双发", "两对"],
+    "one_pair": ["成对", "一对"],
+    "high_card": ["散证", "高牌"]
+  },
+  "ui": {
+    "shop_headers": ["桌边服务", "餐桌服务"],
+    "next_round": ["下一回合"],
+    "reroll": ["更换"],
+    "purchase": ["购买", "购头", "购入", "购"],
+    "sell": ["出售"],
+    "play": ["出牌"],
+    "discard": ["弃牌"],
+    "reset": ["重置"],
+    "tally": ["结算"],
+    "scarlet_finale": ["红藤尽头"],
+    "level_select": ["关卡选择", "常规回合数", "房间效果", "完美通关可获得窥秘度"],
+    "start_game": ["开始竞秘", "开始窥秘"],
+    "challenge": ["挑战"],
+    "continue_prompt": ["点击任意处继续", "任意处继续", "点击屏幕继续"],
+    "confirm": ["确定", "确认", "我知道了"],
+    "claim_rewards": ["领取奖励"],
+    "exit": ["退出"],
+    "retry": ["再次尝试", "重新开始", "再来一局"],
+    "first_clear": ["首通奖励"],
+    "obtained_items": ["获得道具"],
+    "contention_rewards": ["竞秘奖励", "竟秘奖励", "通关奖励", "空闲行程"],
+    "round_start": ["回合开始"],
+    "victory_clues": ["获得秘密线索", "秘密线索"],
+    "remaining_plays": ["剩余出牌次数", "剩余出牌"],
+    "remaining_discards": ["剩余弃牌次数", "剩余弃牌"],
+    "victory_reward": ["获胜奖励", "胜利奖励"],
+    "bonus_info": ["额外线索", "利息奖励"],
+    "failure_markers": ["本次窥秘未能获得窥秘度", "未能获得窥秘度", "再次尝试", "挑战失败"],
+    "summary_markers": ["单次出牌最高传闻值", "最常打出的传闻类型", "知情者组合"],
+    "opponent_markers": ["对手选择", "红藤漫游", "窥秘成就"],
+    "locked_markers": ["未解锁", "尚未解锁", "需要通关", "通关前序", "已锁定"],
+    "informant_counter_prefix": ["知情者"],
+    "seal_counter_prefix": ["火漆印章"],
+    "round_label": ["回合"],
+    "difficulty_label": ["难度"],
+    "regular_rounds_label": ["常规回合数"]
+  }
+}

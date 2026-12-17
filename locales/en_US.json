@@ -1,0 +1,80 @@
+{
+  "locale": "en_US",
+  "ocr_language": "en-US",
+  "game_title": "Scarlet Gambit",
+  "categories": {
+    "informant": "Informant",
+    "lager": "Lager",
+    "seal": "Wax Seal",
+    "other": "Other"
+  },
+  "suits": {
+    "moon": "Moon",
+    "rose": "Rose",
+    "snowflake": "Snowflake",
+    "feather": "Feather"
+  },
+  "rarities": {
+    "common": ["Common"],
+    "uncommon": ["Uncommon"],
+    "rare": ["Rare"],
+    "epic": ["Epic"],
+    "supreme": ["Supreme"],
+    "legendary": ["Legendary"]
+  },
+  "editions": {
+    "fear": ["Fear"],
+    "cunning": ["Cunning"],
+    "delight": ["Delight"],
+    "fated": ["Fated"]
+  },
+  "hand_types": {
+    "straight_flush": ["Straight Flush"],
+    "four_of_a_kind": ["Four of a Kind"],
+    "full_house": ["Full House"],
+    "flush": ["Flush"],
+    "straight": ["Straight"],
+    "three_of_a_kind": ["Three of a Kind"],
+    "two_pair": ["Two Pair"],
+    "one_pair": ["One Pair"],
+    "high_card": ["High Card"]
+  },
+  "ui": {
+    "shop_headers": ["Table Service"],
+    "next_round": ["Next Round"],
+    "reroll": ["Reroll"],
+    "purchase": ["Purchase", "Buy"],
+    "sell": ["Sell"],
+    "play": ["Play"],
+    "discard": ["Discard"],
+    "reset": ["Reset"],
+    "tally": ["Tally"],
+    "scarlet_finale": ["Scarlet Finale"],
+    "level_select": ["Level Selection", "Select Stage"],
+    "start_game": ["Begin", "Start"],
+    "challenge": ["Challenge"],
+    "continue_prompt": ["Click anywhere to continue", "Tap anywhere to continue", "Continue"],
+    "confirm": ["Confirm", "OK", "Got it"],
+    "claim_rewards": ["Claim Rewards", "Claim"],
+    "exit": ["Exit"],
+    "retry": ["Try Again", "Retry"],
+    "first_clear": ["First-Clear Rewards", "First Clear"],
+    "obtained_items": ["Items Obtained", "Obtained Items"],
+    "contention_rewards": ["Contention Rewards", "Contention", "Free Time"],
+    "round_start": ["Round Start"],
+    "victory_clues": ["Obtained Insider Info", "Insider Info"],
+    "remaining_plays": ["Remaining Plays"],
+    "remaining_discards": ["Remaining Discards"],
+    "victory_reward": ["Victory Rewards"],
+    "bonus_info": ["Bonus Info"],
+    "failure_markers": ["Defeat", "Try Again", "Failed"],
+    "summary_markers": ["Highest Chip Value", "Most Played Hand", "Informant Combination"],
+    "opponent_markers": ["Scarlet Sojourn", "Opponent", "Challenge"],
+    "locked_markers": ["Locked", "Not Unlocked", "Clear previous"],
+    "informant_counter_prefix": ["Informants", "Confidants"],
+    "seal_counter_prefix": ["Wax Seals"],
+    "round_label": ["Round"],
+    "difficulty_label": ["Difficulty"],
+    "regular_rounds_label": ["Regular Rounds"]
+  }
+}

@@ -1,0 +1,1209 @@
+{
+  "schema_version": 2,
+  "description": "Scarlet Gambit bilingual master card database (v2). Static card definitions only; runtime editions (Fear/Cunning/Delight/Fated) and dynamic scaling counters live on runtime instances.",
+  "cards": [
+    {
+      "id": "lager_solo",
+      "category": "lager",
+      "rarity": "none",
+      "base_price": 3,
+      "name": { "en": "Solo Lager", "zh": "孤独拉格" },
+      "ocr_aliases": { "zh": [], "en": [] },
+      "effect_text": {
+        "en": "Upgrade High Card: +10 Chips, +2 Integrity",
+        "zh": "提升散证等级，+10传闻+2可信度"
+      },
+      "upgrade_hand_type": "high_card",
+      "effects": [{ "trigger": "on_purchase", "op": "upgrade_hand", "hand_type": "high_card", "chips": 10, "mult": 2 }],
+      "confirmed": { "en": true, "zh": true },
+      "notes": "Verified from live shop screenshot and AllThingsHow."
+    },
+    {
+      "id": "lager_golden",
+      "category": "lager",
+      "rarity": "none",
+      "base_price": 3,
+      "name": { "en": "Golden Lager", "zh": "琥珀拉格" },
+      "ocr_aliases": { "zh": [], "en": [] },
+      "effect_text": {
+        "en": "Upgrade One Pair: +15 Chips, +2 Integrity",
+        "zh": "提升成对等级，+15传闻+2可信度"
+      },
+      "upgrade_hand_type": "one_pair",
+      "effects": [{ "trigger": "on_purchase", "op": "upgrade_hand", "hand_type": "one_pair", "chips": 15, "mult": 2 }],
+      "confirmed": { "en": true, "zh": true },
+      "notes": "Verified from live shop screenshot 020 and AllThingsHow."
+    },
+    {
+      "id": "lager_double_strength",
+      "category": "lager",
+      "rarity": "none",
+      "base_price": 3,
+      "name": { "en": "Double Strength Lager", "zh": "双料拉格" },
+      "ocr_aliases": { "zh": [], "en": [] },
+      "effect_text": {
+        "en": "Upgrade Two Pair: +20 Chips, +2 Integrity",
+        "zh": "提升双发等级，+20传闻+2可信度"
+      },
+      "upgrade_hand_type": "two_pair",
+      "effects": [{ "trigger": "on_purchase", "op": "upgrade_hand", "hand_type": "two_pair", "chips": 20, "mult": 2 }],
+      "confirmed": { "en": true, "zh": true },
+      "notes": "Verified from live shop screenshot 009 and AllThingsHow/NerdsChalk."
+    },
+    {
+      "id": "lager_triple_brew",
+      "category": "lager",
+      "rarity": "none",
+      "base_price": 3,
+      "name": { "en": "Triple Brew Lager", "zh": "三花拉格" },
+      "ocr_aliases": { "zh": [], "en": [] },
+      "effect_text": {
+        "en": "Upgrade Three of a Kind: +20 Chips, +2 Integrity",
+        "zh": "提升三方等级，+20传闻+2可信度"
+      },
+      "upgrade_hand_type": "three_of_a_kind",
+      "effects": [{ "trigger": "on_purchase", "op": "upgrade_hand", "hand_type": "three_of_a_kind", "chips": 20, "mult": 2 }],
+      "confirmed": { "en": true, "zh": true },
+      "notes": "Verified from live shop screenshot 035/045 and AllThingsHow."
+    },
+    {
+      "id": "lager_five_moons",
+      "category": "lager",
+      "rarity": "none",
+      "base_price": 3,
+      "name": { "en": "Five Moons Lager", "zh": "五月拉格" },
+      "ocr_aliases": { "zh": [], "en": [] },
+      "effect_text": {
+        "en": "Upgrade Straight: +30 Chips, +3 Integrity",
+        "zh": "提升连环等级，+30传闻+3可信度"
+      },
+      "upgrade_hand_type": "straight",
+      "effects": [{ "trigger": "on_purchase", "op": "upgrade_hand", "hand_type": "straight", "chips": 30, "mult": 3 }],
+      "confirmed": { "en": true, "zh": true },
+      "notes": "Ingested from pending card screenshot; completes all 9 Lagers."
+    },
+    {
+      "id": "lager_unity",
+      "category": "lager",
+      "rarity": "none",
+      "base_price": 3,
+      "name": { "en": "Unity Lager", "zh": "同心拉格" },
+      "ocr_aliases": { "zh": [], "en": [] },
+      "effect_text": {
+        "en": "Upgrade Flush: +15 Chips, +3 Integrity",
+        "zh": "提升同族等级，+15传闻+3可信度"
+      },
+      "upgrade_hand_type": "flush",
+      "effects": [{ "trigger": "on_purchase", "op": "upgrade_hand", "hand_type": "flush", "chips": 15, "mult": 3 }],
+      "confirmed": { "en": true, "zh": true },
+      "notes": "Verified from live shop screenshot 008 and AllThingsHow."
+    },
+    {
+      "id": "lager_smokey",
+      "category": "lager",
+      "rarity": "none",
+      "base_price": 3,
+      "name": { "en": "Smokey Lager", "zh": "烟熏拉格" },
+      "ocr_aliases": { "zh": [], "en": [] },
+      "effect_text": {
+        "en": "Upgrade Full House: +25 Chips, +3 Integrity",
+        "zh": "提升三二互证等级，+25传闻+3可信度"
+      },
+      "upgrade_hand_type": "full_house",
+      "effects": [{ "trigger": "on_purchase", "op": "upgrade_hand", "hand_type": "full_house", "chips": 25, "mult": 3 }],
+      "confirmed": { "en": true, "zh": true },
+      "notes": "Verified from trace3 and AllThingsHow."
+    },
+    {
+      "id": "lager_quadra",
+      "category": "lager",
+      "rarity": "none",
+      "base_price": 3,
+      "name": { "en": "Quadra Lager", "zh": "四彩拉格" },
+      "ocr_aliases": { "zh": [], "en": [] },
+      "effect_text": {
+        "en": "Upgrade Four of a Kind: +40 Chips, +4 Integrity",
+        "zh": "提升四家族等级，+40传闻+4可信度"
+      },
+      "upgrade_hand_type": "four_of_a_kind",
+      "effects": [{ "trigger": "on_purchase", "op": "upgrade_hand", "hand_type": "four_of_a_kind", "chips": 40, "mult": 4 }],
+      "confirmed": { "en": true, "zh": true },
+      "notes": "Verified from live shop screenshot 014 and AllThingsHow."
+    },
+    {
+      "id": "lager_ambrosia",
+      "category": "lager",
+      "rarity": "none",
+      "base_price": 3,
+      "name": { "en": "Ambrosia Lager", "zh": "完美拉格" },
+      "ocr_aliases": { "zh": [], "en": [] },
+      "effect_text": {
+        "en": "Upgrade Straight Flush: +40 Chips, +5 Integrity",
+        "zh": "提升族中秘闻等级，+40传闻+5可信度"
+      },
+      "upgrade_hand_type": "straight_flush",
+      "effects": [{ "trigger": "on_purchase", "op": "upgrade_hand", "hand_type": "straight_flush", "chips": 40, "mult": 5 }],
+      "confirmed": { "en": true, "zh": true },
+      "notes": "Verified from live shop screenshot 040 and AllThingsHow."
+    },
+
+    {
+      "id": "seal_data_leak",
+      "category": "seal",
+      "rarity": "none",
+      "base_price": 4,
+      "name": { "en": "Data Leak", "zh": "溢流" },
+      "ocr_aliases": { "zh": [], "en": [] },
+      "effect_text": {
+        "en": "Double Insider Info (max +20)",
+        "zh": "秘密线索数量加倍，最高20"
+      },
+      "upgrade_hand_type": null,
+      "effects": [{ "trigger": "on_use_immediate", "op": "double_clues", "cap": 20, "targets_needed": 0 }],
+      "confirmed": { "en": true, "zh": true },
+      "notes": "Zero-target safe economy seal; profitable whenever clues > 4."
+    },
+    {
+      "id": "seal_moonlight_fervour",
+      "category": "seal",
+      "rarity": "none",
+      "base_price": 2,
+      "name": { "en": "Moonlight Fervour", "zh": "趋光" },
+      "ocr_aliases": { "zh": [], "en": [] },
+      "effect_text": {
+        "en": "Convert up to 3 selected non-face cards to Moon suit",
+        "zh": "将最多3张选定传闻转换为月牙花色"
+      },
+      "upgrade_hand_type": null,
+      "effects": [{ "trigger": "on_use_cards", "op": "convert_suit", "suit": "moon", "max_targets": 3, "exclude_face": true }],
+      "confirmed": { "en": true, "zh": true },
+      "notes": "Verified from screenshot 020 and AllThingsHow."
+    },
+    {
+      "id": "seal_frost_over",
+      "category": "seal",
+      "rarity": "none",
+      "base_price": 2,
+      "name": { "en": "Frost Over", "zh": "结晶" },
+      "ocr_aliases": { "zh": ["结品"], "en": [] },
+      "effect_text": {
+        "en": "Convert up to 3 selected non-face cards to Snowflake suit",
+        "zh": "将最多3张选定传闻转换为雪花花色"
+      },
+      "upgrade_hand_type": null,
+      "effects": [{ "trigger": "on_use_cards", "op": "convert_suit", "suit": "snowflake", "max_targets": 3, "exclude_face": true }],
+      "confirmed": { "en": true, "zh": false },
+      "notes": "Cleaned from OCR typo '结品' and missing blue character '雪' in '花花色'."
+    },
+    {
+      "id": "seal_spout_wings",
+      "category": "seal",
+      "rarity": "none",
+      "base_price": 2,
+      "name": { "en": "Spout Wings", "zh": "振翅" },
+      "ocr_aliases": { "zh": [], "en": [] },
+      "effect_text": {
+        "en": "Convert up to 3 selected non-face cards to Feather suit",
+        "zh": "将最多3张选定传闻转换为羽毛花色"
+      },
+      "upgrade_hand_type": null,
+      "effects": [{ "trigger": "on_use_cards", "op": "convert_suit", "suit": "feather", "max_targets": 3, "exclude_face": true }],
+      "confirmed": { "en": true, "zh": true },
+      "notes": "Verified from screenshot 040 and AllThingsHow."
+    },
+    {
+      "id": "seal_verdant_growth",
+      "category": "seal",
+      "rarity": "none",
+      "base_price": 2,
+      "name": { "en": "Verdant Growth", "zh": "生息" },
+      "ocr_aliases": { "zh": [], "en": [] },
+      "effect_text": {
+        "en": "Convert up to 3 selected non-face cards to Rose suit",
+        "zh": "将最多3张选定传闻转换为蔷薇花色"
+      },
+      "upgrade_hand_type": null,
+      "effects": [{ "trigger": "on_use_cards", "op": "convert_suit", "suit": "rose", "max_targets": 3, "exclude_face": true }],
+      "confirmed": { "en": true, "zh": true },
+      "notes": "Ingested from pending screenshot unk-e3facb84."
+    },
+    {
+      "id": "seal_ascension",
+      "category": "seal",
+      "rarity": "none",
+      "base_price": 3,
+      "name": { "en": "Ascension", "zh": "升格" },
+      "ocr_aliases": { "zh": [], "en": [] },
+      "effect_text": {
+        "en": "Add Seize Insignia (+30 Chips) to 2 selected cards",
+        "zh": "为2张选定传闻添加劫夺印记（劫夺印记：+30传闻）"
+      },
+      "upgrade_hand_type": null,
+      "effects": [{ "trigger": "on_use_cards", "op": "add_insignia", "insignia": "seize", "max_targets": 2 }],
+      "confirmed": { "en": true, "zh": true },
+      "notes": "Verified from screenshot 006/011."
+    },
+    {
+      "id": "seal_empowerment",
+      "category": "seal",
+      "rarity": "none",
+      "base_price": 3,
+      "name": { "en": "Empowerment", "zh": "赋权" },
+      "ocr_aliases": { "zh": [], "en": [] },
+      "effect_text": {
+        "en": "Add Bellow Insignia (+4 Integrity) to 2 selected cards",
+        "zh": "为2张选定传闻添加重啸印记（重啸印记：+4可信度）"
+      },
+      "upgrade_hand_type": null,
+      "effects": [{ "trigger": "on_use_cards", "op": "add_insignia", "insignia": "bellow", "max_targets": 2 }],
+      "confirmed": { "en": true, "zh": true },
+      "notes": "Ingested from pending screenshot unk-71756015."
+    },
+    {
+      "id": "seal_alchemy",
+      "category": "seal",
+      "rarity": "none",
+      "base_price": 3,
+      "name": { "en": "Alchemy", "zh": "炼金" },
+      "ocr_aliases": { "zh": [], "en": [] },
+      "effect_text": {
+        "en": "Add Morph Insignia (counts as any suit) to 1 selected card",
+        "zh": "为1张选定传闻添加形变印记（形变印记：可被视作任意花色）"
+      },
+      "upgrade_hand_type": null,
+      "effects": [{ "trigger": "on_use_cards", "op": "add_insignia", "insignia": "morph", "max_targets": 1 }],
+      "confirmed": { "en": true, "zh": true },
+      "notes": "Verified from screenshot 009."
+    },
+    {
+      "id": "seal_decay",
+      "category": "seal",
+      "rarity": "none",
+      "base_price": 3,
+      "name": { "en": "Decay", "zh": "衰变" },
+      "ocr_aliases": { "zh": [], "en": [] },
+      "effect_text": {
+        "en": "Destroy up to 2 selected cards",
+        "zh": "摧毁最多2张选定传闻"
+      },
+      "upgrade_hand_type": null,
+      "effects": [{ "trigger": "on_use_cards", "op": "destroy_cards", "max_targets": 2 }],
+      "confirmed": { "en": true, "zh": true },
+      "notes": "Verified from screenshot 010/045."
+    },
+    {
+      "id": "seal_transformation",
+      "category": "seal",
+      "rarity": "none",
+      "base_price": 3,
+      "name": { "en": "Transformation", "zh": "嬗变" },
+      "ocr_aliases": { "zh": [], "en": [] },
+      "effect_text": {
+        "en": "Add Chaos Insignia (+50 Chips, no rank or suit) to 1 selected card",
+        "zh": "为1张选定传闻添加混沌印记（混沌印记：+50传闻，无点数无花色）"
+      },
+      "upgrade_hand_type": null,
+      "effects": [{ "trigger": "on_use_cards", "op": "add_insignia", "insignia": "chaos", "max_targets": 1 }],
+      "confirmed": { "en": true, "zh": true },
+      "notes": "Verified from trace3 and AllThingsHow."
+    },
+    {
+      "id": "seal_chains",
+      "category": "seal",
+      "rarity": "none",
+      "base_price": 3,
+      "name": { "en": "Chains", "zh": "枷锁" },
+      "ocr_aliases": { "zh": [], "en": [] },
+      "effect_text": {
+        "en": "Add Bind Insignia (held at round end: +3 Insider Info) to 1 selected card",
+        "zh": "为1张选定传闻添加挟持印记（挟持印记：回合结束时，此传闻还在手牌之中，获得3则秘密线索）"
+      },
+      "upgrade_hand_type": null,
+      "effects": [{ "trigger": "on_use_cards", "op": "add_insignia", "insignia": "bind", "max_targets": 1 }],
+      "confirmed": { "en": true, "zh": true },
+      "notes": "Verified from trace3 and AllThingsHow."
+    },
+    {
+      "id": "seal_disappearance",
+      "category": "seal",
+      "rarity": "none",
+      "base_price": 3,
+      "name": { "en": "Disappearance", "zh": "熄迹" },
+      "ocr_aliases": { "zh": [], "en": [] },
+      "effect_text": {
+        "en": "Add Lurk Insignia (held in hand: x1.5 Integrity) to 1 selected card",
+        "zh": "为1张选定传闻添加蛰伏印记（蛰伏印记：此传闻留在手牌中时，×1.5可信度）"
+      },
+      "upgrade_hand_type": null,
+      "effects": [{ "trigger": "on_use_cards", "op": "add_insignia", "insignia": "lurk", "max_targets": 1 }],
+      "confirmed": { "en": true, "zh": true },
+      "notes": "Verified from trace3 and AllThingsHow."
+    },
+    {
+      "id": "seal_offering",
+      "category": "seal",
+      "rarity": "none",
+      "base_price": 3,
+      "name": { "en": "Offering", "zh": "献礼" },
+      "ocr_aliases": { "zh": [], "en": [] },
+      "effect_text": {
+        "en": "Add Sacrifice Insignia (x2 Integrity, 25% chance to be destroyed when played) to 1 selected card",
+        "zh": "为1张选定传闻添加献身印记（献身印记：×2可信度，此传闻被打出时有25%概率被摧毁）"
+      },
+      "upgrade_hand_type": null,
+      "effects": [{ "trigger": "on_use_cards", "op": "add_insignia", "insignia": "sacrifice", "max_targets": 1 }],
+      "confirmed": { "en": true, "zh": true },
+      "notes": "Ingested from pending screenshot unk-a74cc469."
+    },
+    {
+      "id": "seal_opportunity",
+      "category": "seal",
+      "rarity": "none",
+      "base_price": 3,
+      "name": { "en": "Opportunity", "zh": "机遇" },
+      "ocr_aliases": { "zh": [], "en": [] },
+      "effect_text": {
+        "en": "Add Opportunity Insignia (20% +20 Integrity; 7% +20 Insider Info) to 1 selected card",
+        "zh": "为1张选定传闻添加契机印记（契机印记：20%概率+20可信度；7%概率获得20则秘密线索）"
+      },
+      "upgrade_hand_type": null,
+      "effects": [{ "trigger": "on_use_cards", "op": "add_insignia", "insignia": "opportunity", "max_targets": 1 }],
+      "confirmed": { "en": false, "zh": true },
+      "notes": "Ingested from pending screenshot unk-e79ae39a; English name tentative."
+    },
+    {
+      "id": "seal_deterrence",
+      "category": "seal",
+      "rarity": "none",
+      "base_price": 5,
+      "name": { "en": "Deterrence", "zh": "威慑" },
+      "ocr_aliases": { "zh": [], "en": [] },
+      "effect_text": {
+        "en": "Add Fear effect (+50 Chips) to 1 selected card",
+        "zh": "为1张选定传闻添加恐惧效果（恐惧：+50传闻）"
+      },
+      "upgrade_hand_type": null,
+      "effects": [{ "trigger": "on_use_cards", "op": "add_insignia", "insignia": "fear", "max_targets": 1 }],
+      "confirmed": { "en": true, "zh": true },
+      "notes": "Ingested from pending screenshot unk-c0bc0365 and AllThingsHow/NerdsChalk."
+    },
+    {
+      "id": "seal_pretense",
+      "category": "seal",
+      "rarity": "none",
+      "base_price": 6,
+      "name": { "en": "Pretense", "zh": "矫饰" },
+      "ocr_aliases": { "zh": [], "en": [] },
+      "effect_text": {
+        "en": "Add Cunning effect (+10 Integrity) to 1 selected card",
+        "zh": "为1张选定传闻添加狡猾效果（狡猾：+10可信度）"
+      },
+      "upgrade_hand_type": null,
+      "effects": [{ "trigger": "on_use_cards", "op": "add_insignia", "insignia": "cunning", "max_targets": 1 }],
+      "confirmed": { "en": false, "zh": true },
+      "notes": "Verified from screenshot 014; English name tentative."
+    },
+    {
+      "id": "seal_ingratiation",
+      "category": "seal",
+      "rarity": "none",
+      "base_price": 7,
+      "name": { "en": "Ingratiation", "zh": "" },
+      "ocr_aliases": { "zh": [], "en": [] },
+      "effect_text": {
+        "en": "Add Delight effect (x1.5 Integrity) to 1 selected card",
+        "zh": ""
+      },
+      "upgrade_hand_type": null,
+      "effects": [{ "trigger": "on_use_cards", "op": "add_insignia", "insignia": "delight", "max_targets": 1 }],
+      "confirmed": { "en": true, "zh": false },
+      "notes": "Verified from AllThingsHow/NerdsChalk; awaiting Chinese screenshot."
+    },
+
+    {
+      "id": "inf_bandit",
+      "category": "informant",
+      "rarity": "uncommon",
+      "base_price": 6,
+      "name": { "en": "Bandit", "zh": "强盗" },
+      "ocr_aliases": { "zh": [], "en": [] },
+      "effect_text": {
+        "en": "Gains +20 Chips for each card destroyed this run",
+        "zh": "每摧毁一张传闻，该知情人获得+20传闻"
+      },
+      "upgrade_hand_type": null,
+      "effects": [
+        { "trigger": "on_card_destroyed", "op": "scale_stat", "stat": "chips", "value": 20 },
+        { "trigger": "on_hand_played", "op": "add_scaled_chips" }
+      ],
+      "confirmed": { "en": false, "zh": true },
+      "notes": "Base price 6 (live screenshot 006 showed 9 with Cunning +3 edition separated out)."
+    },
+    {
+      "id": "inf_radiation",
+      "category": "informant",
+      "rarity": "common",
+      "base_price": 3,
+      "name": { "en": "Radiation", "zh": "辐射" },
+      "ocr_aliases": { "zh": [], "en": [] },
+      "effect_text": {
+        "en": "Every played card counts in scoring",
+        "zh": "每张打出的传闻都会被计分"
+      },
+      "upgrade_hand_type": null,
+      "effects": [{ "trigger": "passive_rule", "op": "modify_rule", "rule": "all_played_cards_score" }],
+      "confirmed": { "en": false, "zh": true },
+      "notes": "Verified from live screenshot 020 and pending card unk-679f8493."
+    },
+    {
+      "id": "inf_last_stand",
+      "category": "informant",
+      "rarity": "uncommon",
+      "base_price": 6,
+      "name": { "en": "Last Stand", "zh": "最后一战" },
+      "ocr_aliases": { "zh": [], "en": [] },
+      "effect_text": {
+        "en": "x3 Integrity on the final play of each round",
+        "zh": "每回合的最后一次出牌 ×3可信度"
+      },
+      "upgrade_hand_type": null,
+      "effects": [{ "trigger": "on_hand_played", "condition": { "is_last_play": true }, "op": "mul_mult", "value": 3.0 }],
+      "confirmed": { "en": true, "zh": true },
+      "notes": "Verified from live screenshot 027."
+    },
+    {
+      "id": "inf_asceticism",
+      "category": "informant",
+      "rarity": "supreme",
+      "base_price": 8,
+      "name": { "en": "Asceticism", "zh": "苦修" },
+      "ocr_aliases": { "zh": [], "en": [] },
+      "effect_text": {
+        "en": "At end of round, if remaining discards >= 3, gains x0.3 Integrity",
+        "zh": "回合结束时，若剩余弃牌次数大于等于3次，这名知情者获得×0.3可信度"
+      },
+      "upgrade_hand_type": null,
+      "effects": [
+        { "trigger": "on_round_end", "condition": { "remaining_discards_gte": 3 }, "op": "scale_stat", "stat": "mul_mult", "value": 0.3 },
+        { "trigger": "on_hand_played", "op": "mul_scaled_mult" }
+      ],
+      "confirmed": { "en": false, "zh": true },
+      "notes": "Ingested from pending screenshot unk-d842fbb2; Supreme rarity confirmed."
+    },
+    {
+      "id": "inf_wax_collector",
+      "category": "informant",
+      "rarity": "uncommon",
+      "base_price": 6,
+      "name": { "en": "Seal Collector", "zh": "火漆收藏家" },
+      "ocr_aliases": { "zh": [], "en": [] },
+      "effect_text": {
+        "en": "Gains x0.1 Integrity for each Wax Seal used this run",
+        "zh": "每使用1枚火漆印章，这名知情者获得×0.1可信度"
+      },
+      "upgrade_hand_type": null,
+      "effects": [
+        { "trigger": "on_seal_used", "op": "scale_stat", "stat": "mul_mult", "value": 0.1 },
+        { "trigger": "on_hand_played", "op": "mul_scaled_mult" }
+      ],
+      "confirmed": { "en": false, "zh": true },
+      "notes": "Verified from screenshot 035."
+    },
+    {
+      "id": "inf_encore",
+      "category": "informant",
+      "rarity": "rare",
+      "base_price": 6,
+      "name": { "en": "Encore", "zh": "安可" },
+      "ocr_aliases": { "zh": [], "en": [] },
+      "effect_text": {
+        "en": "Retrigger all played face cards 1 additional time during scoring",
+        "zh": "计分时，人物传闻将额外触发1次"
+      },
+      "upgrade_hand_type": null,
+      "effects": [{ "trigger": "on_card_scored", "condition": { "is_face_card": true }, "op": "retrigger", "value": 1 }],
+      "confirmed": { "en": false, "zh": true },
+      "notes": "Verified from screenshot 035."
+    },
+    {
+      "id": "inf_high_society",
+      "category": "informant",
+      "rarity": "common",
+      "base_price": 4,
+      "name": { "en": "High Society", "zh": "上流阶层" },
+      "ocr_aliases": { "zh": [], "en": [] },
+      "effect_text": {
+        "en": "Played face cards give +30 Chips when scored",
+        "zh": "计分时，人物传闻 +30传闻"
+      },
+      "upgrade_hand_type": null,
+      "effects": [{ "trigger": "on_card_scored", "condition": { "is_face_card": true }, "op": "add_chips", "value": 30 }],
+      "confirmed": { "en": false, "zh": true },
+      "notes": "Verified from screenshot 009."
+    },
+    {
+      "id": "inf_debut",
+      "category": "informant",
+      "rarity": "common",
+      "base_price": 5,
+      "name": { "en": "Debut", "zh": "首秀" },
+      "ocr_aliases": { "zh": [], "en": [] },
+      "effect_text": {
+        "en": "Played face cards give +6 Integrity when scored",
+        "zh": "计分时，人物传闻 +6可信度"
+      },
+      "upgrade_hand_type": null,
+      "effects": [{ "trigger": "on_card_scored", "condition": { "is_face_card": true }, "op": "add_mult", "value": 6 }],
+      "confirmed": { "en": false, "zh": true },
+      "notes": "Ingested from pending screenshot unk-2a40cafa."
+    },
+    {
+      "id": "inf_betrayer",
+      "category": "informant",
+      "rarity": "uncommon",
+      "base_price": 6,
+      "name": { "en": "Betrayer", "zh": "背叛者" },
+      "ocr_aliases": { "zh": [], "en": [] },
+      "effect_text": {
+        "en": "Gains +5 Chips for each face card discarded",
+        "zh": "每弃掉1张人物传闻，这名知情者获得+5传闻"
+      },
+      "upgrade_hand_type": null,
+      "effects": [
+        { "trigger": "on_discard", "condition": { "is_face_card": true }, "op": "scale_stat", "stat": "chips", "value": 5 },
+        { "trigger": "on_hand_played", "op": "add_scaled_chips" }
+      ],
+      "confirmed": { "en": false, "zh": true },
+      "notes": "Ingested from pending screenshot unk-2b91c396 (+5 confirmed visually)."
+    },
+    {
+      "id": "inf_complete_set",
+      "category": "informant",
+      "rarity": "common",
+      "base_price": 5,
+      "name": { "en": "Complete Set", "zh": "饱和集" },
+      "ocr_aliases": { "zh": [], "en": [] },
+      "effect_text": {
+        "en": "Gains +4 Integrity whenever all 5 played cards score",
+        "zh": "若打出的5张传闻均参与计分，获得+4可信度"
+      },
+      "upgrade_hand_type": null,
+      "effects": [
+        { "trigger": "on_hand_played", "condition": { "all_five_score": true }, "op": "scale_stat", "stat": "mult", "value": 4 },
+        { "trigger": "on_hand_played", "op": "add_scaled_mult" }
+      ],
+      "confirmed": { "en": true, "zh": true },
+      "notes": "Ingested from pending screenshot unk-fb0a1073 (8 with Cunning +3 => base 5, matches NerdsChalk). Scaling confirmed by '当前可信度 +0'."
+    },
+    {
+      "id": "inf_higher_education",
+      "category": "informant",
+      "rarity": "uncommon",
+      "base_price": 5,
+      "name": { "en": "Higher Education", "zh": "高等教育" },
+      "ocr_aliases": { "zh": [], "en": [] },
+      "effect_text": {
+        "en": "+15 Chips per level of the played hand type",
+        "zh": "打出的传闻类型每有1级，这名知情者+15传闻"
+      },
+      "upgrade_hand_type": null,
+      "effects": [{ "trigger": "on_hand_played", "op": "add_chips_per_played_hand_level", "value": 15 }],
+      "confirmed": { "en": false, "zh": true },
+      "notes": "Ingested from pending screenshot unk-5e95838e (+15 confirmed visually)."
+    },
+    {
+      "id": "inf_public_trust_crown",
+      "category": "informant",
+      "rarity": "uncommon",
+      "base_price": 6,
+      "name": { "en": "Crown of Credibility", "zh": "公信之冠" },
+      "ocr_aliases": { "zh": [], "en": [] },
+      "effect_text": {
+        "en": "Adds (total level upgrades across hand types x 2) to Integrity",
+        "zh": "将当前传闻类型等级总和×2增加至可信度"
+      },
+      "upgrade_hand_type": null,
+      "effects": [{ "trigger": "on_hand_played", "op": "add_mult_per_total_hand_upgrades", "value": 2 }],
+      "confirmed": { "en": false, "zh": true },
+      "notes": "Verified from screenshot 014 (base Lv1 starts at +0 -> counts levels above Lv1)."
+    },
+    {
+      "id": "inf_crescent_crown",
+      "category": "informant",
+      "rarity": "common",
+      "base_price": 5,
+      "name": { "en": "Crescent Crown", "zh": "金月之冠" },
+      "ocr_aliases": { "zh": [], "en": [] },
+      "effect_text": {
+        "en": "Played Moon cards give +3 Integrity when scored",
+        "zh": "月牙花色传闻计分时 +3可信度"
+      },
+      "upgrade_hand_type": null,
+      "effects": [{ "trigger": "on_card_scored", "condition": { "suit": "moon" }, "op": "add_mult", "value": 3 }],
+      "confirmed": { "en": true, "zh": true },
+      "notes": "Verified from screenshot 014 and AllThingsHow (NerdsChalk showed 8 with Cunning +3)."
+    },
+    {
+      "id": "inf_gale_crown",
+      "category": "informant",
+      "rarity": "common",
+      "base_price": 5,
+      "name": { "en": "Gale Crown", "zh": "长风之冠" },
+      "ocr_aliases": { "zh": [], "en": [] },
+      "effect_text": {
+        "en": "Played Feather cards give +3 Integrity when scored",
+        "zh": "羽毛花色传闻计分时 +3可信度"
+      },
+      "upgrade_hand_type": null,
+      "effects": [{ "trigger": "on_card_scored", "condition": { "suit": "feather" }, "op": "add_mult", "value": 3 }],
+      "confirmed": { "en": false, "zh": true },
+      "notes": "Verified from screenshot 027."
+    },
+    {
+      "id": "inf_frost_crown",
+      "category": "informant",
+      "rarity": "common",
+      "base_price": 5,
+      "name": { "en": "Frost Crown", "zh": "霜雪之冠" },
+      "ocr_aliases": { "zh": [], "en": [] },
+      "effect_text": {
+        "en": "Played Snowflake cards give +3 Integrity when scored",
+        "zh": "雪花花色传闻计分时 +3可信度"
+      },
+      "upgrade_hand_type": null,
+      "effects": [{ "trigger": "on_card_scored", "condition": { "suit": "snowflake" }, "op": "add_mult", "value": 3 }],
+      "confirmed": { "en": true, "zh": true },
+      "notes": "Verified from live screenshot 020 and AllThingsHow."
+    },
+    {
+      "id": "inf_bloodrose_crown",
+      "category": "informant",
+      "rarity": "common",
+      "base_price": 5,
+      "name": { "en": "Bloodrose Crown", "zh": "蔷薇之冠" },
+      "ocr_aliases": { "zh": [], "en": [] },
+      "effect_text": {
+        "en": "Played Rose cards give +3 Integrity when scored",
+        "zh": "蔷薇花色传闻计分时 +3可信度"
+      },
+      "upgrade_hand_type": null,
+      "effects": [{ "trigger": "on_card_scored", "condition": { "suit": "rose" }, "op": "add_mult", "value": 3 }],
+      "confirmed": { "en": true, "zh": false },
+      "notes": "Verified from AllThingsHow; Chinese name provisional until seen in live shop."
+    },
+    {
+      "id": "inf_twin_crown",
+      "category": "informant",
+      "rarity": "common",
+      "base_price": 3,
+      "name": { "en": "Twin Crown", "zh": "双子之冠" },
+      "ocr_aliases": { "zh": [], "en": [] },
+      "effect_text": {
+        "en": "+8 Integrity if played hand contains a One Pair",
+        "zh": "打出的传闻包含成对类型 +8可信度"
+      },
+      "upgrade_hand_type": null,
+      "effects": [{ "trigger": "on_hand_played", "condition": { "contains_hand": "one_pair" }, "op": "add_mult", "value": 8 }],
+      "confirmed": { "en": true, "zh": true },
+      "notes": "Verified from trace3 142 and AllThingsHow."
+    },
+    {
+      "id": "inf_gemini_chips_crown",
+      "category": "informant",
+      "rarity": "common",
+      "base_price": 3,
+      "name": { "en": "Pair Chips Crown", "zh": "孪生之冠" },
+      "ocr_aliases": { "zh": [], "en": [] },
+      "effect_text": {
+        "en": "+50 Chips if played hand contains a One Pair",
+        "zh": "打出的传闻包含成对类型 +50传闻"
+      },
+      "upgrade_hand_type": null,
+      "effects": [{ "trigger": "on_hand_played", "condition": { "contains_hand": "one_pair" }, "op": "add_chips", "value": 50 }],
+      "confirmed": { "en": false, "zh": true },
+      "notes": "Ingested from pending screenshot unk-471683af (price 5 had Fear +2 => base 3)."
+    },
+    {
+      "id": "inf_bijection_crown",
+      "category": "informant",
+      "rarity": "common",
+      "base_price": 5,
+      "name": { "en": "Bijection Crown", "zh": "双射之冠" },
+      "ocr_aliases": { "zh": [], "en": [] },
+      "effect_text": {
+        "en": "Gains +5 Integrity whenever played hand contains a One Pair",
+        "zh": "打出的传闻包含成对类型，这名知情者获得+5可信度"
+      },
+      "upgrade_hand_type": null,
+      "effects": [
+        { "trigger": "on_hand_played", "condition": { "contains_hand": "one_pair" }, "op": "scale_stat", "stat": "mult", "value": 5 },
+        { "trigger": "on_hand_played", "op": "add_scaled_mult" }
+      ],
+      "confirmed": { "en": false, "zh": true },
+      "notes": "Verified from screenshot 040; triggers on ANY hand containing a pair (Two Pair/Full House/Four of a Kind)."
+    },
+    {
+      "id": "inf_synergy_crown",
+      "category": "informant",
+      "rarity": "common",
+      "base_price": 4,
+      "name": { "en": "Synergy Crown", "zh": "" },
+      "ocr_aliases": { "zh": [], "en": [] },
+      "effect_text": {
+        "en": "+60 Chips if played hand contains a Two Pair",
+        "zh": "打出的传闻包含双发类型 +60传闻"
+      },
+      "upgrade_hand_type": null,
+      "effects": [{ "trigger": "on_hand_played", "condition": { "contains_hand": "two_pair" }, "op": "add_chips", "value": 60 }],
+      "confirmed": { "en": true, "zh": false },
+      "notes": "Verified from AllThingsHow/NerdsChalk (9 in NerdsChalk included Delight +5)."
+    },
+    {
+      "id": "inf_mirror_crown",
+      "category": "informant",
+      "rarity": "common",
+      "base_price": 4,
+      "name": { "en": "Mirror Crown", "zh": "" },
+      "ocr_aliases": { "zh": [], "en": [] },
+      "effect_text": {
+        "en": "+10 Integrity if played hand contains a Two Pair",
+        "zh": "打出的传闻包含双发类型 +10可信度"
+      },
+      "upgrade_hand_type": null,
+      "effects": [{ "trigger": "on_hand_played", "condition": { "contains_hand": "two_pair" }, "op": "add_mult", "value": 10 }],
+      "confirmed": { "en": true, "zh": false },
+      "notes": "Verified from SilverPalaceMeta."
+    },
+    {
+      "id": "inf_favor_crown",
+      "category": "informant",
+      "rarity": "uncommon",
+      "base_price": 7,
+      "name": { "en": "Crown of Favor", "zh": "偏爱之冠" },
+      "ocr_aliases": { "zh": [], "en": [] },
+      "effect_text": {
+        "en": "Every 4 Two Pair hands played, upgrade Two Pair by 1 level",
+        "zh": "每打出4次双发类型传闻，提升1次双发类型等级"
+      },
+      "upgrade_hand_type": null,
+      "effects": [{ "trigger": "on_hand_played", "condition": { "hand_type": "two_pair" }, "op": "periodic_upgrade_hand", "hand_type": "two_pair", "every": 4 }],
+      "confirmed": { "en": false, "zh": true },
+      "notes": "Ingested from pending screenshot unk-b6f82d7f."
+    },
+    {
+      "id": "inf_multitude_crown",
+      "category": "informant",
+      "rarity": "common",
+      "base_price": 4,
+      "name": { "en": "Crown of the Crowd", "zh": "众者之冠" },
+      "ocr_aliases": { "zh": [], "en": [] },
+      "effect_text": {
+        "en": "+12 Integrity if played hand contains Three of a Kind",
+        "zh": "打出的传闻包含三方类型 +12可信度"
+      },
+      "upgrade_hand_type": null,
+      "effects": [{ "trigger": "on_hand_played", "condition": { "contains_hand": "three_of_a_kind" }, "op": "add_mult", "value": 12 }],
+      "confirmed": { "en": false, "zh": true },
+      "notes": "Verified from screenshot 006."
+    },
+    {
+      "id": "inf_triad_crown",
+      "category": "informant",
+      "rarity": "common",
+      "base_price": 4,
+      "name": { "en": "Triad Crown", "zh": "三位之冠" },
+      "ocr_aliases": { "zh": [], "en": [] },
+      "effect_text": {
+        "en": "+80 Chips if played hand contains Three of a Kind",
+        "zh": "打出的传闻包含三方类型 +80传闻"
+      },
+      "upgrade_hand_type": null,
+      "effects": [{ "trigger": "on_hand_played", "condition": { "contains_hand": "three_of_a_kind" }, "op": "add_chips", "value": 80 }],
+      "confirmed": { "en": false, "zh": true },
+      "notes": "Verified from live screenshot 045."
+    },
+    {
+      "id": "inf_flowing_crown",
+      "category": "informant",
+      "rarity": "common",
+      "base_price": 4,
+      "name": { "en": "Flowing Crown", "zh": "流淌之冠" },
+      "ocr_aliases": { "zh": [], "en": [] },
+      "effect_text": {
+        "en": "+12 Integrity if played hand contains a Straight",
+        "zh": "打出的传闻包含连环类型 +12可信度"
+      },
+      "upgrade_hand_type": null,
+      "effects": [{ "trigger": "on_hand_played", "condition": { "contains_hand": "straight" }, "op": "add_mult", "value": 12 }],
+      "confirmed": { "en": false, "zh": true },
+      "notes": "Verified from trace3."
+    },
+    {
+      "id": "inf_succession_crown",
+      "category": "informant",
+      "rarity": "common",
+      "base_price": 4,
+      "name": { "en": "Succession Crown", "zh": "承继之冠" },
+      "ocr_aliases": { "zh": [], "en": [] },
+      "effect_text": {
+        "en": "+60 Chips if played hand contains a Straight",
+        "zh": "打出的传闻包含连环类型 +60传闻"
+      },
+      "upgrade_hand_type": null,
+      "effects": [{ "trigger": "on_hand_played", "condition": { "contains_hand": "straight" }, "op": "add_chips", "value": 60 }],
+      "confirmed": { "en": false, "zh": true },
+      "notes": "Ingested from pending screenshot unk-41a7e674."
+    },
+    {
+      "id": "inf_rhythm_crown",
+      "category": "informant",
+      "rarity": "common",
+      "base_price": 5,
+      "name": { "en": "Rhythm Crown", "zh": "节律之冠" },
+      "ocr_aliases": { "zh": [], "en": [] },
+      "effect_text": {
+        "en": "Gains +15 Chips whenever played hand contains a Straight",
+        "zh": "若打出的传闻包含连环类型，这名知情者获得+15传闻"
+      },
+      "upgrade_hand_type": null,
+      "effects": [
+        { "trigger": "on_hand_played", "condition": { "contains_hand": "straight" }, "op": "scale_stat", "stat": "chips", "value": 15 },
+        { "trigger": "on_hand_played", "op": "add_scaled_chips" }
+      ],
+      "confirmed": { "en": false, "zh": true },
+      "notes": "Verified from pending screenshot unk-c01ff808."
+    },
+    {
+      "id": "inf_bloodline_crown",
+      "category": "informant",
+      "rarity": "common",
+      "base_price": 4,
+      "name": { "en": "Bloodline Crown", "zh": "血亲之冠" },
+      "ocr_aliases": { "zh": [], "en": [] },
+      "effect_text": {
+        "en": "+60 Chips if played hand contains a Flush",
+        "zh": "打出的传闻包含同族类型 +60传闻"
+      },
+      "upgrade_hand_type": null,
+      "effects": [{ "trigger": "on_hand_played", "condition": { "contains_hand": "flush" }, "op": "add_chips", "value": 60 }],
+      "confirmed": { "en": false, "zh": true },
+      "notes": "Ingested from pending screenshot unk-2d8ef439."
+    },
+    {
+      "id": "inf_shared_joy_crown",
+      "category": "informant",
+      "rarity": "common",
+      "base_price": 4,
+      "name": { "en": "Crown of Kinship", "zh": "同乐之冠" },
+      "ocr_aliases": { "zh": [], "en": [] },
+      "effect_text": {
+        "en": "+10 Integrity if played hand contains a Flush",
+        "zh": "打出的传闻包含同族类型 +10可信度"
+      },
+      "upgrade_hand_type": null,
+      "effects": [{ "trigger": "on_hand_played", "condition": { "contains_hand": "flush" }, "op": "add_mult", "value": 10 }],
+      "confirmed": { "en": false, "zh": true },
+      "notes": "Ingested from pending screenshot unk-4792b5a9."
+    },
+    {
+      "id": "inf_heir_crown",
+      "category": "informant",
+      "rarity": "common",
+      "base_price": 5,
+      "name": { "en": "Heir Crown", "zh": "储君之冠" },
+      "ocr_aliases": { "zh": [], "en": [] },
+      "effect_text": {
+        "en": "+3 Chips and +2 Integrity per unenhanced scoring card",
+        "zh": "计分时，每有1张未强化的传闻 +3传闻 +2可信度"
+      },
+      "upgrade_hand_type": null,
+      "effects": [
+        { "trigger": "on_card_scored", "condition": { "is_unenhanced": true }, "op": "add_chips", "value": 3 },
+        { "trigger": "on_card_scored", "condition": { "is_unenhanced": true }, "op": "add_mult", "value": 2 }
+      ],
+      "confirmed": { "en": false, "zh": true },
+      "notes": "Verified from live screenshot 045."
+    },
+    {
+      "id": "inf_chaos_crown",
+      "category": "informant",
+      "rarity": "common",
+      "base_price": 6,
+      "name": { "en": "Chaos Crown", "zh": "混沌之冠" },
+      "ocr_aliases": { "zh": [], "en": [] },
+      "effect_text": {
+        "en": "+25 Chips per Chaos Insignia card in deck",
+        "zh": "牌组中每有1张混沌印记传闻 +25传闻"
+      },
+      "upgrade_hand_type": null,
+      "effects": [{ "trigger": "on_hand_played", "op": "add_chips_per_deck_insignia", "insignia": "chaos", "value": 25 }],
+      "confirmed": { "en": false, "zh": true },
+      "notes": "Verified from trace2."
+    },
+    {
+      "id": "inf_ouroboros_crown",
+      "category": "informant",
+      "rarity": "common",
+      "base_price": 4,
+      "name": { "en": "Ouroboros Crown", "zh": "衔尾之冠" },
+      "ocr_aliases": { "zh": [], "en": [] },
+      "effect_text": {
+        "en": "Every 2 Insignia cards played this round grants +1 Discard",
+        "zh": "本回合内，每累计打出2张印记传闻 剩余弃牌次数+1"
+      },
+      "upgrade_hand_type": null,
+      "effects": [{ "trigger": "on_hand_played", "op": "grant_discard_per_insignia_played", "every": 2, "value": 1 }],
+      "confirmed": { "en": false, "zh": true },
+      "notes": "Base price 4 (trace2 showed 6 with Fear +2 edition separated out)."
+    },
+    {
+      "id": "inf_duality_crown",
+      "category": "informant",
+      "rarity": "common",
+      "base_price": 4,
+      "name": { "en": "Duality Crown", "zh": "二进之冠" },
+      "ocr_aliases": { "zh": [], "en": [] },
+      "effect_text": {
+        "en": "+15 Integrity if exactly 2 played cards score",
+        "zh": "若打出的传闻只有2张参与计分 +15可信度"
+      },
+      "upgrade_hand_type": null,
+      "effects": [{ "trigger": "on_hand_played", "condition": { "scoring_count_eq": 2 }, "op": "add_mult", "value": 15 }],
+      "confirmed": { "en": true, "zh": true },
+      "notes": "Verified from trace3 and AllThingsHow/NerdsChalk."
+    },
+    {
+      "id": "inf_solitary_crown",
+      "category": "informant",
+      "rarity": "uncommon",
+      "base_price": 8,
+      "name": { "en": "Solitary Crown", "zh": "孤行之冠" },
+      "ocr_aliases": { "zh": [], "en": [] },
+      "effect_text": {
+        "en": "Gains +4 Integrity for each played card that does not score",
+        "zh": "每打出1张未被计分的传闻，这名知情者获得+4可信度"
+      },
+      "upgrade_hand_type": null,
+      "effects": [
+        { "trigger": "on_hand_played", "op": "scale_stat_per_unscored_played", "stat": "mult", "value": 4 },
+        { "trigger": "on_hand_played", "op": "add_scaled_mult" }
+      ],
+      "confirmed": { "en": false, "zh": true },
+      "notes": "Cleaned from price 1 bug in v0.4 (120_shop showed 11 with Cunning +3 => base 8)."
+    },
+    {
+      "id": "inf_discarded_crown",
+      "category": "informant",
+      "rarity": "common",
+      "base_price": 3,
+      "name": { "en": "Outcast Crown", "zh": "弃子之冠" },
+      "ocr_aliases": { "zh": [], "en": [] },
+      "effect_text": {
+        "en": "+20 Chips for each played card that does not score",
+        "zh": "计分时，每有1张不计分的传闻 +20传闻"
+      },
+      "upgrade_hand_type": null,
+      "effects": [{ "trigger": "on_hand_played", "op": "add_chips_per_unscored_played", "value": 20 }],
+      "confirmed": { "en": false, "zh": true },
+      "notes": "Ingested from pending screenshot unk-739a5720 (price 5 had Fear +2 => base 3)."
+    },
+    {
+      "id": "inf_wonder_crown",
+      "category": "informant",
+      "rarity": "common",
+      "base_price": 4,
+      "name": { "en": "Wonder Crown", "zh": "奇巧之冠" },
+      "ocr_aliases": { "zh": [], "en": [] },
+      "effect_text": {
+        "en": "Played odd cards (A, 9, 7, 5, 3) give +31 Chips when scored",
+        "zh": "奇数传闻（A、9、7、5、3）计分时 +31传闻"
+      },
+      "upgrade_hand_type": null,
+      "effects": [{ "trigger": "on_card_scored", "condition": { "is_odd_rank": true }, "op": "add_chips", "value": 31 }],
+      "confirmed": { "en": true, "zh": true },
+      "notes": "Verified from trace3 142 and AllThingsHow."
+    },
+    {
+      "id": "inf_convergence_crown",
+      "category": "informant",
+      "rarity": "common",
+      "base_price": 4,
+      "name": { "en": "Convergence Crown", "zh": "" },
+      "ocr_aliases": { "zh": [], "en": [] },
+      "effect_text": {
+        "en": "Played even cards (10, 8, 6, 4, 2) give +4 Integrity when scored",
+        "zh": "偶数传闻（10、8、6、4、2）计分时 +4可信度"
+      },
+      "upgrade_hand_type": null,
+      "effects": [{ "trigger": "on_card_scored", "condition": { "is_even_rank": true }, "op": "add_mult", "value": 4 }],
+      "confirmed": { "en": true, "zh": false },
+      "notes": "Verified from AllThingsHow; awaiting Chinese screenshot."
+    },
+    {
+      "id": "inf_cornered_crown",
+      "category": "informant",
+      "rarity": "common",
+      "base_price": 5,
+      "name": { "en": "Cornered Crown", "zh": "穷途之冠" },
+      "ocr_aliases": { "zh": [], "en": [] },
+      "effect_text": {
+        "en": "+15 Integrity if remaining discards >= 2",
+        "zh": "剩余弃牌次数大于等于2时 +15可信度"
+      },
+      "upgrade_hand_type": null,
+      "effects": [{ "trigger": "on_hand_played", "condition": { "remaining_discards_gte": 2 }, "op": "add_mult", "value": 15 }],
+      "confirmed": { "en": true, "zh": true },
+      "notes": "Base price 5 (trace3 showed 8 with Cunning +3; matches NerdsChalk base 5)."
+    },
+    {
+      "id": "inf_unicorn_crown",
+      "category": "informant",
+      "rarity": "rare",
+      "base_price": 8,
+      "name": { "en": "Unicorn Crown", "zh": "独角之冠" },
+      "ocr_aliases": { "zh": [], "en": [] },
+      "effect_text": {
+        "en": "When playing High Card, add a random Insignia to the scoring card (does not overwrite existing Insignia)",
+        "zh": "若打出散证类型，为计分传闻添加随机印记效果（不覆盖当前已存在印记）"
+      },
+      "upgrade_hand_type": null,
+      "effects": [{ "trigger": "on_hand_played", "condition": { "hand_type": "high_card" }, "op": "add_random_insignia_to_scoring" }],
+      "confirmed": { "en": false, "zh": true },
+      "notes": "Ingested from pending screenshot unk-3fb81672."
+    },
+    {
+      "id": "inf_acquaintances",
+      "category": "informant",
+      "rarity": "common",
+      "base_price": 4,
+      "name": { "en": "Acquaintances", "zh": "" },
+      "ocr_aliases": { "zh": [], "en": [] },
+      "effect_text": {
+        "en": "+3 Integrity for each Informant you own",
+        "zh": "每拥有1名知情者 +3可信度"
+      },
+      "upgrade_hand_type": null,
+      "effects": [{ "trigger": "on_hand_played", "op": "add_mult_per_owned_informant", "value": 3 }],
+      "confirmed": { "en": true, "zh": false },
+      "notes": "Verified from AllThingsHow; awaiting Chinese screenshot."
+    },
+    {
+      "id": "inf_high_stability",
+      "category": "informant",
+      "rarity": "uncommon",
+      "base_price": 6,
+      "name": { "en": "High Stability", "zh": "" },
+      "ocr_aliases": { "zh": [], "en": [] },
+      "effect_text": {
+        "en": "+10 Integrity if exactly 2 played cards do not score",
+        "zh": "恰好2张打出的传闻不参与计分时 +10可信度"
+      },
+      "upgrade_hand_type": null,
+      "effects": [{ "trigger": "on_hand_played", "condition": { "unscored_count_eq": 2 }, "op": "add_mult", "value": 10 }],
+      "confirmed": { "en": true, "zh": false },
+      "notes": "Verified from AllThingsHow/NerdsChalk."
+    },
+    {
+      "id": "inf_clemency",
+      "category": "informant",
+      "rarity": "rare",
+      "base_price": 7,
+      "name": { "en": "Clemency", "zh": "" },
+      "ocr_aliases": { "zh": [], "en": [] },
+      "effect_text": {
+        "en": "Flushes and Straights can be formed with 4 cards",
+        "zh": "同族与连环仅需4张传闻即可组成"
+      },
+      "upgrade_hand_type": null,
+      "effects": [{ "trigger": "passive_rule", "op": "modify_rule", "rule": "four_card_flush_straight" }],
+      "confirmed": { "en": true, "zh": false },
+      "notes": "Verified from SilverPalaceMeta Scarlet Invitation list."
+    },
+    {
+      "id": "inf_the_deal",
+      "category": "informant",
+      "rarity": "rare",
+      "base_price": 6,
+      "name": { "en": "The Deal", "zh": "" },
+      "ocr_aliases": { "zh": [], "en": [] },
+      "effect_text": {
+        "en": "Maximum hand size -1, Discards per round +3",
+        "zh": "手牌上限-1，每回合弃牌次数+3"
+      },
+      "upgrade_hand_type": null,
+      "effects": [
+        { "trigger": "passive_rule", "op": "modify_rule", "rule": "hand_size_delta", "value": -1 },
+        { "trigger": "passive_rule", "op": "modify_rule", "rule": "discards_delta", "value": 3 }
+      ],
+      "confirmed": { "en": true, "zh": false },
+      "notes": "Verified from Kaiden.gg & SilverPalaceMeta Scarlet Invitation list."
+    },
+    {
+      "id": "inf_the_benevolent",
+      "category": "informant",
+      "rarity": "supreme",
+      "base_price": 8,
+      "name": { "en": "The Benevolent", "zh": "" },
+      "ocr_aliases": { "zh": [], "en": [] },
+      "effect_text": {
+        "en": "Gains x0.25 Integrity for each card added to your deck",
+        "zh": "牌组每增加1张传闻，获得×0.25可信度"
+      },
+      "upgrade_hand_type": null,
+      "effects": [
+        { "trigger": "on_card_added", "op": "scale_stat", "stat": "mul_mult", "value": 0.25 },
+        { "trigger": "on_hand_played", "op": "mul_scaled_mult" }
+      ],
+      "confirmed": { "en": true, "zh": false },
+      "notes": "Verified from SilverPalaceMeta (some patches show x0.2 vs x0.25; verify live)."
+    },
+    {
+      "id": "inf_commoners_chronicle",
+      "category": "informant",
+      "rarity": "uncommon",
+      "base_price": 5,
+      "name": { "en": "Commoner's Chronicle", "zh": "" },
+      "ocr_aliases": { "zh": [], "en": [] },
+      "effect_text": {
+        "en": "Grants 5 Insider Info when discarding 2 or more Insignia cards",
+        "zh": "单次弃掉2张及以上印记传闻时，获得5则秘密线索"
+      },
+      "upgrade_hand_type": null,
+      "effects": [{ "trigger": "on_discard_batch", "condition": { "insignia_count_gte": 2 }, "op": "grant_clues", "value": 5 }],
+      "confirmed": { "en": true, "zh": false },
+      "notes": "Verified from SilverPalaceMeta."
+    },
+    {
+      "id": "inf_professional_quaffer",
+      "category": "informant",
+      "rarity": "uncommon",
+      "base_price": 6,
+      "name": { "en": "Professional Quaffer", "zh": "" },
+      "ocr_aliases": { "zh": [], "en": [] },
+      "effect_text": {
+        "en": "At end of round, grants 1 Insider Info per Lager consumed this run",
+        "zh": "回合结束时，本局每使用1瓶拉格获得1则秘密线索"
+      },
+      "upgrade_hand_type": null,
+      "effects": [{ "trigger": "on_round_end", "op": "grant_clues_per_lager_used", "value": 1 }],
+      "confirmed": { "en": true, "zh": false },
+      "notes": "Verified from SilverPalaceMeta."
+    },
+    {
+      "id": "inf_steadfast_crown",
+      "category": "informant",
+      "rarity": "common",
+      "base_price": 5,
+      "name": { "en": "Steadfast Crown", "zh": "" },
+      "ocr_aliases": { "zh": [], "en": [] },
+      "effect_text": {
+        "en": "Grants 5 Insider Info when playing High Card consecutively",
+        "zh": "连续打出散证时获得5则秘密线索"
+      },
+      "upgrade_hand_type": null,
+      "effects": [{ "trigger": "on_hand_played", "condition": { "consecutive_hand": "high_card" }, "op": "grant_clues", "value": 5 }],
+      "confirmed": { "en": true, "zh": false },
+      "notes": "Verified from SilverPalaceMeta."
+    }
+  ]
+}

@@ -1,0 +1,298 @@
+"""Automated headless tests for the Scarlet Gambit Apple-style GUI controller & local HTTP server."""
+
+from __future__ import annotations
+
+import json
+import shutil
+import tempfile
+import threading
+import time
+import unittest
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+from scarlet_gambit.data_loader import DEFAULT_CARDS_PATH
+from scarlet_gambit.gui.controller import GuiController
+from scarlet_gambit.gui.server import LocalGuiServer
+
+
+def _http_json(url: str, *, method: str = "GET", payload: dict | None = None, headers: dict[str, str] | None = None) -> tuple[int, dict]:
+    data = json.dumps(payload).encode("utf-8") if payload is not None else None
+    req = urllib.request.Request(url, data=data, method=method)
+    if payload is not None:
+        req.add_header("Content-Type", "application/json")
+    for k, v in (headers or {}).items():
+        req.add_header(k, v)
+    try:
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            return resp.status, json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        body = exc.read().decode("utf-8", errors="ignore")
+        try:
+            return exc.code, json.loads(body)
+        except json.JSONDecodeError:
+            return exc.code, {"raw": body}
+
+
+class TestGuiServerAndController(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmpdir = Path(tempfile.mkdtemp(prefix="sg_gui_test_"))
+        self.cards_copy = self._tmpdir / "cards.json"
+        shutil.copy2(DEFAULT_CARDS_PATH, self.cards_copy)
+        self.pending_dir = self._tmpdir / "pending"
+        self.pending_dir.mkdir(parents=True, exist_ok=True)
+
+        self._fake_runner_started = threading.Event()
+
+        def _fake_factory(cfg, hwnd, logger, on_telemetry, stop_event):
+            class _FakeAssistant:
+                def run(self_inner) -> int:
+                    self._fake_runner_started.set()
+                    logger("[play R1] play idx=[0, 1] (test move)")
+                    on_telemetry(
+                        {
+                            "screen_state": "in_game",
+                            "round_num": 1,
+                            "total_rounds": 8,
+                            "score_current": 120,
+                            "score_target": 300,
+                            "clues": 15,
+                            "plays_left": 3,
+                            "discards_left": 4,
+                            "hand": [{"slot": 0, "rank": "A", "suit": "rose", "selected": True}],
+                            "last_decision": {"action": "play", "reason": "test", "hand_type": "one_pair", "expected_score": 180.0},
+                        }
+                    )
+                    stop_event.wait(timeout=3.0)
+                    return 0
+
+            return _FakeAssistant()
+
+        self.controller = GuiController(
+            cards_path=self.cards_copy,
+            pending_dir=self.pending_dir,
+            enable_hotkeys=False,
+            enable_env_monitor=False,
+            runner_factory=_fake_factory,
+        )
+        self.server = LocalGuiServer(self.controller, host="127.0.0.1", port=0)
+        self.base_url = self.server.start().rstrip("/")
+        self.auth_headers = {"X-SG-Token": self.server.token}
+
+    def tearDown(self) -> None:
+        self.controller.shutdown()
+        self.server.stop()
+        shutil.rmtree(self._tmpdir, ignore_errors=True)
+
+    def test_static_assets_and_session_token_injection(self) -> None:
+        with urllib.request.urlopen(f"{self.base_url}/", timeout=5) as resp:
+            self.assertEqual(resp.status, 200)
+            html = resp.read().decode("utf-8")
+            self.assertIn(self.server.token, html)
+            self.assertNotIn("__SG_SESSION_TOKEN__", html)
+        for asset in ("/tokens.css", "/styles.css", "/app.js", "/logo.png", "/logo.ico"):
+            with urllib.request.urlopen(f"{self.base_url}{asset}", timeout=5) as resp:
+                self.assertEqual(resp.status, 200)
+                self.assertGreater(len(resp.read()), 100)
+
+    def test_csrf_token_required_for_post(self) -> None:
+        code, body = _http_json(f"{self.base_url}/api/runner/config", method="POST", payload={"difficulty": "IV"})
+        self.assertEqual(code, 403)
+        self.assertEqual(body.get("error"), "invalid_session_token")
+
+        code2, body2 = _http_json(
+            f"{self.base_url}/api/runner/config",
+            method="POST",
+            payload={"opponent_id": "lorin", "difficulty": "II"},
+            headers=self.auth_headers,
+        )
+        self.assertEqual(code2, 200)
+        # Lorin only supports VI..VIII, so difficulty auto-reconciles cleanly
+        self.assertEqual(body2["config"]["opponent_id"], "lorin")
+        self.assertEqual(body2["config"]["difficulty"], "VI")
+
+    def test_state_meta_cards_and_icons(self) -> None:
+        code, state = _http_json(f"{self.base_url}/api/state")
+        self.assertEqual(code, 200)
+        self.assertGreaterEqual(state["counts"]["cards_total"], 73)
+
+        code, meta = _http_json(f"{self.base_url}/api/meta")
+        self.assertEqual(code, 200)
+        self.assertEqual(len(meta["opponents"]), 6)
+        self.assertEqual(len(meta["difficulties"]), 8)
+
+        code, catalog = _http_json(f"{self.base_url}/api/cards")
+        self.assertEqual(code, 200)
+        self.assertGreaterEqual(catalog["total"], 73)
+        self.assertGreaterEqual(catalog["with_icons"], 40)
+
+        with urllib.request.urlopen(f"{self.base_url}/api/card-icon/lager_solo.png", timeout=5) as resp:
+            self.assertEqual(resp.status, 200)
+            png_bytes = resp.read()
+            self.assertTrue(png_bytes.startswith(b"\x89PNG"))
+
+        # Path traversal must be rejected
+        try:
+            urllib.request.urlopen(f"{self.base_url}/api/card-icon/..%2Fcards.json", timeout=5)
+            self.fail("Expected HTTP 400 on path traversal attempt")
+        except urllib.error.HTTPError as exc:
+            self.assertIn(exc.code, (400, 403))
+
+    def test_runner_lifecycle_telemetry_and_stop(self) -> None:
+        code, res = _http_json(f"{self.base_url}/api/runner/start", method="POST", payload={}, headers=self.auth_headers)
+        self.assertEqual(code, 200)
+        self.assertTrue(res["ok"])
+        self.assertTrue(self._fake_runner_started.wait(timeout=2.0))
+        time.sleep(0.05)
+
+        _, snap = _http_json(f"{self.base_url}/api/state")
+        self.assertEqual(snap["telemetry"]["score_current"], 120)
+        self.assertEqual(snap["telemetry"]["hand"][0]["rank"], "A")
+        self.assertEqual(snap["telemetry"]["last_decision"]["action"], "play")
+
+        code2, stop_res = _http_json(f"{self.base_url}/api/runner/stop", method="POST", payload={}, headers=self.auth_headers)
+        self.assertEqual(code2, 200)
+        self.assertTrue(stop_res["ok"])
+        time.sleep(0.1)
+        _, snap2 = _http_json(f"{self.base_url}/api/state")
+        self.assertEqual(snap2["runner"]["status"], "idle")
+
+    def test_pending_queue_ingest_and_dismiss(self) -> None:
+        qpath = self.pending_dir / "queue.jsonl"
+        qpath.write_text(
+            "\n".join(
+                [
+                    json.dumps({"id": "q1", "status": "pending", "name_guess": "测试线人", "category_hint": "informant", "price": 5, "effect_ocr": "+20 传闻"}, ensure_ascii=False),
+                    json.dumps({"id": "q2", "status": "pending", "name_guess": "杂项误报", "category_hint": "seal", "price": 3, "effect_ocr": "..."}, ensure_ascii=False),
+                ]
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        _, p0 = _http_json(f"{self.base_url}/api/pending")
+        self.assertEqual(p0["pending_count"], 2)
+
+        code, ing = _http_json(
+            f"{self.base_url}/api/pending/ingest",
+            method="POST",
+            payload={
+                "queue_id": "q1",
+                "id": "inf_gui_test_card",
+                "category": "informant",
+                "rarity": "common",
+                "base_price": 5,
+                "name_zh": "测试线人",
+                "name_en": "Test Informant",
+                "effect_zh": "+20 传闻",
+                "effect_en": "+20 Chips",
+            },
+            headers=self.auth_headers,
+        )
+        self.assertEqual(code, 200)
+        self.assertTrue(ing["ok"])
+
+        code2, dis = _http_json(
+            f"{self.base_url}/api/pending/dismiss",
+            method="POST",
+            payload={"queue_id": "q2"},
+            headers=self.auth_headers,
+        )
+        self.assertEqual(code2, 200)
+        self.assertTrue(dis["ok"])
+
+        _, p1 = _http_json(f"{self.base_url}/api/pending")
+        self.assertEqual(p1["pending_count"], 0)
+        self.assertEqual(p1["ingested_count"], 1)
+
+        _, catalog = _http_json(f"{self.base_url}/api/cards")
+        self.assertTrue(any(c["id"] == "inf_gui_test_card" for c in catalog["cards"]))
+
+    def test_offline_simulation_endpoint(self) -> None:
+        code, res = _http_json(
+            f"{self.base_url}/api/sim/start",
+            method="POST",
+            payload={"opponent_id": "red_rose", "difficulty": "II", "games": 2, "seed": 42, "mc_samples": 20},
+            headers=self.auth_headers,
+        )
+        self.assertEqual(code, 200)
+        self.assertTrue(res["ok"])
+
+        deadline = time.monotonic() + 10.0
+        sim = {}
+        while time.monotonic() < deadline:
+            _, sim = _http_json(f"{self.base_url}/api/sim/status")
+            if sim.get("status") == "done":
+                break
+            time.sleep(0.1)
+
+        self.assertEqual(sim.get("status"), "done")
+        self.assertEqual(sim.get("games_done"), 2)
+        self.assertEqual(len(sim.get("runs", [])), 2)
+
+    def test_ingest_existing_card_preserves_effects_and_window_bridge_has_no_public_window(self) -> None:
+        from scarlet_gambit.gui.app import WindowBridge
+
+        # Regression guard: WindowBridge must NOT expose a public `window` attribute
+        # (otherwise pywebview inject_pywebview recurses into Window properties and deadlocks)
+        bridge = WindowBridge()
+        public_attrs = [n for n in dir(bridge) if not n.startswith("_")]
+        self.assertNotIn("window", public_attrs)
+        self.assertIn("set_mini_mode", public_attrs)
+
+        # Updating an existing card with zh-only patch must preserve existing effects and en name
+        before = self.controller.card_db.get("inf_bandit")
+        self.assertIsNotNone(before)
+        assert before is not None
+        orig_effects = list(before.effects)
+        orig_en = before.name.get("en", "")
+        self.assertGreater(len(orig_effects), 0)
+        self.assertTrue(bool(orig_en))
+
+        code, res = _http_json(
+            f"{self.base_url}/api/pending/ingest",
+            method="POST",
+            payload={
+                "id": "inf_bandit",
+                "category": "informant",
+                "rarity": "uncommon",
+                "base_price": 9,
+                "name_zh": "强盗",
+                "name_en": "",
+                "effect_zh": "",
+                "effect_en": "",
+                "aliases_zh": "强盜",
+            },
+            headers=self.auth_headers,
+        )
+        self.assertEqual(code, 200)
+        self.assertTrue(res["ok"])
+
+        after = self.controller.card_db.get("inf_bandit")
+        self.assertIsNotNone(after)
+        assert after is not None
+        self.assertEqual(after.effects, orig_effects)
+        self.assertEqual(after.name.get("en"), orig_en)
+        self.assertIn("强盜", after.ocr_aliases.get("zh", []))
+
+        # Verify auto_progress toggle persists via /api/runner/config
+        code_p, cfg_p = _http_json(
+            f"{self.base_url}/api/runner/config",
+            method="POST",
+            payload={"auto_progress": False},
+            headers=self.auth_headers,
+        )
+        self.assertEqual(code_p, 200)
+        self.assertFalse(cfg_p["config"]["auto_progress"])
+        code_p2, cfg_p2 = _http_json(
+            f"{self.base_url}/api/runner/config",
+            method="POST",
+            payload={"auto_progress": True},
+            headers=self.auth_headers,
+        )
+        self.assertEqual(code_p2, 200)
+        self.assertTrue(cfg_p2["config"]["auto_progress"])
+
+
+if __name__ == "__main__":
+    unittest.main()

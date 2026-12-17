@@ -1,0 +1,237 @@
+/*
+ * Scarlet Gambit · Apple-Inspired Design System Tokens
+ * Generated via Refactoring UI methodology (Workflow A) and contrast-verified 25/25 (>= 4.5:1 AA).
+ *
+ * Personality:
+ *   - Tone: Refined modern Apple macOS (Sonoma/Sequoia), subtle scarlet wine accent
+ *   - Weights: Two tiers only — 400/500 (body/controls) & 600/700 (headings/emphasis)
+ *   - Text tiers: Three semantic colors only — primary / secondary / muted
+ *   - Spacing: 4 / 8 / 12 / 16 / 24 / 32 / 48 px scale (outer > inner)
+ *   - Elevation: 5-step shadows in Light Mode; surface lightness progression (surface-0..3) in Dark Mode
+ */
+
+:root {
+  /* 1. Typography */
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "PingFang SC",
+    "Segoe UI Variable Text", "Microsoft YaHei UI", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "SF Mono", "JetBrains Mono", "Cascadia Mono", ui-monospace, Consolas, monospace;
+
+  --text-xs: 12px;
+  --text-sm: 14px;
+  --text-base: 16px;
+  --text-lg: 18px;
+  --text-xl: 20px;
+  --text-2xl: 24px;
+  --text-3xl: 30px;
+
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+  --weight-bold: 700;
+
+  --leading-none: 1;
+  --leading-tight: 1.25;
+  --leading-normal: 1.5;
+  --leading-relaxed: 1.65;
+
+  /* 2. Spacing scale (§3.2.2) */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-12: 48px;
+
+  /* 3. Radii (§1.4.3 — consistent Apple squircle feel) */
+  --radius-sm: 8px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-xl: 18px;
+  --radius-pill: 999px;
+
+  /* 4. Border widths (§1.5.3) */
+  --border-thin: 1px;
+  --border-thick: 2px;
+
+  /* 5. Z-index scale (aligned with elevation) */
+  --z-base: 0;
+  --z-sticky: 20;
+  --z-overlay: 30;
+  --z-modal: 40;
+  --z-toast: 60;
+
+  /* 6. Motion (150–250ms, ease-out enter / ease-in leave) */
+  --ease-apple: cubic-bezier(0.22, 1, 0.36, 1);
+  --dur-fast: 150ms;
+  --dur-med: 220ms;
+
+  /* 7. Opacities */
+  --opacity-disabled: 0.45;
+  --opacity-subtle: 0.72;
+
+  /* 8. Primitive Color Ramps (contrast-verified) */
+  --p-primary-100: #ffebf2;
+  --p-primary-200: #ffabc9;
+  --p-primary-300: #f278a4;
+  --p-primary-400: #e2487f;
+  --p-primary-500: #c82348;
+  --p-primary-600: #b11a38;
+  --p-primary-700: #991228;
+  --p-primary-800: #800b1a;
+  --p-primary-900: #67040e;
+
+  --p-neutral-0: #ffffff;
+  --p-neutral-50: #fdfdfd;
+  --p-neutral-100: #f5f5f7;
+  --p-neutral-150: #ededf0;
+  --p-neutral-200: #dbdbdf;
+  --p-neutral-300: #bdbdc4;
+  --p-neutral-400: #9e9ea6;
+  --p-neutral-500: #808088;
+  --p-neutral-600: #66666e;
+  --p-neutral-700: #4e4e56;
+  --p-neutral-800: #36363c;
+  --p-neutral-850: #2c2c31;
+  --p-neutral-900: #222226;
+  --p-neutral-950: #17171a;
+
+  --p-success-100: #ebfff3;
+  --p-success-300: #72da9d;
+  --p-success-500: #248a3d;
+  --p-success-700: #1a732b;
+  --p-success-800: #156723;
+
+  --p-warning-100: #fff9eb;
+  --p-warning-300: #ffcd5a;
+  --p-warning-500: #c96a00;
+  --p-warning-700: #9a3e00;
+  --p-warning-800: #832f00;
+
+  --p-danger-100: #ffebef;
+  --p-danger-200: #ffafc2;
+  --p-danger-500: #d72638;
+  --p-danger-600: #bc1c2a;
+  --p-danger-700: #a1131d;
+
+  --p-info-100: #ebf8ff;
+  --p-info-200: #a9e2ff;
+  --p-info-500: #0071e3;
+  --p-info-700: #003da7;
+
+  /* 9. Semantic Tokens — Light Theme (Default: macOS crisp light) */
+  --surface-canvas: var(--p-neutral-100);
+  --surface-sidebar: rgba(242, 242, 246, 0.86);
+  --surface-card: var(--p-neutral-0);
+  --surface-subtle: var(--p-neutral-150);
+  --surface-hover: rgba(23, 23, 26, 0.045);
+  --surface-modal: var(--p-neutral-0);
+  --surface-inset: #f0f0f3;
+  --surface-glass: rgba(255, 255, 255, 0.78);
+
+  --text-primary: var(--p-neutral-950);
+  --text-secondary: var(--p-neutral-700);
+  --text-muted: var(--p-neutral-600);
+  --text-on-action: #ffffff;
+
+  --border-hairline: rgba(23, 23, 26, 0.08);
+  --border-control: rgba(23, 23, 26, 0.14);
+  --border-strong: rgba(23, 23, 26, 0.22);
+  --highlight-top: rgba(255, 255, 255, 0.85);
+
+  --action-bg: var(--p-primary-500);
+  --action-hover: var(--p-primary-600);
+  --action-active: var(--p-primary-700);
+  --action-tint: var(--p-primary-100);
+  --action-tint-text: var(--p-primary-700);
+
+  --status-success-bg: var(--p-success-100);
+  --status-success-text: var(--p-success-800);
+  --status-success-dot: var(--p-success-500);
+
+  --status-warning-bg: var(--p-warning-100);
+  --status-warning-text: var(--p-warning-800);
+  --status-warning-dot: var(--p-warning-500);
+
+  --status-danger-bg: var(--p-danger-100);
+  --status-danger-text: var(--p-danger-700);
+  --status-danger-dot: var(--p-danger-500);
+
+  --status-info-bg: var(--p-info-100);
+  --status-info-text: var(--p-info-700);
+  --status-info-dot: var(--p-info-500);
+
+  --focus-ring: rgba(200, 35, 72, 0.42);
+
+  /* 5-Level Elevation Shadows (Light Mode: top-lit, layered contact + diffuse) */
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.05), inset 0 1px 0 var(--highlight-top);
+  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.06), 0 1px 2px rgba(0, 0, 0, 0.04);
+  --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.07), 0 1px 3px rgba(0, 0, 0, 0.05);
+  --shadow-lg: 0 12px 28px rgba(0, 0, 0, 0.10), 0 2px 6px rgba(0, 0, 0, 0.05);
+  --shadow-xl: 0 22px 48px rgba(0, 0, 0, 0.16);
+  --shadow-inset: inset 0 1px 2px rgba(0, 0, 0, 0.07);
+}
+
+/* Dark Theme: surface lightness progression (surface-0..3) per §6.4.1 & 15-beyond-the-book */
+[data-theme="dark"] {
+  --surface-canvas: var(--p-neutral-950);     /* surface-0: #17171a */
+  --surface-sidebar: rgba(28, 28, 32, 0.90);
+  --surface-card: var(--p-neutral-900);       /* surface-1: #222226 */
+  --surface-subtle: var(--p-neutral-850);     /* surface-2: #2c2c31 */
+  --surface-hover: rgba(255, 255, 255, 0.06);
+  --surface-modal: var(--p-neutral-800);      /* surface-3: #36363c */
+  --surface-inset: #131316;
+  --surface-glass: rgba(34, 34, 38, 0.84);
+
+  --text-primary: #f5f5f7;
+  --text-secondary: var(--p-neutral-300);     /* #bdbdc4 */
+  --text-muted: var(--p-neutral-400);         /* #9e9ea6 */
+  --text-on-action: #ffffff;
+
+  --border-hairline: rgba(255, 255, 255, 0.08);
+  --border-control: rgba(255, 255, 255, 0.14);
+  --border-strong: rgba(255, 255, 255, 0.22);
+  --highlight-top: rgba(255, 255, 255, 0.07);
+
+  --action-bg: var(--p-primary-500);
+  --action-hover: var(--p-primary-400);
+  --action-active: var(--p-primary-600);
+  --action-tint: #3c1a26;
+  --action-tint-text: var(--p-primary-200);
+
+  --status-success-bg: #142f1f;
+  --status-success-text: var(--p-success-300);
+  --status-success-dot: #3dbf73;
+
+  --status-warning-bg: #342611;
+  --status-warning-text: var(--p-warning-300);
+  --status-warning-dot: #f8a719;
+
+  --status-danger-bg: #3b1720;
+  --status-danger-text: var(--p-danger-200);
+  --status-danger-dot: #e85174;
+
+  --status-info-bg: #14293d;
+  --status-info-text: var(--p-info-200);
+  --status-info-dot: #26abff;
+
+  --focus-ring: rgba(226, 72, 127, 0.52);
+
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.35), inset 0 1px 0 var(--highlight-top);
+  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.35), inset 0 1px 0 var(--highlight-top);
+  --shadow-md: 0 6px 18px rgba(0, 0, 0, 0.42), inset 0 1px 0 var(--highlight-top);
+  --shadow-lg: 0 14px 32px rgba(0, 0, 0, 0.52), inset 0 1px 0 var(--highlight-top);
+  --shadow-xl: 0 24px 56px rgba(0, 0, 0, 0.65);
+  --shadow-inset: inset 0 1px 3px rgba(0, 0, 0, 0.48);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

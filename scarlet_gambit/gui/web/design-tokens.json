@@ -1,0 +1,108 @@
+{
+  "name": "Scarlet Gambit Apple-Inspired Design System",
+  "personality": {
+    "tone": "refined-modern",
+    "density": "spacious-balanced",
+    "radius": "12px cards / 10px controls / 999px pills"
+  },
+  "colors": {
+    "primary": {
+      "100": "#ffebf2",
+      "200": "#ffabc9",
+      "300": "#f278a4",
+      "400": "#e2487f",
+      "500": "#c82348",
+      "600": "#b11a38",
+      "700": "#991228",
+      "800": "#800b1a",
+      "900": "#67040e"
+    },
+    "neutral": {
+      "0": "#ffffff",
+      "50": "#fdfdfd",
+      "100": "#f5f5f7",
+      "150": "#ededf0",
+      "200": "#dbdbdf",
+      "300": "#bdbdc4",
+      "400": "#9e9ea6",
+      "500": "#808088",
+      "600": "#66666e",
+      "700": "#4e4e56",
+      "800": "#36363c",
+      "850": "#2c2c31",
+      "900": "#222226",
+      "950": "#17171a"
+    },
+    "success": {
+      "100": "#ebfff3",
+      "200": "#aaf1c7",
+      "300": "#72da9d",
+      "400": "#3dbf73",
+      "500": "#248a3d",
+      "600": "#1f7e34",
+      "700": "#1a732b",
+      "800": "#156723",
+      "900": "#105b1c"
+    },
+    "warning": {
+      "100": "#fff9eb",
+      "200": "#ffe3a2",
+      "300": "#ffcd5a",
+      "400": "#f8a719",
+      "500": "#c96a00",
+      "600": "#b25300",
+      "700": "#9a3e00",
+      "800": "#832f00",
+      "900": "#6b2700"
+    },
+    "danger": {
+      "100": "#ffebef",
+      "200": "#ffafc2",
+      "300": "#f67e9a",
+      "400": "#e85174",
+      "500": "#d72638",
+      "600": "#bc1c2a",
+      "700": "#a1131d",
+      "800": "#850b12",
+      "900": "#680307"
+    },
+    "info": {
+      "100": "#ebf8ff",
+      "200": "#a9e2ff",
+      "300": "#67ccff",
+      "400": "#26abff",
+      "500": "#0071e3",
+      "600": "#0055c5",
+      "700": "#003da7",
+      "800": "#002d89",
+      "900": "#00236b"
+    }
+  },
+  "pairs": [
+    { "name": "light: primary text on canvas", "fg": "#17171a", "bg": "#f5f5f7" },
+    { "name": "light: primary text on card", "fg": "#17171a", "bg": "#ffffff" },
+    { "name": "light: secondary text on card", "fg": "#4e4e56", "bg": "#ffffff" },
+    { "name": "light: muted text on card", "fg": "#66666e", "bg": "#ffffff" },
+    { "name": "light: muted text on canvas", "fg": "#66666e", "bg": "#f5f5f7" },
+    { "name": "light: primary button white on scarlet-500", "fg": "#ffffff", "bg": "#c82348" },
+    { "name": "light: primary button hover white on scarlet-600", "fg": "#ffffff", "bg": "#b11a38" },
+    { "name": "light: primary pill text on tint", "fg": "#991228", "bg": "#ffebf2" },
+    { "name": "light: success alert text on tint", "fg": "#156723", "bg": "#ebfff3" },
+    { "name": "light: warning alert text on tint", "fg": "#832f00", "bg": "#fff9eb" },
+    { "name": "light: danger alert text on tint", "fg": "#a1131d", "bg": "#ffebef" },
+    { "name": "light: info alert text on tint", "fg": "#003da7", "bg": "#ebf8ff" },
+    { "name": "light: active sidebar item", "fg": "#991228", "bg": "#ffebf2" },
+    { "name": "light: inactive sidebar item", "fg": "#4e4e56", "bg": "#f5f5f7" },
+    { "name": "dark: primary text on canvas", "fg": "#f5f5f7", "bg": "#17171a" },
+    { "name": "dark: primary text on card", "fg": "#f5f5f7", "bg": "#222226" },
+    { "name": "dark: secondary text on card", "fg": "#bdbdc4", "bg": "#222226" },
+    { "name": "dark: muted text on card", "fg": "#9e9ea6", "bg": "#222226" },
+    { "name": "dark: muted text on surface-2", "fg": "#9e9ea6", "bg": "#2c2c31" },
+    { "name": "dark: primary button white on scarlet-500", "fg": "#ffffff", "bg": "#c82348" },
+    { "name": "dark: primary pill text on dark rose tint", "fg": "#ffabc9", "bg": "#3c1a26" },
+    { "name": "dark: success pill text on dark tint", "fg": "#72da9d", "bg": "#142f1f" },
+    { "name": "dark: warning pill text on dark tint", "fg": "#ffcd5a", "bg": "#342611" },
+    { "name": "dark: danger pill text on dark tint", "fg": "#ffafc2", "bg": "#3b1720" },
+    { "name": "dark: info pill text on dark tint", "fg": "#a9e2ff", "bg": "#14293d" }
+  ]
+}

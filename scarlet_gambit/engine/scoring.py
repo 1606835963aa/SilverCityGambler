@@ -1,0 +1,502 @@
+"""Exact top-to-bottom Scarlet Gambit scoring simulator (zero UI dependencies)."""
+
+from __future__ import annotations
+
+from collections import Counter
+from typing import Any
+
+from scarlet_gambit.data_loader import CardDatabase, load_rules
+from .models import (
+    EVEN_RANKS,
+    HAND_TYPE_ORDER,
+    ODD_RANKS,
+    OwnedInformant,
+    PlayingCard,
+    ScoreBreakdown,
+)
+
+
+def default_hand_levels() -> dict[str, int]:
+    return {ht: 1 for ht in HAND_TYPE_ORDER}
+
+
+class ScoringEngine:
+    """Evaluates poker hands and simulates exact top-to-bottom Scarlet Gambit scoring."""
+
+    def __init__(self, card_db: CardDatabase | None = None, rules: dict[str, Any] | None = None):
+        self.card_db = card_db or CardDatabase.load()
+        self.rules = rules or load_rules()
+        self.hand_table: dict[str, dict[str, int]] = self.rules["hand_types"]
+        self.editions_table: dict[str, dict[str, Any]] = self.rules["editions"]
+        self.insignias_table: dict[str, dict[str, Any]] = self.rules["insignias"]
+
+    def active_rules(self, informants: list[OwnedInformant]) -> dict[str, Any]:
+        """Extract passive rule modifications granted by owned Informants."""
+        mods: dict[str, Any] = {
+            "all_played_cards_score": False,
+            "four_card_flush_straight": False,
+            "hand_size_delta": 0,
+            "discards_delta": 0,
+        }
+        for inst in informants:
+            cdef = self.card_db.get(inst.card_id)
+            if not cdef:
+                continue
+            for eff in cdef.effects:
+                if eff.get("trigger") == "passive_rule" and eff.get("op") == "modify_rule":
+                    rname = eff.get("rule")
+                    if rname in ("all_played_cards_score", "four_card_flush_straight"):
+                        mods[rname] = True
+                    elif rname in ("hand_size_delta", "discards_delta"):
+                        mods[rname] += int(eff.get("value", 0))
+        return mods
+
+    def hand_base_stats(self, hand_type: str, level: int = 1) -> tuple[int, int]:
+        spec = self.hand_table[hand_type]
+        lvl = max(1, int(level))
+        chips = spec["base_chips"] + (lvl - 1) * spec["level_chips"]
+        mult = spec["base_mult"] + (lvl - 1) * spec["level_mult"]
+        return chips, mult
+
+    def _find_straight_indices(
+        self, cards: list[PlayingCard], needed: int = 5
+    ) -> list[int] | None:
+        """Return indices forming a straight of length >= needed (supports Ace-low)."""
+        val_to_idx: dict[int, int] = {}
+        for idx, c in enumerate(cards):
+            if c.is_chaos:
+                continue
+            v = c.rank_value
+            if v not in val_to_idx:
+                val_to_idx[v] = idx
+        if len(val_to_idx) < needed:
+            return None
+
+        vals = set(val_to_idx.keys())
+        # Check high-to-low runs (14 down to 2, plus Ace-low where A=1)
+        for top in range(14, needed - 1, -1):
+            run = list(range(top, top - needed, -1))
+            if all(r in vals for r in run):
+                return [val_to_idx[r] for r in run]
+        # Ace-low straight (A-2-3-4-5 or A-2-3-4 with Clemency)
+        low_run = [14] + list(range(2, needed + 1))
+        if all(r in vals for r in low_run):
+            return [val_to_idx[r] for r in low_run]
+        return None
+
+    def _find_flush_indices(
+        self, cards: list[PlayingCard], needed: int = 5
+    ) -> list[int] | None:
+        """Return indices forming a flush of length >= needed (respecting Morph wild suits)."""
+        wild_indices = [i for i, c in enumerate(cards) if c.is_wild_suit and not c.is_chaos]
+        best: list[int] | None = None
+        for suit in ("moon", "rose", "snowflake", "feather"):
+            matched = [
+                i for i, c in enumerate(cards)
+                if (not c.is_chaos) and (c.suit == suit or c.is_wild_suit)
+            ]
+            if len(matched) >= needed:
+                # Prefer natural + wilds up to len(cards)
+                if best is None or len(matched) > len(best):
+                    best = matched
+        if best is None and len(wild_indices) >= needed:
+            best = wild_indices
+        return best
+
+    def evaluate_hand(
+        self,
+        played: list[PlayingCard],
+        four_card_flush_straight: bool = False,
+        all_played_cards_score: bool = False,
+    ) -> tuple[str, frozenset[str], tuple[int, ...]]:
+        """Evaluate best hand type, exact contained sub-hand set, and scoring card indices."""
+        if not played:
+            return "high_card", frozenset({"high_card"}), ()
+
+        needed_fs = 4 if four_card_flush_straight else 5
+        chaos_indices = [i for i, c in enumerate(played) if c.is_chaos]
+        ranked = [(i, c) for i, c in enumerate(played) if not c.is_chaos]
+
+        rank_groups: dict[int, list[int]] = {}
+        for i, c in ranked:
+            rank_groups.setdefault(c.rank_value, []).append(i)
+        sorted_groups = sorted(rank_groups.items(), key=lambda kv: (len(kv[1]), kv[0]), reverse=True)
+        counts = [len(idxs) for _, idxs in sorted_groups]
+
+        flush_idxs = self._find_flush_indices(played, needed=needed_fs)
+        straight_idxs = self._find_straight_indices(played, needed=needed_fs)
+
+        contained: set[str] = {"high_card"}
+        if counts and counts[0] >= 2:
+            contained.add("one_pair")
+        if len(counts) >= 2 and counts[0] >= 2 and counts[1] >= 2:
+            contained.add("two_pair")
+        if counts and counts[0] >= 3:
+            contained.add("three_of_a_kind")
+        if len(counts) >= 2 and counts[0] >= 3 and counts[1] >= 2:
+            contained.add("full_house")
+        if counts and counts[0] >= 4:
+            contained.add("four_of_a_kind")
+        if straight_idxs is not None:
+            contained.add("straight")
+        if flush_idxs is not None:
+            contained.add("flush")
+        if straight_idxs is not None and flush_idxs is not None:
+            # Straight flush when the same straight cards form a flush (or 5-card flush+straight)
+            sf_set = set(straight_idxs) & set(flush_idxs)
+            if len(sf_set) >= needed_fs:
+                contained.add("straight_flush")
+
+        # Determine highest hand type and its natural scoring cards
+        if "straight_flush" in contained:
+            best = "straight_flush"
+            scoring = sorted(set(straight_idxs) | set(flush_idxs))
+        elif "four_of_a_kind" in contained:
+            best = "four_of_a_kind"
+            scoring = sorted(sorted_groups[0][1][:4])
+        elif "full_house" in contained:
+            best = "full_house"
+            scoring = sorted(sorted_groups[0][1][:3] + sorted_groups[1][1][:2])
+        elif "flush" in contained:
+            best = "flush"
+            scoring = sorted(flush_idxs or [])
+        elif "straight" in contained:
+            best = "straight"
+            scoring = sorted(straight_idxs or [])
+        elif "three_of_a_kind" in contained:
+            best = "three_of_a_kind"
+            scoring = sorted(sorted_groups[0][1][:3])
+        elif "two_pair" in contained:
+            best = "two_pair"
+            scoring = sorted(sorted_groups[0][1][:2] + sorted_groups[1][1][:2])
+        elif "one_pair" in contained:
+            best = "one_pair"
+            scoring = sorted(sorted_groups[0][1][:2])
+        else:
+            best = "high_card"
+            if sorted_groups:
+                scoring = [sorted_groups[0][1][0]]
+            else:
+                scoring = []
+
+        # Chaos cards always score; Radiation ("all_played_cards_score") scores every played card
+        if all_played_cards_score:
+            final_scoring = tuple(range(len(played)))
+        else:
+            final_scoring = tuple(sorted(set(scoring) | set(chaos_indices)))
+
+        return best, frozenset(contained), final_scoring
+
+    def _matches_card_condition(self, card: PlayingCard, cond: dict[str, Any] | None) -> bool:
+        if not cond:
+            return True
+        if cond.get("is_face_card") and not card.is_face:
+            return False
+        if cond.get("is_unenhanced") and not card.is_unenhanced:
+            return False
+        if cond.get("is_odd_rank") and (card.is_chaos or card.rank not in ODD_RANKS):
+            return False
+        if cond.get("is_even_rank") and (card.is_chaos or card.rank not in EVEN_RANKS):
+            return False
+        req_suit = cond.get("suit")
+        if req_suit:
+            if card.is_chaos:
+                return False
+            if card.suit != req_suit and not card.is_wild_suit:
+                return False
+        return True
+
+    def _matches_play_condition(
+        self,
+        cond: dict[str, Any] | None,
+        *,
+        hand_type: str,
+        contained: frozenset[str],
+        scoring_count: int,
+        played_count: int,
+        unscored_count: int,
+        plays_left: int,
+        discards_left: int,
+        consecutive_high_card: int,
+    ) -> bool:
+        if not cond:
+            return True
+        if "contains_hand" in cond and cond["contains_hand"] not in contained:
+            return False
+        if "hand_type" in cond and cond["hand_type"] != hand_type:
+            return False
+        if cond.get("all_five_score") and not (played_count == 5 and scoring_count == 5):
+            return False
+        if "scoring_count_eq" in cond and scoring_count != int(cond["scoring_count_eq"]):
+            return False
+        if "unscored_count_eq" in cond and unscored_count != int(cond["unscored_count_eq"]):
+            return False
+        if cond.get("is_last_play") and plays_left != 1:
+            return False
+        if "remaining_discards_gte" in cond and discards_left < int(cond["remaining_discards_gte"]):
+            return False
+        if "consecutive_hand" in cond:
+            if hand_type != cond["consecutive_hand"] or consecutive_high_card < 1:
+                return False
+        return True
+
+    def score_play(
+        self,
+        played: list[PlayingCard],
+        *,
+        held: list[PlayingCard] | None = None,
+        hand_levels: dict[str, int] | None = None,
+        informants: list[OwnedInformant] | None = None,
+        plays_left: int = 4,
+        discards_left: int = 4,
+        consecutive_high_card: int = 0,
+        deck_chaos_count: int = 0,
+        mutate_informants: bool = False,
+        expected_value_mode: bool = True,
+    ) -> ScoreBreakdown:
+        """Compute exact top-to-bottom score for playing `played` cards.
+
+        When `mutate_informants=False`, runs side-effect-free for planning/lookahead.
+        """
+        levels = hand_levels or default_hand_levels()
+        infs = informants if informants is not None else []
+        held_cards = held or []
+        mods = self.active_rules(infs)
+
+        hand_type, contained, scoring_indices = self.evaluate_hand(
+            played,
+            four_card_flush_straight=mods["four_card_flush_straight"],
+            all_played_cards_score=mods["all_played_cards_score"],
+        )
+        played_count = len(played)
+        scoring_count = len(scoring_indices)
+        unscored_count = played_count - scoring_count
+
+        base_chips, base_mult = self.hand_base_stats(hand_type, levels.get(hand_type, 1))
+        chips = float(base_chips)
+        mult = float(base_mult)
+        clues_gained = 0.0
+        scaling_chips_gained = 0.0
+        scaling_mult_gained = 0.0
+        hand_upgrade_triggered: str | None = None
+
+        # Pre-fetch CardDefs for speed
+        inf_defs = [(inst, self.card_db.get(inst.card_id)) for inst in infs]
+
+        # 1. Score each scoring card in play order (with retriggers like Encore)
+        for idx in scoring_indices:
+            card = played[idx]
+            triggers = 1
+            for _, cdef in inf_defs:
+                if not cdef:
+                    continue
+                for eff in cdef.effects:
+                    if (
+                        eff.get("trigger") == "on_card_scored"
+                        and eff.get("op") == "retrigger"
+                        and self._matches_card_condition(card, eff.get("condition"))
+                    ):
+                        triggers += int(eff.get("value", 1))
+
+            for _ in range(triggers):
+                chips += card.chip_value
+                # Card's own insignia
+                if card.insignia and card.insignia in self.insignias_table:
+                    ins = self.insignias_table[card.insignia]
+                    if ins.get("trigger") == "on_card_scored":
+                        op = ins.get("op")
+                        if op == "add_chips":
+                            chips += float(ins["value"])
+                        elif op == "add_mult":
+                            mult += float(ins["value"])
+                        elif op == "mul_mult":
+                            mult *= float(ins["value"])
+                        elif op == "chance_bonus" and expected_value_mode:
+                            mult += float(ins["mult_chance"]) * float(ins["mult_value"])
+                            clues_gained += float(ins["clue_chance"]) * float(ins["clue_value"])
+
+                # On-card-scored Informants (top-to-bottom)
+                for _, cdef in inf_defs:
+                    if not cdef:
+                        continue
+                    for eff in cdef.effects:
+                        if eff.get("trigger") != "on_card_scored":
+                            continue
+                        op = eff.get("op")
+                        if op == "retrigger":
+                            continue
+                        if not self._matches_card_condition(card, eff.get("condition")):
+                            continue
+                        if op == "add_chips":
+                            chips += float(eff["value"])
+                        elif op == "add_mult":
+                            mult += float(eff["value"])
+                        elif op == "mul_mult":
+                            mult *= float(eff["value"])
+
+        # 2. Held-in-hand card triggers (e.g. Lurk insignia x1.5 Integrity)
+        for hcard in held_cards:
+            if hcard.insignia == "lurk":
+                mult *= 1.5
+
+        # 3. Informant on_hand_played effects + editions strictly TOP TO BOTTOM
+        total_upgrades = sum(max(0, lvl - 1) for lvl in levels.values())
+        played_hand_level = levels.get(hand_type, 1)
+        owned_count = len(infs)
+
+        for inst, cdef in inf_defs:
+            cur_scaled_chips = inst.scaled_chips
+            cur_scaled_mult = inst.scaled_mult
+            cur_scaled_mul = inst.scaled_mul_mult
+            cur_counter = inst.counter
+
+            if cdef:
+                for eff in cdef.effects:
+                    if eff.get("trigger") != "on_hand_played":
+                        continue
+                    if not self._matches_play_condition(
+                        eff.get("condition"),
+                        hand_type=hand_type,
+                        contained=contained,
+                        scoring_count=scoring_count,
+                        played_count=played_count,
+                        unscored_count=unscored_count,
+                        plays_left=plays_left,
+                        discards_left=discards_left,
+                        consecutive_high_card=consecutive_high_card,
+                    ):
+                        continue
+
+                    op = eff.get("op")
+                    if op == "add_chips":
+                        chips += float(eff["value"])
+                    elif op == "add_mult":
+                        mult += float(eff["value"])
+                    elif op == "mul_mult":
+                        mult *= float(eff["value"])
+                    elif op == "scale_stat":
+                        stat = eff.get("stat")
+                        delta = float(eff["value"])
+                        if stat == "chips":
+                            cur_scaled_chips += delta
+                            scaling_chips_gained += delta
+                        elif stat == "mult":
+                            cur_scaled_mult += delta
+                            scaling_mult_gained += delta
+                        elif stat == "mul_mult":
+                            cur_scaled_mul += delta
+                    elif op == "scale_stat_per_unscored_played":
+                        if unscored_count > 0:
+                            delta = float(eff["value"]) * unscored_count
+                            if eff.get("stat") == "mult":
+                                cur_scaled_mult += delta
+                                scaling_mult_gained += delta
+                            elif eff.get("stat") == "chips":
+                                cur_scaled_chips += delta
+                                scaling_chips_gained += delta
+                    elif op == "add_scaled_chips":
+                        chips += cur_scaled_chips
+                    elif op == "add_scaled_mult":
+                        mult += cur_scaled_mult
+                    elif op == "mul_scaled_mult":
+                        mult *= max(1.0, cur_scaled_mul)
+                    elif op == "add_chips_per_played_hand_level":
+                        chips += float(eff["value"]) * played_hand_level
+                    elif op == "add_mult_per_total_hand_upgrades":
+                        mult += float(eff["value"]) * total_upgrades
+                    elif op == "add_chips_per_deck_insignia":
+                        chips += float(eff["value"]) * deck_chaos_count
+                    elif op == "add_chips_per_unscored_played":
+                        chips += float(eff["value"]) * unscored_count
+                    elif op == "add_mult_per_owned_informant":
+                        mult += float(eff["value"]) * owned_count
+                    elif op == "grant_clues":
+                        clues_gained += float(eff["value"])
+                    elif op == "periodic_upgrade_hand":
+                        cur_counter += 1
+                        every = int(eff.get("every", 4))
+                        if cur_counter >= every:
+                            cur_counter = 0
+                            hand_upgrade_triggered = eff.get("hand_type")
+
+            # Informant's own Edition resolves at this slot position!
+            if inst.edition and inst.edition in self.editions_table:
+                ed = self.editions_table[inst.edition]
+                eop = ed.get("op")
+                if eop == "add_chips":
+                    chips += float(ed["value"])
+                elif eop == "add_mult":
+                    mult += float(ed["value"])
+                elif eop == "mul_mult":
+                    mult *= float(ed["value"])
+
+            if mutate_informants:
+                inst.scaled_chips = cur_scaled_chips
+                inst.scaled_mult = cur_scaled_mult
+                inst.scaled_mul_mult = cur_scaled_mul
+                inst.counter = cur_counter
+
+        total = int(round(chips * mult))
+        return ScoreBreakdown(
+            total_score=total,
+            chips=chips,
+            mult=mult,
+            hand_type=hand_type,
+            contained_hands=contained,
+            scoring_indices=scoring_indices,
+            unscored_count=unscored_count,
+            scaling_chips_gained=scaling_chips_gained,
+            scaling_mult_gained=scaling_mult_gained,
+            clues_gained=clues_gained,
+            hand_upgrade_triggered=hand_upgrade_triggered,
+        )
+
+    def optimal_informant_order(self, informants: list[OwnedInformant]) -> list[int]:
+        """Compute optimal top-to-bottom slot permutation: +Chips -> +Mult -> xMult."""
+        if len(informants) <= 1:
+            return list(range(len(informants)))
+
+        def tier_key(idx: int) -> tuple[int, int, int]:
+            inst = informants[idx]
+            cdef = self.card_db.get(inst.card_id)
+            has_mul = (inst.edition == "delight") or (inst.scaled_mul_mult > 1.0)
+            has_add_mult = inst.edition == "cunning"
+            has_add_chips = inst.edition == "fear"
+            if cdef:
+                for eff in cdef.effects:
+                    op = eff.get("op", "")
+                    if op in ("mul_mult", "mul_scaled_mult"):
+                        has_mul = True
+                    elif op in (
+                        "add_mult",
+                        "add_scaled_mult",
+                        "add_mult_per_total_hand_upgrades",
+                        "add_mult_per_owned_informant",
+                    ):
+                        has_add_mult = True
+                    elif op in (
+                        "add_chips",
+                        "add_scaled_chips",
+                        "add_chips_per_played_hand_level",
+                        "add_chips_per_deck_insignia",
+                        "add_chips_per_unscored_played",
+                    ):
+                        has_add_chips = True
+
+            # Tier 0: +Chips / passive / utility
+            # Tier 1: pure +Mult
+            # Tier 2: hybrid (+Mult and xMult, e.g. Delight on a +Mult card)
+            # Tier 3: pure xMult (Asceticism, Last Stand, Seal Collector, The Benevolent)
+            if has_mul and not has_add_mult:
+                tier = 3
+            elif has_mul and has_add_mult:
+                tier = 2
+            elif has_add_mult:
+                tier = 1
+            elif has_add_chips:
+                tier = 0
+            else:
+                tier = 0
+            return (tier, 1 if inst.edition == "delight" else 0, idx)
+
+        return sorted(range(len(informants)), key=tier_key)

@@ -1,0 +1,1175 @@
+/* Scarlet Gambit Apple-Inspired GUI Frontend (Zero-build vanilla ES module) */
+
+const SESSION_TOKEN = document.querySelector('meta[name="sg-token"]')?.content || "";
+
+const I18N = {
+  zh: {
+    brand_title: "白银城赌神",
+    brand_sub: "红藤秘弈 · 自动策略助手",
+    nav_workspace: "工作台",
+    nav_console: "挂机控制台",
+    nav_catalog: "卡牌图鉴",
+    nav_pending: "待入库审核",
+    nav_simulator: "策略模拟",
+    pref_theme: "外观",
+    theme_light: "浅色",
+    theme_dark: "深色",
+    pref_lang: "语言",
+    hk_toggle: "启停",
+    hk_stop: "急停",
+    btn_elevate: "以管理员重启",
+    btn_mini: "迷你胶囊",
+    uipi_title: "当前以普通权限运行（默认已安全开启「只读演练」模式）",
+    uipi_desc: "如果《白银之城》以管理员身份运行，Windows 会拦截低权限程序的鼠标点击。需要自动代打时，点击右侧按钮一键提权即可；普通权限下可正常预览、逛图鉴和跑模拟。",
+    mode_dry: "只读演练",
+    mode_live: "自动实战",
+    m_round: "当前回合",
+    m_score: "本局得分 / 目标",
+    m_clues: "秘密线索",
+    m_actions: "剩余出牌 / 弃牌",
+    unit_clues: "线索",
+    unit_pd: "次",
+    sec_live_board: "实时手牌与决策透视",
+    hand_empty: "启动并切回牌桌后，这里将实时显示识别到的手牌、选中高亮与最优决策理由。",
+    dec_idle: "等待策略决策",
+    sec_logs: "实时事件日志",
+    btn_clear_logs: "清空",
+    sec_config: "运行参数",
+    cfg_autosave: "修改即时生效",
+    cfg_opponent: "对局对手",
+    cfg_difficulty: "难度阶梯",
+    cfg_ocr_lang: "游戏文字识别",
+    opt_auto: "自动中英双语",
+    cfg_mc: "蒙特卡洛采样",
+    cfg_auto_progress: "自动顺序推关（I → VIII）",
+    cfg_auto_progress_desc: "自动识别已通绿勾与未打关卡，跳过已通关卡一路打到第八关全通后自动停机",
+    cfg_auto_shop: "自动商店构筑",
+    cfg_auto_shop_desc: "自动评估流派收益、吃利息、买牌并拖拽排序",
+    cfg_auto_continue: "自动续局与重开",
+    cfg_auto_continue_desc: "通关结算或失败后自动开始下一局（永不消耗免费时间领奖）",
+    cfg_enter_finale: "12/12 进入红藤终幕",
+    cfg_enter_finale_desc: "关闭则在第 12 回合稳妥点击结算；开启则挑战终幕",
+    cfg_save_unknown: "未知卡牌自动入队",
+    cfg_save_unknown_desc: "仅保存不含 UID 的卡牌局部裁剪图到待审核队列",
+    cat_all: "全部",
+    cat_informant: "线人",
+    cat_lager: "拉格",
+    cat_seal: "火漆印",
+    pending_empty_title: "当前没有待审核的新卡牌",
+    pending_empty_desc: "运行助手逛商店时，如果遇到卡库里尚未收录的新卡，系统会自动去重并截取无 UID 卡牌图加入这里，方便你一键补充中英文名与效果。",
+    btn_manual_add: "手动录入新卡牌",
+    btn_manual_add_short: "+ 手动新增",
+    pending_queue_title: "待审核队列",
+    btn_dismiss: "忽略此条",
+    pending_ocr_raw: "商店识别原文",
+    pf_card_id: "卡牌编号（如 inf_new_card）",
+    pf_cat: "分类",
+    pf_rarity: "稀有度",
+    pf_price: "基础价格（不含版本加价）",
+    pf_name_zh: "中文名称",
+    pf_name_en: "英文名称",
+    pf_effect_zh: "中文效果描述",
+    pf_effect_en: "英文效果描述",
+    btn_ingest: "确认并写入双语卡库",
+    sim_games: "模拟局数",
+    sim_seed: "随机种子",
+    btn_cancel: "取消",
+    btn_sim_run: "开始离线压测",
+    sim_empty_title: "策略引擎离线沙盒",
+    sim_empty_desc: "无需启动游戏，直接用内置策略引擎离线跑完完整对局，检验不同对手与高难度下的胜率、峰值单手分与高频核心线人。",
+    sim_winrate: "通关胜率",
+    sim_rounds: "平均通关回合",
+    sim_peak: "平均单手峰值分",
+    sim_clues: "平均结余线索",
+    sim_runs_title: "单局战绩明细",
+    col_result: "结果",
+    col_rounds: "回合",
+    col_peak: "峰值单手",
+    col_clues: "结余",
+    col_build: "终局线人",
+    sim_top_inf: "高频核心线人",
+    sim_pick_rate: "出场率",
+    page_titles: {
+      console: ["挂机控制台", "纯截屏识别与系统模拟输入 · 绝不抢占游戏焦点"],
+      catalog: ["卡牌图鉴", "V2 双语结构化卡库 · 含局部无 UID 立绘与效果原语"],
+      pending: ["待入库审核", "商店未知卡牌自动去重入队与一键补录"],
+      simulator: ["策略模拟", "零 UI 离线引擎批量压测 · 实时统计胜率与构筑分布"],
+    },
+    start_btn: "开始运行",
+    stop_btn: "停止运行",
+    mini_start: "开始",
+    mini_stop: "停止",
+    search_ph: "搜索中英文名或效果…",
+    admin_yes: "管理员 · 可自动控制",
+    admin_no: "普通权限 · 建议演练",
+    win_not_found: "未检测到游戏窗口",
+    win_focused: "前台就绪",
+    win_bg: "后台运行中",
+    status_idle_h: "准备就绪",
+    status_idle_s: "点击开始或按 F9 后，切回游戏窗口即自动开始识别与策略决策。",
+    status_standby_h: "安全待命 · 等待切回游戏窗口",
+    status_standby_s: "助手已启动但不会强抢焦点；请切回《白银之城》牌桌，切回后立刻自动执行。",
+    status_running_h: "正在运行",
+    status_running_s: "实时识牌、策略推演与安全输入已激活 · 随时可移至左上角或按 F12 急停。",
+    status_stopping_h: "正在安全停止…",
+    status_stopping_s: "等待当前步骤收尾并释放资源。",
+    status_error_h: "运行异常已安全停止",
+    cat_labels: { informant: "线人", lager: "拉格", seal: "火漆印" },
+    rarity_labels: {
+      common: "普通", uncommon: "非凡", rare: "稀有",
+      epic: "史诗", supreme: "至高", legendary: "传奇", none: "常规",
+    },
+    suit_labels: { rose: "红花", moon: "金月", snowflake: "雪花", feather: "青羽" },
+    screen_labels: {
+      idle: "空闲", in_game: "对局中", shop: "商店构筑", victory: "回合胜利",
+      finale_choice: "终幕选择", paused_unfocused: "失焦待命", failsafe: "已急停",
+      round_banner: "回合过场", clear_summary: "通关结算", clear_rewards: "奖励跳过",
+      clear_first_reward: "首通奖励", modal_confirm: "玩法弹窗", all_stages_cleared: "全部通关",
+      failure: "挑战失败", level_select: "难度选择", opponent_select: "对手选择",
+    },
+    win_badge: "胜利",
+    loss_badge: "惜败",
+    unit_pts: "分",
+    logs_empty: "暂无事件日志",
+    max_prefix: "最高",
+    locale_tag_prefix: "文字识别",
+    locale_names: { auto: "自动双语", zh_CN: "简体中文", en_US: "英文" },
+    log_tags: {
+      system: "系统", runner: "运行", play: "出牌", shop: "商店",
+      focus: "焦点", failsafe: "急停", hotkey: "热键", uipi: "权限",
+      unknown: "新卡", ingest: "入库", nav: "导航", progress: "推关", error: "异常",
+    },
+    action_labels: {
+      play: "出牌", discard: "弃牌", shop_buy: "商店购买", shop_sell: "出售线人",
+      shop_reroll: "刷新商店", shop_reorder: "调整站位", shop_next_round: "进入下回合",
+    },
+    hand_type_labels: {
+      straight_flush: "同花顺", four_of_a_kind: "四条", full_house: "葫芦",
+      flush: "同花", straight: "顺子", three_of_a_kind: "三条",
+      two_pair: "两对", one_pair: "成对", high_card: "散牌",
+    },
+    sim_status_labels: { idle: "空闲", running: "推演中", done: "已完成", cancelled: "已取消", error: "异常" },
+  },
+  en: {
+    brand_title: "Silver City Gambler",
+    brand_sub: "Scarlet Gambit · Assistant",
+    nav_workspace: "Workspace",
+    nav_console: "Console",
+    nav_catalog: "Card Catalog",
+    nav_pending: "Pending Review",
+    nav_simulator: "Simulator",
+    pref_theme: "Theme",
+    theme_light: "Light",
+    theme_dark: "Dark",
+    pref_lang: "Language",
+    hk_toggle: "Toggle",
+    hk_stop: "Stop",
+    btn_elevate: "Relaunch as Admin",
+    btn_mini: "Mini Pill",
+    uipi_title: "Running with standard privileges (Dry-Run enabled safely by default)",
+    uipi_desc: "If Silver Palace runs as Administrator, Windows blocks clicks from non-admin apps. Relaunch as Admin for live auto-play; preview, catalog, and simulator work anytime.",
+    mode_dry: "Dry-Run",
+    mode_live: "Live Auto",
+    m_round: "Current Round",
+    m_score: "Score / Target",
+    m_clues: "Secret Clues",
+    m_actions: "Plays / Discards",
+    unit_clues: "clues",
+    unit_pd: "left",
+    sec_live_board: "Live Hand & Decision Inspector",
+    hand_empty: "Start the assistant and switch to the game table to inspect detected cards and chosen moves here.",
+    dec_idle: "Waiting for next decision",
+    sec_logs: "Live Event Log",
+    btn_clear_logs: "Clear",
+    sec_config: "Run Parameters",
+    cfg_autosave: "Applied instantly",
+    cfg_opponent: "Opponent",
+    cfg_difficulty: "Difficulty",
+    cfg_ocr_lang: "Game OCR Language",
+    opt_auto: "Auto (ZH / EN)",
+    cfg_mc: "Monte Carlo Samples",
+    cfg_auto_progress: "Auto Progression (I → VIII)",
+    cfg_auto_progress_desc: "Auto-detect cleared checkmarks & locks, clear every remaining stage to VIII and stop",
+    cfg_auto_shop: "Auto Shop Builder",
+    cfg_auto_shop_desc: "Evaluate archetype EV, protect interest, buy & reorder Informants",
+    cfg_auto_continue: "Auto Continue / Retry",
+    cfg_auto_continue_desc: "Automatically start next run (never spends Free Time on rewards)",
+    cfg_enter_finale: "Enter Scarlet Finale (12/12)",
+    cfg_enter_finale_desc: "Off = safely Tally at Round 12; On = continue into Finale",
+    cfg_save_unknown: "Queue Unknown Cards",
+    cfg_save_unknown_desc: "Save zero-UID cropped shop portraits for review",
+    cat_all: "All",
+    cat_informant: "Informants",
+    cat_lager: "Lagers",
+    cat_seal: "Wax Seals",
+    pending_empty_title: "No pending unknown cards",
+    pending_empty_desc: "When the assistant spots an uncatalogued card in the shop, its UID-free portrait crop and OCR text are deduplicated and queued here for one-click ingestion.",
+    btn_manual_add: "Add Card Manually",
+    btn_manual_add_short: "+ Add Card",
+    pending_queue_title: "Review Queue",
+    btn_dismiss: "Dismiss",
+    pending_ocr_raw: "Raw Shop OCR",
+    pf_card_id: "Card ID (e.g. inf_new_card)",
+    pf_cat: "Category",
+    pf_rarity: "Rarity",
+    pf_price: "Base Price (excl. edition)",
+    pf_name_zh: "Chinese Name",
+    pf_name_en: "English Name",
+    pf_effect_zh: "Chinese Effect Text",
+    pf_effect_en: "English Effect Text",
+    btn_ingest: "Save to Bilingual Database",
+    sim_games: "Games",
+    sim_seed: "Seed",
+    btn_cancel: "Cancel",
+    btn_sim_run: "Run Offline Benchmark",
+    sim_empty_title: "Offline Strategy Sandbox",
+    sim_empty_desc: "Run complete games headlessly with the built-in strategy engine to evaluate win rate, peak hand scores, and top Informant builds across opponents and difficulties.",
+    sim_winrate: "Win Rate",
+    sim_rounds: "Avg Rounds",
+    sim_peak: "Avg Peak Hand",
+    sim_clues: "Avg Final Clues",
+    sim_runs_title: "Per-Run Breakdown",
+    col_result: "Result",
+    col_rounds: "Rounds",
+    col_peak: "Peak Hand",
+    col_clues: "Clues",
+    col_build: "Final Informants",
+    sim_top_inf: "Top Core Informants",
+    sim_pick_rate: "Pick Rate",
+    page_titles: {
+      console: ["Console", "Pure screen-capture vision & OS input · never steals game focus"],
+      catalog: ["Card Catalog", "V2 bilingual structured database with cropped UID-free artwork"],
+      pending: ["Pending Review", "Deduplicated unknown shop cards with one-click ingestion"],
+      simulator: ["Strategy Simulator", "Headless batch win-rate & archetype benchmark"],
+    },
+    start_btn: "Start",
+    stop_btn: "Stop",
+    mini_start: "Start",
+    mini_stop: "Stop",
+    search_ph: "Search EN/ZH name or effect…",
+    admin_yes: "Admin · Full Control",
+    admin_no: "Standard · Dry-Run Ready",
+    win_not_found: "Game window not found",
+    win_focused: "Focused",
+    win_bg: "In Background",
+    status_idle_h: "Ready",
+    status_idle_s: "Click Start or press F9, then switch to Silver Palace to begin.",
+    status_standby_h: "Standby · Switch to Game Window",
+    status_standby_s: "Assistant is armed without stealing focus; switch to the game table to engage.",
+    status_running_h: "Running",
+    status_running_s: "Live vision, strategy planning & safe input active · F12 or top-left corner stops immediately.",
+    status_stopping_h: "Stopping safely…",
+    status_stopping_s: "Finishing current step cleanly.",
+    status_error_h: "Stopped due to error",
+    cat_labels: { informant: "Informant", lager: "Lager", seal: "Wax Seal" },
+    rarity_labels: {
+      common: "Common", uncommon: "Uncommon", rare: "Rare",
+      epic: "Epic", supreme: "Supreme", legendary: "Legendary", none: "Standard",
+    },
+    suit_labels: { rose: "Rose", moon: "Moon", snowflake: "Snow", feather: "Feather" },
+    screen_labels: {
+      idle: "Idle", in_game: "In Game", shop: "Shop", victory: "Victory",
+      finale_choice: "Finale", paused_unfocused: "Standby", failsafe: "Failsafe",
+      round_banner: "Round Intro", clear_summary: "Summary", clear_rewards: "Rewards",
+      clear_first_reward: "First Clear", modal_confirm: "Modal", all_stages_cleared: "All Cleared",
+      failure: "Defeat", level_select: "Difficulty", opponent_select: "Opponent",
+    },
+    win_badge: "Win",
+    loss_badge: "Loss",
+    unit_pts: "pts",
+    logs_empty: "No events yet",
+    max_prefix: "max",
+    locale_tag_prefix: "OCR",
+    locale_names: { auto: "Auto", zh_CN: "ZH", en_US: "EN" },
+    log_tags: {
+      system: "SYS", runner: "RUN", play: "PLAY", shop: "SHOP",
+      focus: "FOCUS", failsafe: "STOP", hotkey: "KEY", uipi: "ADMIN",
+      unknown: "NEW", ingest: "DB", nav: "NAV", progress: "STAGE", error: "ERR",
+    },
+    action_labels: {
+      play: "Play", discard: "Discard", shop_buy: "Shop Buy", shop_sell: "Sell",
+      shop_reroll: "Reroll", shop_reorder: "Reorder", shop_next_round: "Next Round",
+    },
+    hand_type_labels: {
+      straight_flush: "Straight Flush", four_of_a_kind: "Four of a Kind", full_house: "Full House",
+      flush: "Flush", straight: "Straight", three_of_a_kind: "Three of a Kind",
+      two_pair: "Two Pair", one_pair: "One Pair", high_card: "High Card",
+    },
+    sim_status_labels: { idle: "Idle", running: "Running", done: "Done", cancelled: "Cancelled", error: "Error" },
+  },
+};
+
+const state = {
+  lang: localStorage.getItem("sg_lang") || "zh",
+  theme: localStorage.getItem("sg_theme") || "light",
+  view: "console",
+  meta: null,
+  cardsData: null,
+  pendingData: { pending_count: 0, ingested_count: 0, items: [] },
+  selectedPendingId: null,
+  manualAddMode: false,
+  catFilter: "all",
+  catSearch: "",
+  snapshot: null,
+  miniMode: false,
+};
+
+const $ = (sel) => document.querySelector(sel);
+const $$ = (sel) => Array.from(document.querySelectorAll(sel));
+
+function t(key) {
+  return I18N[state.lang]?.[key] ?? I18N.zh[key] ?? key;
+}
+
+function escapeHtml(str) {
+  return String(str ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+}
+
+async function apiGet(path) {
+  const res = await fetch(path, { cache: "no-store" });
+  if (!res.ok) throw new Error(`GET ${path} failed: ${res.status}`);
+  return res.json();
+}
+
+async function apiPost(path, payload = {}) {
+  const res = await fetch(path, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-SG-Token": SESSION_TOKEN,
+    },
+    body: JSON.stringify(payload),
+  });
+  return res.json();
+}
+
+let toastTimer = null;
+function showToast(msg) {
+  const el = $("#toast");
+  el.textContent = msg;
+  el.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove("show"), 2600);
+}
+
+/* ==========================================================================
+   Theme & Language
+   ========================================================================== */
+
+function applyTheme(theme) {
+  state.theme = theme === "dark" ? "dark" : "light";
+  document.documentElement.setAttribute("data-theme", state.theme);
+  localStorage.setItem("sg_theme", state.theme);
+  $$("#seg-theme button").forEach((b) => {
+    b.classList.toggle("active", b.dataset.themeVal === state.theme);
+  });
+}
+
+function applyLang(lang) {
+  state.lang = lang === "en" ? "en" : "zh";
+  document.documentElement.lang = state.lang === "zh" ? "zh-CN" : "en";
+  localStorage.setItem("sg_lang", state.lang);
+  $$("#seg-lang button").forEach((b) => {
+    b.classList.toggle("active", b.dataset.langVal === state.lang);
+  });
+  $$("[data-i18n]").forEach((el) => {
+    const val = t(el.dataset.i18n);
+    if (typeof val === "string") el.textContent = val;
+  });
+  $("#catalog-search").placeholder = t("search_ph");
+  updateTopbarTitle();
+  if (state.meta) populateMetaSelects();
+  if (state.snapshot) {
+    renderSnapshot(state.snapshot);
+  } else {
+    $("#hero-headline").textContent = t("status_idle_h");
+    $("#hero-sub").textContent = t("status_idle_s");
+    $("#btn-start-label").textContent = t("start_btn");
+    $("#m-screen-state").textContent = t("screen_labels").idle;
+  }
+  if (state.cardsData) renderCatalog();
+  renderPendingView();
+}
+
+function updateTopbarTitle() {
+  const pair = t("page_titles")[state.view] || ["", ""];
+  $("#topbar-title").textContent = pair[0];
+  $("#topbar-subtitle").textContent = pair[1];
+}
+
+function switchView(view) {
+  state.view = view;
+  $$(".nav-item").forEach((btn) => btn.classList.toggle("active", btn.dataset.view === view));
+  $$(".view-panel").forEach((p) => p.classList.toggle("active", p.id === `view-${view}`));
+  updateTopbarTitle();
+  if (view === "catalog" && !state.cardsData) loadCards();
+  if (view === "pending") loadPending();
+}
+
+/* ==========================================================================
+   Metadata & Select Options
+   ========================================================================== */
+
+function populateMetaSelects() {
+  const opps = state.meta?.opponents || [];
+  const fillOpp = (selId, currentVal) => {
+    const sel = $(selId);
+    const keep = currentVal || sel.value || "red_rose";
+    sel.innerHTML = opps
+      .map((o) => {
+        const label = state.lang === "zh" ? o.name.zh : o.name.en;
+        return `<option value="${o.id}">${escapeHtml(label)}</option>`;
+      })
+      .join("");
+    sel.value = opps.some((o) => o.id === keep) ? keep : "red_rose";
+  };
+
+  fillOpp("#cfg-opponent", state.snapshot?.config?.opponent_id);
+  fillOpp("#sim-opponent", $("#sim-opponent").value || "red_rose");
+
+  syncDifficultyOptions("#cfg-opponent", "#cfg-difficulty", state.snapshot?.config?.difficulty || "II");
+  syncDifficultyOptions("#sim-opponent", "#sim-difficulty", $("#sim-difficulty").value || "VI");
+}
+
+function syncDifficultyOptions(oppSelId, diffSelId, preferred) {
+  const oppId = $(oppSelId).value;
+  const opp = (state.meta?.opponents || []).find((o) => o.id === oppId);
+  const avail = opp?.available_difficulties || ["I", "II", "III", "IV", "V", "VI", "VII", "VIII"];
+  const diffs = (state.meta?.difficulties || []).filter((d) => avail.includes(d.id));
+  const sel = $(diffSelId);
+  const cur = preferred || sel.value;
+  sel.innerHTML = diffs
+    .map((d) => {
+      const tag = d.thresholds_verified === false ? (state.lang === "zh" ? " · 推算" : " · est.") : "";
+      const roundsTxt = state.lang === "zh" ? `${d.regular_rounds}回合` : `${d.regular_rounds}R`;
+      return `<option value="${d.id}">${d.id} (${roundsTxt}${tag})</option>`;
+    })
+    .join("");
+  sel.value = avail.includes(cur) ? cur : avail[0];
+}
+
+/* ==========================================================================
+   Snapshot Rendering (Console, Header, Mini Pill, Simulator)
+   ========================================================================== */
+
+function renderSnapshot(snap) {
+  state.snapshot = snap;
+  const env = snap.env || {};
+  const gw = env.game_window || {};
+  const runner = snap.runner || {};
+  const cfg = snap.config || {};
+  const tel = snap.telemetry || {};
+  const counts = snap.counts || {};
+
+  // Badges
+  $("#badge-cards").textContent = counts.cards_total ?? 73;
+  const pCount = counts.pending_total ?? 0;
+  const pBadge = $("#badge-pending");
+  pBadge.textContent = pCount;
+  pBadge.classList.toggle("has-pending", pCount > 0);
+
+  // Admin Chip & Banner
+  const adminChip = $("#chip-admin");
+  const isAdmin = Boolean(env.is_admin);
+  adminChip.className = `status-chip ${isAdmin ? "success" : "warning"}`;
+  $("#chip-admin-text").textContent = isAdmin ? t("admin_yes") : t("admin_no");
+  $("#btn-elevate").style.display = isAdmin ? "none" : "inline-flex";
+  $("#banner-admin-hint").style.display = isAdmin ? "none" : "flex";
+
+  // Game Window Chip
+  const winChip = $("#chip-window");
+  if (!gw.found) {
+    winChip.className = "status-chip";
+    $("#chip-window-text").textContent = t("win_not_found");
+  } else if (gw.focused) {
+    winChip.className = "status-chip success";
+    $("#chip-window-text").textContent = `${gw.width}×${gw.height} · ${t("win_focused")}`;
+  } else {
+    winChip.className = "status-chip info";
+    $("#chip-window-text").textContent = `${gw.width}×${gw.height} · ${t("win_bg")}`;
+  }
+
+  // Hero Status
+  const st = runner.status || "idle";
+  const active = st === "running" || st === "standby" || st === "stopping";
+  const orb = $("#hero-orb");
+  orb.className = `hero-orb ${st}`;
+
+  if (st === "running") {
+    $("#hero-headline").textContent = t("status_running_h");
+    $("#hero-sub").textContent = t("status_running_s");
+  } else if (st === "standby") {
+    $("#hero-headline").textContent = t("status_standby_h");
+    $("#hero-sub").textContent = t("status_standby_s");
+  } else if (st === "stopping") {
+    $("#hero-headline").textContent = t("status_stopping_h");
+    $("#hero-sub").textContent = t("status_stopping_s");
+  } else if (st === "error") {
+    $("#hero-headline").textContent = t("status_error_h");
+    $("#hero-sub").textContent = runner.error || "—";
+  } else {
+    $("#hero-headline").textContent = t("status_idle_h");
+    $("#hero-sub").textContent = t("status_idle_s");
+  }
+
+  // Primary Start/Stop CTA
+  const btn = $("#btn-start-stop");
+  btn.classList.toggle("is-stop", active);
+  $("#btn-start-label").textContent = active ? t("stop_btn") : t("start_btn");
+  $("#btn-start-icon").innerHTML = active
+    ? '<rect x="6" y="6" width="12" height="12" rx="2" />'
+    : '<polygon points="6 4 20 12 6 20 6 4" />';
+
+  // Segmented Run Mode
+  $$("#seg-run-mode button").forEach((b) => {
+    b.classList.toggle("active", String(Boolean(cfg.dry_run)) === b.dataset.dry);
+    b.disabled = active;
+  });
+
+  // Config Sync (avoid clobbering focused inputs)
+  if (state.meta) {
+    if ($("#cfg-opponent").value !== cfg.opponent_id) {
+      $("#cfg-opponent").value = cfg.opponent_id;
+      syncDifficultyOptions("#cfg-opponent", "#cfg-difficulty", cfg.difficulty);
+    }
+    if ($("#cfg-difficulty").value !== cfg.difficulty) {
+      $("#cfg-difficulty").value = cfg.difficulty;
+    }
+  }
+  $("#cfg-locale").value = cfg.locale || "auto";
+  if (document.activeElement !== $("#cfg-mc")) {
+    $("#cfg-mc").value = cfg.mc_samples ?? 80;
+  }
+  $("#cfg-auto-progress").checked = Boolean(cfg.auto_progress);
+  $("#cfg-difficulty").disabled = Boolean(cfg.auto_progress);
+  $("#cfg-auto-shop").checked = Boolean(cfg.auto_shop);
+  $("#cfg-auto-continue").checked = Boolean(cfg.auto_continue);
+  $("#cfg-enter-finale").checked = Boolean(cfg.enter_finale);
+  $("#cfg-save-unknown").checked = Boolean(cfg.save_unknown_cards);
+
+  // Telemetry Metrics
+  const rNum = tel.round_num || 0;
+  const rTot = tel.total_rounds || 8;
+  $("#m-round").textContent = rNum > 0 ? `${rNum} / ${rTot}` : "—";
+  const screenMap = t("screen_labels");
+  $("#m-screen-state").textContent = screenMap[tel.screen_state] || tel.screen_state || "—";
+
+  if (tel.score_current != null || tel.score_target != null) {
+    $("#m-score").textContent = tel.score_current != null ? Number(tel.score_current).toLocaleString() : "0";
+    $("#m-target").textContent = tel.score_target != null ? `/ ${Number(tel.score_target).toLocaleString()}` : t("unit_pts");
+  } else {
+    $("#m-score").textContent = "—";
+    $("#m-target").textContent = t("unit_pts");
+  }
+
+  $("#m-clues").textContent = tel.clues != null ? String(tel.clues) : "—";
+  $("#m-plays-discards").textContent =
+    tel.plays_left != null || tel.discards_left != null
+      ? `${tel.plays_left ?? "—"} / ${tel.discards_left ?? "—"}`
+      : "—";
+
+  const locCode = tel.locale || cfg.locale || "auto";
+  const locDisplay = t("locale_names")[locCode] || locCode;
+  $("#live-locale-tag").textContent = `${t("locale_tag_prefix")} · ${locDisplay}`;
+
+  // Live Hand Stage
+  const handStage = $("#hand-stage");
+  const hand = tel.hand || [];
+  if (hand.length === 0) {
+    handStage.innerHTML = `<span class="card-caption">${escapeHtml(t("hand_empty"))}</span>`;
+  } else {
+    const suitNames = t("suit_labels");
+    handStage.innerHTML = hand
+      .map(
+        (c) => `
+        <div class="playing-card ${c.selected ? "selected" : ""}">
+          <span class="rank suit-${escapeHtml(c.suit)}">${escapeHtml(c.rank)}</span>
+          <span class="suit-tag suit-${escapeHtml(c.suit)}">${escapeHtml(suitNames[c.suit] || c.suit)}</span>
+        </div>`
+      )
+      .join("");
+  }
+
+  // Last Decision
+  const dec = tel.last_decision;
+  if (dec) {
+    const actText = t("action_labels")[dec.action] || dec.action;
+    const htText = dec.hand_type ? ` · ${t("hand_type_labels")[dec.hand_type] || dec.hand_type}` : "";
+    const scoreBit = dec.expected_score != null
+      ? ` · ${state.lang === "zh" ? "预计" : "EV"} ${Math.round(dec.expected_score).toLocaleString()}`
+      : "";
+    $("#decision-action").textContent = `${actText}${htText}${scoreBit}`;
+    $("#decision-reason").textContent = dec.reason || "—";
+  } else {
+    $("#decision-action").textContent = t("dec_idle");
+    $("#decision-reason").textContent = "—";
+  }
+
+  // Owned Informants strip
+  const infEl = $("#active-informants");
+  const infs = tel.informants || [];
+  if (infs.length === 0) {
+    infEl.style.display = "none";
+  } else {
+    infEl.style.display = "flex";
+    infEl.innerHTML = infs
+      .map((inf) => {
+        const name = state.lang === "zh" ? inf.name_zh : inf.name_en;
+        const img = inf.has_icon ? `<img src="/api/card-icon/${encodeURIComponent(inf.card_id)}.png" alt="" />` : "";
+        return `<span class="informant-pill">${img}<span>${escapeHtml(name)}</span></span>`;
+      })
+      .join("");
+  }
+
+  // Logs
+  renderLogs(snap.logs || []);
+
+  // Mini Pill Sync (both native mini bar & browser preview dock)
+  const dotColor =
+    st === "running"
+      ? "var(--status-success-dot)"
+      : st === "standby"
+      ? "var(--status-info-dot)"
+      : st === "error"
+      ? "var(--status-danger-dot)"
+      : "var(--text-muted)";
+
+  const miniTitle =
+    st === "running"
+      ? `${state.lang === "zh" ? `第${rNum || 1}/${rTot}回合` : `R${rNum || 1}/${rTot}`} · ${screenMap[tel.screen_state] || t("status_running_h")}`
+      : st === "standby"
+      ? t("status_standby_h")
+      : `${t("brand_title")} · ${t("status_idle_h")}`;
+  const miniSub =
+    tel.clues != null
+      ? `${t("m_clues")} ${tel.clues} · ${tel.score_current ?? 0}/${tel.score_target ?? "—"}`
+      : "F9 启停 · F12 急停";
+
+  for (const [dotId, titleId, subId, btnId] of [
+    ["#mini-dot", "#mini-title", "#mini-sub", "#mini-btn-toggle"],
+    ["#mini-p-dot", "#mini-p-title", "#mini-p-sub", "#mini-p-toggle"],
+  ]) {
+    const dot = $(dotId);
+    dot.style.background = dotColor;
+    dot.classList.toggle("pulse", st === "running" || st === "standby");
+    $(titleId).textContent = miniTitle;
+    $(subId).textContent = miniSub;
+    const mBtn = $(btnId);
+    mBtn.textContent = active ? t("mini_stop") : t("mini_start");
+    mBtn.classList.toggle("is-stop", active);
+  }
+
+  // Simulator live update
+  if (snap.simulation) renderSimulation(snap.simulation);
+}
+
+let lastLogCount = -1;
+let lastLogTailId = -1;
+let lastLogLang = "";
+function renderLogs(logs) {
+  const tailId = logs.length ? logs[logs.length - 1].id : -1;
+  if (logs.length === lastLogCount && tailId === lastLogTailId && state.lang === lastLogLang) return;
+  lastLogCount = logs.length;
+  lastLogTailId = tailId;
+  lastLogLang = state.lang;
+
+  const box = $("#log-list");
+  if (!logs.length) {
+    box.innerHTML = `<div class="card-caption" style="padding:18px 8px; text-align:center;">${escapeHtml(t("logs_empty"))}</div>`;
+    return;
+  }
+  const tagMap = t("log_tags");
+  box.innerHTML = logs
+    .map(
+      (l) => `
+      <div class="log-row ${escapeHtml(l.level)}">
+        <span class="log-ts tabular">${escapeHtml(l.ts)}</span>
+        <span class="log-tag">${escapeHtml(tagMap[l.tag] || l.tag)}</span>
+        <span class="log-msg">${escapeHtml(l.message)}</span>
+      </div>`
+    )
+    .join("");
+  box.scrollTop = box.scrollHeight;
+}
+
+/* ==========================================================================
+   View 2: Card Catalog
+   ========================================================================== */
+
+async function loadCards() {
+  try {
+    state.cardsData = await apiGet("/api/cards");
+    renderCatalog();
+  } catch (err) {
+    $("#catalog-grid").innerHTML = `<div class="card empty-state" style="grid-column:1/-1;"><p class="empty-desc">${escapeHtml(String(err))}</p></div>`;
+  }
+}
+
+function renderCatalog() {
+  if (!state.cardsData) return;
+  const { cards, total, with_icons } = state.cardsData;
+  const q = state.catSearch.trim().toLowerCase();
+  const filtered = cards.filter((c) => {
+    if (state.catFilter !== "all" && c.category !== state.catFilter) return false;
+    if (!q) return true;
+    const hay = `${c.id} ${c.name?.zh || ""} ${c.name?.en || ""} ${c.effect_text?.zh || ""} ${c.effect_text?.en || ""}`.toLowerCase();
+    return hay.includes(q);
+  });
+
+  $("#catalog-summary").textContent =
+    state.lang === "zh"
+      ? `显示 ${filtered.length} / ${total} 张 · 立绘 ${with_icons} 张`
+      : `Showing ${filtered.length} / ${total} · ${with_icons} artworks`;
+
+  const catLabels = t("cat_labels");
+  const grid = $("#catalog-grid");
+  if (!filtered.length) {
+    grid.innerHTML = `<div class="card empty-state" style="grid-column:1/-1;"><p class="empty-desc">${
+      state.lang === "zh" ? "没有匹配的卡牌，换个关键词试试。" : "No matching cards found."
+    }</p></div>`;
+    return;
+  }
+
+  grid.innerHTML = filtered
+    .map((c) => {
+      const primaryName = state.lang === "zh" ? c.name?.zh || c.name?.en : c.name?.en || c.name?.zh;
+      const secondaryName = state.lang === "zh" ? c.name?.en || c.id : c.name?.zh || c.id;
+      const eff = state.lang === "zh" ? c.effect_text?.zh || c.effect_text?.en : c.effect_text?.en || c.effect_text?.zh;
+      const thumb = c.has_icon
+        ? `<img src="${c.icon_url}" alt="${escapeHtml(primaryName)}" loading="lazy" />`
+        : `<div class="thumb-placeholder">
+             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="4" y="3" width="16" height="18" rx="3"/><path d="M12 8l3 4-3 4-3-4 3-4z"/></svg>
+             <span>${escapeHtml(catLabels[c.category] || c.category)}</span>
+           </div>`;
+      const priceBadge = c.base_price != null ? `<span class="card-price-pill tabular">${c.base_price}</span>` : "";
+      return `
+        <article class="catalog-card" data-card-id="${escapeHtml(c.id)}" tabindex="0">
+          <div class="catalog-thumb-wrap">
+            ${thumb}
+            <span class="card-cat-badge">${escapeHtml(catLabels[c.category] || c.category)}</span>
+            ${priceBadge}
+          </div>
+          <div class="catalog-name-zh">${escapeHtml(primaryName)}</div>
+          <div class="catalog-name-en">${escapeHtml(secondaryName)}</div>
+          <div class="catalog-effect">${escapeHtml(eff || "—")}</div>
+        </article>`;
+    })
+    .join("");
+}
+
+function openCardModal(cardId) {
+  const c = state.cardsData?.cards?.find((x) => x.id === cardId);
+  if (!c) return;
+  const catLabels = t("cat_labels");
+  const rarLabels = t("rarity_labels");
+  $("#modal-card-title").textContent = state.lang === "zh" ? c.name?.zh || c.name?.en : c.name?.en || c.name?.zh;
+  $("#modal-card-sub").textContent = `${state.lang === "zh" ? c.name?.en || "" : c.name?.zh || ""} · ${c.id}`;
+  const art = $("#modal-card-art");
+  if (c.has_icon) {
+    art.src = c.icon_url;
+    art.style.display = "block";
+  } else {
+    art.style.display = "none";
+  }
+  $("#modal-card-badges").innerHTML = `
+    <span class="status-chip info">${escapeHtml(catLabels[c.category] || c.category)}</span>
+    <span class="status-chip">${escapeHtml(rarLabels[c.rarity] || c.rarity)}</span>
+    ${c.base_price != null ? `<span class="status-chip success tabular">${state.lang === "zh" ? "基础价" : "Base"} ${c.base_price}</span>` : ""}
+  `;
+  $("#modal-effect-zh").textContent = c.effect_text?.zh || "—";
+  $("#modal-effect-en").textContent = c.effect_text?.en || "—";
+
+  const aliases = [...(c.ocr_aliases?.zh || []), ...(c.ocr_aliases?.en || [])].join(", ") || "—";
+  const effectsCount = (c.effects || []).length;
+  $("#modal-meta-grid").innerHTML = `
+    <div><div class="meta-k">${state.lang === "zh" ? "卡牌编号" : "Card ID"}</div><div class="meta-v mono">${escapeHtml(c.id)}</div></div>
+    <div><div class="meta-k">${state.lang === "zh" ? "双语核验" : "Verified"}</div><div class="meta-v">${c.confirmed?.zh ? "中文 ✓" : "中文 —"} / ${c.confirmed?.en ? "英文 ✓" : "英文 —"}</div></div>
+    <div><div class="meta-k">${state.lang === "zh" ? "识别容错别名" : "OCR Aliases"}</div><div class="meta-v">${escapeHtml(aliases)}</div></div>
+    <div><div class="meta-k">${state.lang === "zh" ? "结构化效果原语" : "Structured Primitives"}</div><div class="meta-v tabular">${effectsCount}</div></div>
+  `;
+  $("#card-modal").classList.add("open");
+}
+
+/* ==========================================================================
+   View 3: Pending Review Workbench
+   ========================================================================== */
+
+async function loadPending() {
+  state.pendingData = await apiGet("/api/pending");
+  renderPendingView();
+}
+
+function renderPendingView() {
+  const items = state.pendingData?.items || [];
+  const showWorkbench = items.length > 0 || state.manualAddMode;
+  $("#pending-empty").style.display = showWorkbench ? "none" : "block";
+  $("#pending-workbench").style.display = showWorkbench ? "grid" : "none";
+  if (!showWorkbench) return;
+
+  const listEl = $("#pending-list");
+  if (!items.length) {
+    listEl.innerHTML = `<div class="card-caption" style="padding:10px;">${
+      state.lang === "zh" ? "队列为空，正在手动录入新卡牌。" : "Queue empty · Manual entry mode."
+    }</div>`;
+  } else {
+    if (!state.manualAddMode && (!state.selectedPendingId || !items.some((i) => i.queue_id === state.selectedPendingId))) {
+      state.selectedPendingId = items[0].queue_id;
+    }
+    listEl.innerHTML = items
+      .map(
+        (it) => `
+        <button class="pending-item ${!state.manualAddMode && it.queue_id === state.selectedPendingId ? "active" : ""}" data-qid="${escapeHtml(it.queue_id)}">
+          ${it.has_image ? `<img src="${it.image_url}" alt="" />` : ""}
+          <div style="min-width:0;">
+            <div class="catalog-name-zh">${escapeHtml(it.name_guess || it.queue_id)}</div>
+            <div class="catalog-name-en tabular">${escapeHtml(it.category_hint)} · ${it.price ?? "?"}</div>
+          </div>
+        </button>`
+      )
+      .join("");
+  }
+
+  if (state.manualAddMode) {
+    $("#pending-editor-title").textContent = t("btn_manual_add");
+    $("#btn-pending-dismiss").style.display = "none";
+    $("#btn-manual-add-card-2").style.display = "none";
+    $("#btn-manual-cancel").style.display = "inline-flex";
+    $("#pending-preview-wrap").style.display = "none";
+    $("#pf-queue-id").value = "";
+  } else {
+    $("#btn-manual-add-card-2").style.display = "inline-flex";
+    $("#btn-manual-cancel").style.display = "none";
+    const cur = items.find((i) => i.queue_id === state.selectedPendingId);
+    if (!cur) return;
+    $("#pending-editor-title").textContent = `${cur.name_guess || cur.queue_id}`;
+    $("#btn-pending-dismiss").style.display = "inline-flex";
+    $("#pf-queue-id").value = cur.queue_id;
+    $("#pf-id").value = "";
+    $("#pf-category").value = ["informant", "lager", "seal"].includes(cur.category_hint) ? cur.category_hint : "informant";
+    $("#pf-rarity").value = cur.category_hint === "informant" ? "common" : "none";
+    $("#pf-price").value = cur.price ?? "";
+    $("#pf-name-zh").value = cur.locale === "zh_CN" ? cur.name_guess || "" : "";
+    $("#pf-name-en").value = cur.locale === "en_US" ? cur.name_guess || "" : "";
+    $("#pf-effect-zh").value = cur.locale === "zh_CN" ? cur.effect_ocr || "" : "";
+    $("#pf-effect-en").value = cur.locale === "en_US" ? cur.effect_ocr || "" : "";
+
+    $("#pending-preview-wrap").style.display = "flex";
+    const img = $("#pending-preview-img");
+    if (cur.has_image) {
+      img.src = cur.image_url;
+      img.style.display = "block";
+    } else {
+      img.style.display = "none";
+    }
+    $("#pending-ocr-text").textContent = cur.effect_ocr || "—";
+    $("#pending-meta-line").textContent = `Queue ${cur.queue_id} · R${cur.round ?? "?"} Slot ${cur.slot ?? "?"} · ${cur.seen_at || ""}`;
+  }
+}
+
+/* ==========================================================================
+   View 4: Strategy Simulator
+   ========================================================================== */
+
+function renderSimulation(sim) {
+  const running = sim.status === "running";
+  $("#btn-sim-run").disabled = running;
+  $("#btn-sim-cancel").style.display = running ? "inline-flex" : "none";
+
+  const hasData = sim.games_done > 0 || running;
+  $("#sim-empty").style.display = hasData ? "none" : "block";
+  $("#sim-results").style.display = hasData ? "block" : "none";
+  $("#sim-progress-wrap").style.display = running || sim.games_done > 0 ? "block" : "none";
+
+  const pct = sim.games_total > 0 ? Math.round((sim.games_done / sim.games_total) * 100) : 0;
+  $("#sim-progress-fill").style.width = `${pct}%`;
+
+  if (!hasData) return;
+
+  $("#sim-m-winrate").textContent = `${(sim.win_rate * 100).toFixed(1)}%`;
+  $("#sim-m-wl").textContent = `${sim.wins} / ${sim.games_done}`;
+  $("#sim-m-rounds").textContent = Number(sim.avg_rounds_cleared || 0).toFixed(1);
+  $("#sim-m-elapsed").textContent = `${sim.elapsed_s ?? 0}s`;
+  $("#sim-m-peak").textContent = Math.round(sim.avg_highest_hand || 0).toLocaleString();
+  $("#sim-m-max").textContent = sim.max_highest_hand ? `${t("max_prefix")} ${Number(sim.max_highest_hand).toLocaleString()}` : "";
+  $("#sim-m-clues").textContent = Number(sim.avg_final_clues || 0).toFixed(1);
+  const oppObj = (state.meta?.opponents || []).find((o) => o.id === sim.opponent_id);
+  const oppName = oppObj ? (state.lang === "zh" ? oppObj.name.zh : oppObj.name.en) : sim.opponent_id;
+  const stText = t("sim_status_labels")[sim.status] || sim.status;
+  $("#sim-status-label").textContent = `${oppName} · ${state.lang === "zh" ? "难度 " : ""}${sim.difficulty} · ${sim.games_done}/${sim.games_total}（${stText}）`;
+
+  const tbody = $("#sim-runs-tbody");
+  tbody.innerHTML = (sim.runs || [])
+    .map((r) => {
+      const badge = r.won
+        ? `<span class="status-chip success"><span class="status-dot"></span>${escapeHtml(t("win_badge"))}</span>`
+        : `<span class="status-chip danger"><span class="status-dot"></span>${escapeHtml(t("loss_badge"))}</span>`;
+      const buildNames = (r.informants || [])
+        .slice(0, 4)
+        .map((i) => (state.lang === "zh" ? i.name_zh : i.name_en))
+        .join(" · ");
+      return `
+        <tr>
+          <td class="tabular" style="color:var(--text-muted);">${r.index}</td>
+          <td>${badge}</td>
+          <td class="num tabular">${r.rounds_cleared}/${r.total_rounds}</td>
+          <td class="num tabular" style="font-weight:600;">${Number(r.highest_hand_score).toLocaleString()}</td>
+          <td class="num tabular">${r.final_clues}</td>
+          <td style="font-size:12px; color:var(--text-secondary);">${escapeHtml(buildNames || "—")}</td>
+        </tr>`;
+    })
+    .join("");
+
+  const topWrap = $("#sim-top-informants");
+  const top = sim.top_informants || [];
+  if (!top.length) {
+    topWrap.innerHTML = `<div class="card-caption">—</div>`;
+  } else {
+    topWrap.innerHTML = top
+      .map((item) => {
+        const name = state.lang === "zh" ? item.name_zh : item.name_en;
+        const pctBar = Math.min(100, Math.round(item.rate * 100));
+        const img = item.has_icon
+          ? `<img src="/api/card-icon/${encodeURIComponent(item.id)}.png" alt="" />`
+          : `<div class="rank-bar-fallback" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 4l6 8-6 8-6-8 6-8z"/></svg></div>`;
+        return `
+          <div class="rank-bar-item">
+            ${img}
+            <div class="rank-bar-body">
+              <div class="rank-bar-head">
+                <span style="font-weight:500;">${escapeHtml(name)}</span>
+                <span class="tabular" style="color:var(--text-muted);">${pctBar}% (${item.count})</span>
+              </div>
+              <div class="rank-bar-track"><div class="rank-bar-fill" style="width:${pctBar}%;"></div></div>
+            </div>
+          </div>`;
+      })
+      .join("");
+  }
+}
+
+/* ==========================================================================
+   Mini Pill Toggle (Native pywebview Window + Browser Fallback)
+   ========================================================================== */
+
+async function setMiniMode(enabled) {
+  state.miniMode = Boolean(enabled);
+  if (window.pywebview?.api?.set_mini_mode) {
+    document.body.classList.toggle("mini-mode", state.miniMode);
+    try {
+      await window.pywebview.api.set_mini_mode(state.miniMode);
+    } catch (err) {
+      document.body.classList.remove("mini-mode");
+      state.miniMode = false;
+      showToast(String(err));
+    }
+  } else {
+    // Browser preview fallback: show sleek floating Mini Pill preview dock
+    $("#mini-preview-dock").classList.toggle("open", state.miniMode);
+  }
+}
+
+/* ==========================================================================
+   Event Wiring & SSE Live Subscription
+   ========================================================================== */
+
+function bindEvents() {
+  $$(".nav-item").forEach((btn) => {
+    btn.addEventListener("click", () => switchView(btn.dataset.view));
+  });
+
+  $$("#seg-theme button").forEach((b) => {
+    b.addEventListener("click", () => applyTheme(b.dataset.themeVal));
+  });
+
+  $$("#seg-lang button").forEach((b) => {
+    b.addEventListener("click", () => applyLang(b.dataset.langVal));
+  });
+
+  // Start / Stop
+  const doToggle = async () => {
+    const res = await apiPost("/api/runner/toggle");
+    if (!res.ok && res.message) showToast(res.message);
+  };
+  $("#btn-start-stop").addEventListener("click", doToggle);
+  $("#mini-btn-toggle").addEventListener("click", doToggle);
+  $("#mini-p-toggle").addEventListener("click", doToggle);
+
+  // Run mode segmented
+  $$("#seg-run-mode button").forEach((b) => {
+    b.addEventListener("click", async () => {
+      const dry = b.dataset.dry === "true";
+      await apiPost("/api/runner/config", { dry_run: dry });
+    });
+  });
+
+  // Config auto-save
+  $("#cfg-opponent").addEventListener("change", async (e) => {
+    syncDifficultyOptions("#cfg-opponent", "#cfg-difficulty");
+    await apiPost("/api/runner/config", {
+      opponent_id: e.target.value,
+      difficulty: $("#cfg-difficulty").value,
+    });
+  });
+  $("#cfg-difficulty").addEventListener("change", (e) => apiPost("/api/runner/config", { difficulty: e.target.value }));
+  $("#cfg-locale").addEventListener("change", (e) => apiPost("/api/runner/config", { locale: e.target.value }));
+  $("#cfg-mc").addEventListener("change", (e) => apiPost("/api/runner/config", { mc_samples: Number(e.target.value) }));
+  $("#cfg-auto-progress").addEventListener("change", (e) => apiPost("/api/runner/config", { auto_progress: e.target.checked }));
+  $("#cfg-auto-shop").addEventListener("change", (e) => apiPost("/api/runner/config", { auto_shop: e.target.checked }));
+  $("#cfg-auto-continue").addEventListener("change", (e) => apiPost("/api/runner/config", { auto_continue: e.target.checked }));
+  $("#cfg-enter-finale").addEventListener("change", (e) => apiPost("/api/runner/config", { enter_finale: e.target.checked }));
+  $("#cfg-save-unknown").addEventListener("change", (e) => apiPost("/api/runner/config", { save_unknown_cards: e.target.checked }));
+
+  $("#btn-clear-logs").addEventListener("click", () => apiPost("/api/logs/clear"));
+
+  $("#btn-refresh-env").addEventListener("click", async () => {
+    await apiPost("/api/system/refresh-env");
+    showToast(state.lang === "zh" ? "已刷新游戏窗口状态" : "Window status refreshed");
+  });
+
+  const doElevate = async () => {
+    const res = await apiPost("/api/system/relaunch-admin");
+    showToast(res.message || (res.ok ? "正在启动管理员窗口…" : "提权已取消"));
+  };
+  $("#btn-elevate").addEventListener("click", doElevate);
+  $("#btn-banner-elevate").addEventListener("click", doElevate);
+
+  $("#btn-mini-mode").addEventListener("click", () => setMiniMode(!state.miniMode));
+  $("#mini-btn-expand").addEventListener("click", () => setMiniMode(false));
+  $("#mini-p-close").addEventListener("click", () => setMiniMode(false));
+
+  // Catalog filters & modal
+  $$("#seg-cat-filter button").forEach((b) => {
+    b.addEventListener("click", () => {
+      state.catFilter = b.dataset.cat;
+      $$("#seg-cat-filter button").forEach((x) => x.classList.toggle("active", x === b));
+      renderCatalog();
+    });
+  });
+  $("#catalog-search").addEventListener("input", (e) => {
+    state.catSearch = e.target.value;
+    renderCatalog();
+  });
+  $("#catalog-grid").addEventListener("click", (e) => {
+    const card = e.target.closest(".catalog-card");
+    if (card) openCardModal(card.dataset.cardId);
+  });
+  $("#catalog-grid").addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === " ") {
+      const card = e.target.closest(".catalog-card");
+      if (card) {
+        e.preventDefault();
+        openCardModal(card.dataset.cardId);
+      }
+    }
+  });
+  $("#btn-close-modal").addEventListener("click", () => $("#card-modal").classList.remove("open"));
+  $("#card-modal").addEventListener("click", (e) => {
+    if (e.target.id === "card-modal") $("#card-modal").classList.remove("open");
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") $("#card-modal").classList.remove("open");
+  });
+
+  // Pending review actions
+  const enterManualAdd = () => {
+    state.manualAddMode = true;
+    $("#pending-form").reset();
+    renderPendingView();
+  };
+  $("#btn-manual-add-card").addEventListener("click", enterManualAdd);
+  $("#btn-manual-add-card-2").addEventListener("click", enterManualAdd);
+  $("#btn-manual-cancel").addEventListener("click", () => {
+    state.manualAddMode = false;
+    renderPendingView();
+  });
+
+  $("#pending-list").addEventListener("click", (e) => {
+    const item = e.target.closest(".pending-item");
+    if (!item) return;
+    state.manualAddMode = false;
+    state.selectedPendingId = item.dataset.qid;
+    renderPendingView();
+  });
+
+  $("#btn-pending-dismiss").addEventListener("click", async () => {
+    const qid = $("#pf-queue-id").value;
+    if (!qid) return;
+    await apiPost("/api/pending/dismiss", { queue_id: qid });
+    showToast(state.lang === "zh" ? "已忽略该待审核条目" : "Pending item dismissed");
+    await loadPending();
+  });
+
+  $("#pending-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const res = await apiPost("/api/pending/ingest", {
+      queue_id: $("#pf-queue-id").value,
+      id: $("#pf-id").value,
+      category: $("#pf-category").value,
+      rarity: $("#pf-rarity").value,
+      base_price: $("#pf-price").value,
+      name_zh: $("#pf-name-zh").value,
+      name_en: $("#pf-name-en").value,
+      effect_zh: $("#pf-effect-zh").value,
+      effect_en: $("#pf-effect-en").value,
+    });
+    if (!res.ok) {
+      showToast(res.error || "保存失败");
+      return;
+    }
+    state.manualAddMode = false;
+    state.cardsData = null; // Force refresh next time catalog is opened
+    showToast(state.lang === "zh" ? `已写入卡库：${res.id}` : `Saved to catalog: ${res.id}`);
+    await loadPending();
+  });
+
+  // Simulator
+  $("#sim-opponent").addEventListener("change", () => syncDifficultyOptions("#sim-opponent", "#sim-difficulty"));
+  $("#btn-sim-run").addEventListener("click", async () => {
+    const res = await apiPost("/api/sim/start", {
+      opponent_id: $("#sim-opponent").value,
+      difficulty: $("#sim-difficulty").value,
+      games: Number($("#sim-games").value) || 12,
+      seed: Number($("#sim-seed").value) || 1000,
+    });
+    if (!res.ok && res.error) showToast(res.error);
+  });
+  $("#btn-sim-cancel").addEventListener("click", () => apiPost("/api/sim/cancel"));
+}
+
+function connectEventStream() {
+  const es = new EventSource("/api/events");
+  es.addEventListener("state", (ev) => {
+    try {
+      const snap = JSON.parse(ev.data);
+      renderSnapshot(snap);
+    } catch {
+      // Ignore malformed chunk
+    }
+  });
+  es.onerror = () => {
+    es.close();
+    setTimeout(connectEventStream, 1500);
+  };
+}
+
+async function bootstrap() {
+  applyTheme(state.theme);
+  bindEvents();
+  applyLang(state.lang);
+  try {
+    state.meta = await apiGet("/api/meta");
+    const snap = await apiGet("/api/state");
+    state.snapshot = snap;
+    populateMetaSelects();
+    renderSnapshot(snap);
+    connectEventStream();
+  } catch (err) {
+    showToast(`Connection error: ${err.message || err}`);
+  }
+}
+
+bootstrap();

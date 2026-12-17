@@ -1,0 +1,948 @@
+"""Thread-safe GUI backend controller: runner lifecycle, telemetry, hotkeys, catalog, pending review, and simulator."""
+
+from __future__ import annotations
+
+import collections
+import ctypes
+import json
+import sys
+import threading
+import time
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Callable
+
+from scarlet_gambit.data_loader import (
+    CardDatabase,
+    CardDef,
+    DEFAULT_CARDS_PATH,
+    load_rules,
+)
+from scarlet_gambit.engine.simulator import HeadlessSimulator
+from scarlet_gambit.runner.assistant import (
+    LiveWindowFrameSource,
+    RunnerConfig,
+    ScarletGambitAssistant,
+    _enable_dpi_awareness,
+)
+from scarlet_gambit.runner.input_driver import Win32InputDriver
+
+REPO_ROOT = Path(__file__).resolve().parent.parent.parent
+ICONS_DIR = REPO_ROOT / "data" / "card_icons"
+DEFAULT_PENDING_DIR = REPO_ROOT / "pending_cards"
+
+VK_F9 = 0x78
+VK_F12 = 0x7B
+
+
+def is_process_admin() -> bool:
+    if sys.platform != "win32":
+        return False
+    try:
+        return bool(ctypes.windll.shell32.IsUserAnAdmin())
+    except Exception:
+        return False
+
+
+def detect_game_window() -> dict[str, Any]:
+    """Read-only probe for a visible Silver Palace (UnrealWindow) game window. Never steals focus."""
+    if sys.platform != "win32":
+        return {"found": False, "title": "", "hwnd": None, "width": 0, "height": 0, "focused": False}
+    try:
+        import win32gui
+
+        found: list[tuple[int, int, str, int]] = []
+
+        def _cb(hwnd: int, _: Any) -> bool:
+            if not win32gui.IsWindowVisible(hwnd):
+                return True
+            if win32gui.GetClassName(hwnd) != "UnrealWindow":
+                return True
+            title = win32gui.GetWindowText(hwnd)
+            l, t, r, b = win32gui.GetWindowRect(hwnd)
+            area = max(0, (r - l) * (b - t))
+            pri = 0 if "silverpalace" in title.lower() else 1
+            found.append((pri, -area, title, int(hwnd)))
+            return True
+
+        win32gui.EnumWindows(_cb, None)
+        if not found:
+            return {"found": False, "title": "", "hwnd": None, "width": 0, "height": 0, "focused": False}
+        found.sort()
+        _, _, title, hwnd = found[0]
+        cl, ct, cr, cb = win32gui.GetClientRect(hwnd)
+        fg = int(win32gui.GetForegroundWindow())
+        return {
+            "found": True,
+            "title": title or "SilverPalace",
+            "hwnd": hwnd,
+            "width": max(0, int(cr - cl)),
+            "height": max(0, int(cb - ct)),
+            "focused": fg == hwnd,
+        }
+    except Exception:
+        return {"found": False, "title": "", "hwnd": None, "width": 0, "height": 0, "focused": False}
+
+
+def relaunch_elevated(args: list[str] | None = None) -> tuple[bool, str]:
+    """Request UAC elevation to relaunch the GUI as Administrator on Windows."""
+    if sys.platform != "win32":
+        return False, "Elevation is only supported on Windows."
+    params = " ".join(["-X", "utf8", "-m", "scarlet_gambit.gui.app", *(args or [])])
+    try:
+        rc = ctypes.windll.shell32.ShellExecuteW(
+            None,
+            "runas",
+            sys.executable,
+            params,
+            str(REPO_ROOT),
+            1,
+        )
+        if int(rc) > 32:
+            return True, "Elevated instance launched."
+        return False, f"UAC prompt cancelled or failed (code={rc})."
+    except Exception as exc:
+        return False, str(exc)
+
+
+class GuiController:
+    """Central state store and coordinator for the Scarlet Gambit desktop & web GUI."""
+
+    def __init__(
+        self,
+        *,
+        cards_path: Path = DEFAULT_CARDS_PATH,
+        pending_dir: Path = DEFAULT_PENDING_DIR,
+        icons_dir: Path = ICONS_DIR,
+        enable_hotkeys: bool = True,
+        enable_env_monitor: bool = True,
+        runner_factory: Callable[[RunnerConfig, int, Callable[[str], None], Callable[[dict[str, Any]], None], threading.Event], Any] | None = None,
+    ):
+        self.cards_path = cards_path
+        self.pending_dir = pending_dir
+        self.icons_dir = icons_dir
+        self._runner_factory = runner_factory
+
+        self._lock = threading.RLock()
+        self._cond = threading.Condition(self._lock)
+        self._revision: int = 1
+        self._shutdown_event = threading.Event()
+
+        self.card_db = CardDatabase.load(self.cards_path)
+        self.rules = load_rules()
+
+        self._is_admin = is_process_admin()
+        self._game_window = detect_game_window() if enable_env_monitor else {
+            "found": False,
+            "title": "",
+            "hwnd": None,
+            "width": 0,
+            "height": 0,
+            "focused": False,
+        }
+
+        self._config: dict[str, Any] = {
+            "opponent_id": "red_rose",
+            "difficulty": "II",
+            "locale": "auto",
+            "auto_shop": True,
+            "auto_continue": False,
+            "auto_progress": True,
+            "enter_finale": False,
+            "dry_run": not self._is_admin,
+            "mc_samples": 80,
+            "post_play_timeout_s": 45.0,
+            "save_unknown_cards": True,
+        }
+
+        self._runner_status: str = "idle"  # idle | standby | running | stopping | error
+        self._runner_error: str = ""
+        self._runner_started_at: float | None = None
+        self._runner_thread: threading.Thread | None = None
+        self._runner_stop: threading.Event | None = None
+        self._telemetry: dict[str, Any] = self._empty_telemetry()
+
+        self._logs: collections.deque[dict[str, Any]] = collections.deque(maxlen=300)
+        self._log_seq: int = 0
+        self._last_focus_paused_logged: bool = False
+
+        # Simulation state
+        self._sim_thread: threading.Thread | None = None
+        self._sim_cancel: threading.Event | None = None
+        self._sim_state: dict[str, Any] = {
+            "status": "idle",  # idle | running | done | cancelled | error
+            "opponent_id": "red_rose",
+            "difficulty": "VI",
+            "games_total": 0,
+            "games_done": 0,
+            "wins": 0,
+            "win_rate": 0.0,
+            "avg_rounds_cleared": 0.0,
+            "avg_highest_hand": 0.0,
+            "avg_final_clues": 0.0,
+            "max_highest_hand": 0,
+            "elapsed_s": 0.0,
+            "top_informants": [],
+            "runs": [],
+            "error": "",
+        }
+
+        self._append_log("info", "system", "控制中心已就绪 · F9 启停 / F12 急停")
+
+        self._hotkey_thread: threading.Thread | None = None
+        if enable_hotkeys and sys.platform == "win32":
+            self._hotkey_thread = threading.Thread(target=self._hotkey_loop, name="sg-hotkeys", daemon=True)
+            self._hotkey_thread.start()
+
+        self._env_thread: threading.Thread | None = None
+        if enable_env_monitor:
+            self._env_thread = threading.Thread(target=self._env_monitor_loop, name="sg-env-monitor", daemon=True)
+            self._env_thread.start()
+
+    @staticmethod
+    def _empty_telemetry() -> dict[str, Any]:
+        return {
+            "screen_state": "idle",
+            "last_outcome": "",
+            "locale": "zh_CN",
+            "difficulty": "II",
+            "round_num": 0,
+            "total_rounds": 8,
+            "score_current": None,
+            "score_target": None,
+            "plays_left": None,
+            "discards_left": None,
+            "clues": None,
+            "hand": [],
+            "informants": [],
+            "shop_offers": [],
+            "stage_progress": [],
+            "last_decision": None,
+        }
+
+    def _bump(self) -> None:
+        self._revision += 1
+        self._cond.notify_all()
+
+    @property
+    def revision(self) -> int:
+        with self._lock:
+            return self._revision
+
+    def wait_for_change(self, since_revision: int, timeout_s: float = 15.0) -> int:
+        with self._cond:
+            if self._revision > since_revision or self._shutdown_event.is_set():
+                return self._revision
+            self._cond.wait(timeout=timeout_s)
+            return self._revision
+
+    def _append_log(self, level: str, tag: str, message: str) -> None:
+        with self._lock:
+            self._log_seq += 1
+            self._logs.append(
+                {
+                    "id": self._log_seq,
+                    "ts": datetime.now().strftime("%H:%M:%S"),
+                    "level": level,
+                    "tag": tag,
+                    "message": message,
+                }
+            )
+            self._bump()
+
+    def _runner_logger(self, raw_msg: str) -> None:
+        msg = str(raw_msg).strip()
+        if not msg:
+            return
+        if "[focus]" in msg:
+            with self._lock:
+                if self._last_focus_paused_logged:
+                    return
+                self._last_focus_paused_logged = True
+            self._append_log("warning", "focus", "游戏窗口未置于前台，已安全待命（切回游戏窗口即自动继续）")
+            return
+        with self._lock:
+            self._last_focus_paused_logged = False
+        level = "info"
+        tag = "runner"
+        if "[FAILSAFE]" in msg:
+            level = "danger"
+            tag = "failsafe"
+        elif "[play" in msg:
+            tag = "play"
+        elif "[shop]" in msg:
+            tag = "shop"
+        elif "[unknown]" in msg:
+            level = "warning"
+            tag = "unknown"
+        elif "[nav]" in msg:
+            tag = "nav"
+        elif "[progress]" in msg:
+            tag = "progress"
+            if "已通关" in msg or "已全部通关" in msg:
+                level = "success"
+        self._append_log(level, tag, msg)
+
+    def _on_telemetry(self, data: dict[str, Any]) -> None:
+        with self._lock:
+            self._telemetry.update(data)
+            # Decorate informants & offers with icon availability
+            for item in self._telemetry.get("informants") or []:
+                cid = item.get("card_id")
+                item["has_icon"] = bool(cid and (self.icons_dir / f"{cid}.png").is_file())
+            for off in self._telemetry.get("shop_offers") or []:
+                cid = off.get("card_id")
+                off["has_icon"] = bool(cid and (self.icons_dir / f"{cid}.png").is_file())
+            if self._runner_status in ("running", "standby"):
+                if data.get("screen_state") == "paused_unfocused":
+                    self._runner_status = "standby"
+                elif data.get("screen_state") == "failsafe":
+                    self._runner_status = "idle"
+                else:
+                    self._runner_status = "running"
+            self._bump()
+
+    # ------------------------------------------------------------------
+    # Environment & Hotkeys
+    # ------------------------------------------------------------------
+
+    def refresh_environment(self) -> dict[str, Any]:
+        env = {
+            "is_admin": is_process_admin(),
+            "game_window": detect_game_window(),
+            "platform": sys.platform,
+        }
+        with self._lock:
+            changed = (env["is_admin"] != self._is_admin) or (env["game_window"] != self._game_window)
+            self._is_admin = env["is_admin"]
+            self._game_window = env["game_window"]
+            if changed:
+                self._bump()
+        return env
+
+    def _env_monitor_loop(self) -> None:
+        while not self._shutdown_event.wait(1.5):
+            try:
+                self.refresh_environment()
+            except Exception:
+                pass
+
+    def _hotkey_loop(self) -> None:
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+        prev_f9 = False
+        prev_f12 = False
+        while not self._shutdown_event.wait(0.07):
+            try:
+                f9 = bool(user32.GetAsyncKeyState(VK_F9) & 0x8000)
+                f12 = bool(user32.GetAsyncKeyState(VK_F12) & 0x8000)
+                if f9 and not prev_f9:
+                    self.toggle_runner()
+                if f12 and not prev_f12:
+                    if self.is_runner_active():
+                        self._append_log("danger", "hotkey", "检测到全局热键 F12，立即安全急停")
+                        self.stop_runner()
+                prev_f9 = f9
+                prev_f12 = f12
+            except Exception:
+                pass
+
+    # ------------------------------------------------------------------
+    # Runner Lifecycle
+    # ------------------------------------------------------------------
+
+    def is_runner_active(self) -> bool:
+        with self._lock:
+            return self._runner_status in ("running", "standby", "stopping")
+
+    def update_config(self, patch: dict[str, Any]) -> dict[str, Any]:
+        valid_opponents = set(self.rules.get("opponents", {}).keys())
+        valid_diffs = set(self.rules.get("difficulties", {}).keys())
+        with self._lock:
+            if "opponent_id" in patch and patch["opponent_id"] in valid_opponents:
+                opp_id = str(patch["opponent_id"])
+                self._config["opponent_id"] = opp_id
+                avail = self.rules["opponents"][opp_id].get("available_difficulties", [])
+                if avail and self._config["difficulty"] not in avail:
+                    self._config["difficulty"] = avail[0]
+            if "difficulty" in patch and patch["difficulty"] in valid_diffs:
+                diff = str(patch["difficulty"])
+                avail = self.rules["opponents"][self._config["opponent_id"]].get("available_difficulties", [])
+                if not avail or diff in avail:
+                    self._config["difficulty"] = diff
+            if "locale" in patch and patch["locale"] in ("auto", "zh_CN", "en_US"):
+                self._config["locale"] = patch["locale"]
+            for bkey in ("auto_shop", "auto_continue", "auto_progress", "enter_finale", "dry_run", "save_unknown_cards"):
+                if bkey in patch:
+                    self._config[bkey] = bool(patch[bkey])
+            if "mc_samples" in patch:
+                try:
+                    self._config["mc_samples"] = max(20, min(200, int(patch["mc_samples"])))
+                except (TypeError, ValueError):
+                    pass
+            if "post_play_timeout_s" in patch:
+                try:
+                    self._config["post_play_timeout_s"] = max(10.0, min(90.0, float(patch["post_play_timeout_s"])))
+                except (TypeError, ValueError):
+                    pass
+            self._bump()
+            return dict(self._config)
+
+    def start_runner(self) -> dict[str, Any]:
+        with self._lock:
+            if self._runner_thread is not None and self._runner_thread.is_alive():
+                return {"ok": True, "status": self._runner_status}
+            cfg_dict = dict(self._config)
+
+        env = self.refresh_environment()
+        gw = env["game_window"]
+        if not gw["found"] and self._runner_factory is None:
+            self._append_log("warning", "system", "未检测到《白银之城》游戏窗口，请先启动游戏后再开始")
+            return {"ok": False, "error": "no_game_window", "message": "未检测到《白银之城》游戏窗口"}
+
+        if not cfg_dict["dry_run"] and not env["is_admin"] and self._runner_factory is None:
+            self._append_log(
+                "warning",
+                "uipi",
+                "当前为普通权限：若游戏以管理员权限运行，模拟点击可能被系统拦截；可点击顶部「以管理员重启」",
+            )
+
+        stop_ev = threading.Event()
+        rcfg = RunnerConfig(
+            locale=cfg_dict["locale"],
+            opponent_id=cfg_dict["opponent_id"],
+            difficulty=cfg_dict["difficulty"],
+            auto_shop=cfg_dict["auto_shop"],
+            auto_continue=cfg_dict["auto_continue"],
+            auto_progress=cfg_dict["auto_progress"],
+            enter_finale=cfg_dict["enter_finale"],
+            post_play_timeout_s=cfg_dict["post_play_timeout_s"],
+            mc_samples=cfg_dict["mc_samples"],
+            pending_dir=self.pending_dir,
+            save_unknown_cards=cfg_dict["save_unknown_cards"],
+            dry_run=cfg_dict["dry_run"],
+        )
+
+        with self._lock:
+            self._runner_stop = stop_ev
+            self._runner_error = ""
+            self._runner_started_at = time.time()
+            self._last_focus_paused_logged = False
+            self._telemetry = self._empty_telemetry()
+            self._telemetry["total_rounds"] = int(
+                self.rules["difficulties"].get(rcfg.difficulty, {}).get("regular_rounds", 8)
+            )
+            self._runner_status = "running" if gw.get("focused") else "standby"
+            self._bump()
+
+        mode_label = "只读演练 (Dry-Run)" if rcfg.dry_run else "自动实战"
+        diff_desc = "自动顺序推关 (I→VIII)" if rcfg.auto_progress else f"难度={rcfg.difficulty}"
+        self._append_log(
+            "success",
+            "runner",
+            f"已启动 [{mode_label}] · 对手={rcfg.opponent_id} {diff_desc}（切回游戏窗口即可自动执行）",
+        )
+
+        hwnd = int(gw["hwnd"]) if gw.get("hwnd") else 0
+
+        def _worker() -> None:
+            try:
+                if self._runner_factory is not None:
+                    assistant = self._runner_factory(rcfg, hwnd, self._runner_logger, self._on_telemetry, stop_ev)
+                else:
+                    _enable_dpi_awareness()
+                    source = LiveWindowFrameSource(hwnd)
+                    driver = Win32InputDriver(hwnd, dry_run=rcfg.dry_run)
+                    assistant = ScarletGambitAssistant(
+                        rcfg,
+                        source,
+                        driver,
+                        card_db=self.card_db,
+                        rules=self.rules,
+                        logger=self._runner_logger,
+                        on_telemetry=self._on_telemetry,
+                        stop_event=stop_ev,
+                    )
+                assistant.run()
+            except Exception as exc:
+                with self._lock:
+                    self._runner_status = "error"
+                    self._runner_error = str(exc)
+                    self._bump()
+                self._append_log("danger", "error", f"运行异常已安全停止: {exc}")
+                return
+            finally:
+                with self._lock:
+                    if self._runner_status != "error":
+                        self._runner_status = "idle"
+                    self._runner_thread = None
+                    self._runner_stop = None
+                    self._bump()
+            self._append_log("info", "runner", "挂机循环已停止")
+
+        th = threading.Thread(target=_worker, name="sg-runner", daemon=True)
+        with self._lock:
+            self._runner_thread = th
+        th.start()
+        return {"ok": True, "status": self._runner_status}
+
+    def stop_runner(self) -> dict[str, Any]:
+        with self._lock:
+            ev = self._runner_stop
+            if ev is not None:
+                ev.set()
+            if self._runner_status in ("running", "standby"):
+                self._runner_status = "stopping"
+                self._bump()
+        self._append_log("info", "runner", "正在安全停止挂机助手…")
+        return {"ok": True, "status": self._runner_status}
+
+    def toggle_runner(self) -> dict[str, Any]:
+        if self.is_runner_active():
+            return self.stop_runner()
+        return self.start_runner()
+
+    def clear_logs(self) -> None:
+        with self._lock:
+            self._logs.clear()
+            self._bump()
+
+    # ------------------------------------------------------------------
+    # Card Catalog & Rules Metadata
+    # ------------------------------------------------------------------
+
+    def get_meta(self) -> dict[str, Any]:
+        opponents = []
+        for opp_id, raw in self.rules.get("opponents", {}).items():
+            opponents.append(
+                {
+                    "id": opp_id,
+                    "index": raw.get("index", 0),
+                    "name": raw.get("name", {"en": opp_id, "zh": opp_id}),
+                    "ability": raw.get("ability", ""),
+                    "starting_clues_bonus": raw.get("starting_clues_bonus", 0),
+                    "hand_size": raw.get("hand_size", 8),
+                    "informant_slots": raw.get("informant_slots", 5),
+                    "plays_per_round": raw.get("plays_per_round", 4),
+                    "discards_per_round": raw.get("discards_per_round", 4),
+                    "available_difficulties": raw.get("available_difficulties", ["I", "II", "III", "IV"]),
+                }
+            )
+        opponents.sort(key=lambda o: o["index"])
+
+        difficulties = []
+        for diff_id, raw in self.rules.get("difficulties", {}).items():
+            difficulties.append(
+                {
+                    "id": diff_id,
+                    "regular_rounds": raw.get("regular_rounds", 8),
+                    "thresholds": raw.get("thresholds", []),
+                    "fated_chance": raw.get("fated_chance", 0.0),
+                    "thresholds_verified": raw.get("thresholds_verified", True),
+                }
+            )
+
+        return {
+            "opponents": opponents,
+            "difficulties": difficulties,
+            "hand_types": self.rules.get("hand_types", {}),
+            "editions": self.rules.get("editions", {}),
+            "economy": self.rules.get("economy", {}),
+        }
+
+    def get_cards(self) -> dict[str, Any]:
+        with self._lock:
+            cards = list(self.card_db.cards)
+        out = []
+        cat_counts = {"informant": 0, "lager": 0, "seal": 0}
+        icon_count = 0
+        bilingual_count = 0
+        for c in cards:
+            has_icon = (self.icons_dir / f"{c.id}.png").is_file()
+            if has_icon:
+                icon_count += 1
+            if c.name.get("zh") and c.name.get("en"):
+                bilingual_count += 1
+            if c.category in cat_counts:
+                cat_counts[c.category] += 1
+            out.append(
+                {
+                    "id": c.id,
+                    "category": c.category,
+                    "rarity": c.rarity,
+                    "base_price": c.base_price,
+                    "name": c.name,
+                    "effect_text": c.effect_text,
+                    "ocr_aliases": c.ocr_aliases,
+                    "upgrade_hand_type": c.upgrade_hand_type,
+                    "effects": c.effects,
+                    "confirmed": c.confirmed,
+                    "notes": c.notes,
+                    "has_icon": has_icon,
+                    "icon_url": f"/api/card-icon/{c.id}.png" if has_icon else None,
+                }
+            )
+        return {
+            "total": len(out),
+            "counts": cat_counts,
+            "with_icons": icon_count,
+            "bilingual_complete": bilingual_count,
+            "cards": out,
+        }
+
+    # ------------------------------------------------------------------
+    # Pending Cards Queue & Ingest
+    # ------------------------------------------------------------------
+
+    def _queue_path(self) -> Path:
+        return self.pending_dir / "queue.jsonl"
+
+    def _read_queue_records(self) -> list[dict[str, Any]]:
+        qpath = self._queue_path()
+        if not qpath.exists():
+            return []
+        records: list[dict[str, Any]] = []
+        for line in qpath.read_text(encoding="utf-8", errors="ignore").splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                records.append(json.loads(line))
+            except json.JSONDecodeError:
+                continue
+        return records
+
+    def _write_queue_records(self, records: list[dict[str, Any]]) -> None:
+        qpath = self._queue_path()
+        qpath.parent.mkdir(parents=True, exist_ok=True)
+        text = "\n".join(json.dumps(r, ensure_ascii=False) for r in records)
+        qpath.write_text((text + "\n") if text else "", encoding="utf-8")
+
+    def get_pending_cards(self) -> dict[str, Any]:
+        records = self._read_queue_records()
+        pending = []
+        ingested_count = 0
+        for r in records:
+            st = r.get("status", r.get("状态", "pending"))
+            if st in ("ingested", "已入库"):
+                ingested_count += 1
+                continue
+            if st not in ("pending", "待识别"):
+                continue
+            rel = str(r.get("card_image_rel") or "").replace("\\", "/")
+            has_img = False
+            img_url = None
+            if rel:
+                candidate = (self.pending_dir / rel).resolve()
+                try:
+                    candidate.relative_to(self.pending_dir.resolve())
+                    if candidate.is_file():
+                        has_img = True
+                        img_url = f"/api/pending-crop/{rel}"
+                except ValueError:
+                    pass
+            pending.append(
+                {
+                    "queue_id": r.get("id", ""),
+                    "name_guess": r.get("name_guess") or r.get("名称猜测") or "",
+                    "category_hint": r.get("category_hint") or r.get("候选类别") or "informant",
+                    "price": r.get("price", r.get("价格")),
+                    "effect_ocr": r.get("effect_ocr") or r.get("OCR原文") or "",
+                    "round": r.get("round"),
+                    "slot": r.get("slot"),
+                    "locale": r.get("locale", "zh_CN"),
+                    "seen_at": r.get("seen_at", ""),
+                    "has_image": has_img,
+                    "image_url": img_url,
+                }
+            )
+        return {
+            "pending_count": len(pending),
+            "ingested_count": ingested_count,
+            "items": pending,
+        }
+
+    def ingest_pending_card(self, payload: dict[str, Any]) -> dict[str, Any]:
+        cid = str(payload.get("id") or "").strip()
+        if not cid:
+            return {"ok": False, "error": "card_id 不能为空"}
+        category = str(payload.get("category") or "informant").strip()
+        if category not in ("informant", "lager", "seal"):
+            return {"ok": False, "error": "无效的卡牌分类"}
+        rarity = str(payload.get("rarity") or ("none" if category != "informant" else "common")).strip()
+        raw_price = payload.get("base_price")
+        base_price = None
+        if raw_price not in (None, ""):
+            try:
+                base_price = int(raw_price)
+            except (TypeError, ValueError):
+                return {"ok": False, "error": "基础价格必须是整数"}
+
+        name_zh = str(payload.get("name_zh") or "").strip()
+        name_en = str(payload.get("name_en") or "").strip()
+        if not name_zh and not name_en:
+            return {"ok": False, "error": "请至少填写中文名或英文名"}
+
+        effect_zh = str(payload.get("effect_zh") or "").strip()
+        effect_en = str(payload.get("effect_en") or "").strip()
+        aliases_zh = [a.strip() for a in str(payload.get("aliases_zh") or "").split(",") if a.strip()]
+        aliases_en = [a.strip() for a in str(payload.get("aliases_en") or "").split(",") if a.strip()]
+        queue_id = str(payload.get("queue_id") or "").strip()
+
+        with self._lock:
+            db = CardDatabase.load(self.cards_path)
+            existing = db.get(cid)
+            if existing is not None:
+                merged_aliases_zh = list(dict.fromkeys([*(existing.ocr_aliases.get("zh") or []), *aliases_zh]))
+                merged_aliases_en = list(dict.fromkeys([*(existing.ocr_aliases.get("en") or []), *aliases_en]))
+                card = CardDef(
+                    id=cid,
+                    category=category or existing.category,
+                    rarity=rarity or existing.rarity,
+                    base_price=base_price if base_price is not None else existing.base_price,
+                    name={
+                        "en": name_en or existing.name.get("en", ""),
+                        "zh": name_zh or existing.name.get("zh", ""),
+                    },
+                    ocr_aliases={"zh": merged_aliases_zh, "en": merged_aliases_en},
+                    effect_text={
+                        "en": effect_en or existing.effect_text.get("en", ""),
+                        "zh": effect_zh or existing.effect_text.get("zh", ""),
+                    },
+                    upgrade_hand_type=payload.get("upgrade_hand_type") or existing.upgrade_hand_type,
+                    effects=list(existing.effects),
+                    confirmed={
+                        "en": bool(name_en) or bool(existing.confirmed.get("en")),
+                        "zh": bool(name_zh) or bool(existing.confirmed.get("zh")),
+                    },
+                    notes=existing.notes or (f"Ingested via GUI from {queue_id}" if queue_id else "Updated via GUI"),
+                )
+            else:
+                card = CardDef(
+                    id=cid,
+                    category=category,
+                    rarity=rarity,
+                    base_price=base_price,
+                    name={"en": name_en, "zh": name_zh},
+                    ocr_aliases={"zh": aliases_zh, "en": aliases_en},
+                    effect_text={"en": effect_en, "zh": effect_zh},
+                    upgrade_hand_type=payload.get("upgrade_hand_type") or None,
+                    effects=[],
+                    confirmed={"en": bool(name_en), "zh": bool(name_zh)},
+                    notes=f"Ingested via GUI from {queue_id}" if queue_id else "Added via GUI",
+                )
+            action = db.upsert(card)
+            db.save(self.cards_path)
+            self.card_db = db
+
+            if queue_id:
+                records = self._read_queue_records()
+                for r in records:
+                    if r.get("id") == queue_id:
+                        r["status"] = "ingested"
+                self._write_queue_records(records)
+            self._bump()
+
+        self._append_log("success", "ingest", f"卡牌 {cid} ({name_zh or name_en}) 已{action}到双语卡库")
+        return {"ok": True, "action": action, "id": cid}
+
+    def dismiss_pending_card(self, queue_id: str) -> dict[str, Any]:
+        qid = str(queue_id or "").strip()
+        if not qid:
+            return {"ok": False, "error": "缺少 queue_id"}
+        with self._lock:
+            records = self._read_queue_records()
+            found = False
+            for r in records:
+                if r.get("id") == qid:
+                    r["status"] = "dismissed"
+                    found = True
+            if found:
+                self._write_queue_records(records)
+                self._bump()
+        return {"ok": found}
+
+    # ------------------------------------------------------------------
+    # Headless Strategy Sandbox Simulator
+    # ------------------------------------------------------------------
+
+    def get_simulation_status(self) -> dict[str, Any]:
+        with self._lock:
+            return dict(self._sim_state)
+
+    def start_simulation(
+        self,
+        *,
+        opponent_id: str = "red_rose",
+        difficulty: str = "VI",
+        games: int = 12,
+        seed: int = 1000,
+        mc_samples: int = 50,
+    ) -> dict[str, Any]:
+        if opponent_id not in self.rules.get("opponents", {}):
+            return {"ok": False, "error": f"Unknown opponent: {opponent_id}"}
+        if difficulty not in self.rules.get("difficulties", {}):
+            return {"ok": False, "error": f"Unknown difficulty: {difficulty}"}
+        games = max(1, min(60, int(games)))
+        mc_samples = max(15, min(150, int(mc_samples)))
+        seed = int(seed)
+
+        with self._lock:
+            if self._sim_thread is not None and self._sim_thread.is_alive():
+                return {"ok": False, "error": "模拟压测已在运行中"}
+            cancel_ev = threading.Event()
+            self._sim_cancel = cancel_ev
+            self._sim_state = {
+                "status": "running",
+                "opponent_id": opponent_id,
+                "difficulty": difficulty,
+                "games_total": games,
+                "games_done": 0,
+                "wins": 0,
+                "win_rate": 0.0,
+                "avg_rounds_cleared": 0.0,
+                "avg_highest_hand": 0.0,
+                "avg_final_clues": 0.0,
+                "max_highest_hand": 0,
+                "elapsed_s": 0.0,
+                "top_informants": [],
+                "runs": [],
+                "error": "",
+            }
+            self._bump()
+
+        def _sim_worker() -> None:
+            t0 = time.perf_counter()
+            try:
+                sim = HeadlessSimulator(card_db=self.card_db, rules=self.rules, mc_samples=mc_samples)
+                runs_data: list[dict[str, Any]] = []
+                inf_counter: collections.Counter[str] = collections.Counter()
+                wins = 0
+                sum_rounds = 0
+                sum_peak = 0
+                sum_clues = 0
+                max_peak = 0
+
+                for i in range(games):
+                    if cancel_ev.is_set() or self._shutdown_event.is_set():
+                        with self._lock:
+                            self._sim_state["status"] = "cancelled"
+                            self._sim_state["elapsed_s"] = round(time.perf_counter() - t0, 2)
+                            self._bump()
+                        return
+                    res = sim.simulate_run(difficulty=difficulty, opponent_id=opponent_id, seed=seed + i)
+                    if res.won:
+                        wins += 1
+                    sum_rounds += res.rounds_cleared
+                    sum_peak += res.highest_hand_score
+                    sum_clues += res.final_clues
+                    max_peak = max(max_peak, res.highest_hand_score)
+                    for cid in res.final_informants:
+                        inf_counter[cid] += 1
+
+                    done = i + 1
+                    runs_data.append(
+                        {
+                            "index": done,
+                            "seed": seed + i,
+                            "won": res.won,
+                            "rounds_cleared": res.rounds_cleared,
+                            "total_rounds": res.total_rounds,
+                            "highest_hand_score": res.highest_hand_score,
+                            "final_clues": res.final_clues,
+                            "informants": [
+                                {
+                                    "id": cid,
+                                    "name_zh": self.card_db.get(cid).display_name("zh") if self.card_db.get(cid) else cid,
+                                    "name_en": self.card_db.get(cid).display_name("en") if self.card_db.get(cid) else cid,
+                                }
+                                for cid in res.final_informants
+                            ],
+                        }
+                    )
+
+                    top_inf = [
+                        {
+                            "id": cid,
+                            "count": cnt,
+                            "rate": round(cnt / done, 3),
+                            "name_zh": self.card_db.get(cid).display_name("zh") if self.card_db.get(cid) else cid,
+                            "name_en": self.card_db.get(cid).display_name("en") if self.card_db.get(cid) else cid,
+                            "has_icon": (self.icons_dir / f"{cid}.png").is_file(),
+                        }
+                        for cid, cnt in inf_counter.most_common(6)
+                    ]
+
+                    with self._lock:
+                        self._sim_state.update(
+                            {
+                                "games_done": done,
+                                "wins": wins,
+                                "win_rate": round(wins / done, 4),
+                                "avg_rounds_cleared": round(sum_rounds / done, 2),
+                                "avg_highest_hand": round(sum_peak / done, 1),
+                                "avg_final_clues": round(sum_clues / done, 1),
+                                "max_highest_hand": max_peak,
+                                "elapsed_s": round(time.perf_counter() - t0, 2),
+                                "top_informants": top_inf,
+                                "runs": list(runs_data),
+                            }
+                        )
+                        self._bump()
+
+                with self._lock:
+                    self._sim_state["status"] = "done"
+                    self._sim_state["elapsed_s"] = round(time.perf_counter() - t0, 2)
+                    self._bump()
+            except Exception as exc:
+                with self._lock:
+                    self._sim_state["status"] = "error"
+                    self._sim_state["error"] = str(exc)
+                    self._bump()
+
+        th = threading.Thread(target=_sim_worker, name="sg-simulator", daemon=True)
+        with self._lock:
+            self._sim_thread = th
+        th.start()
+        return {"ok": True}
+
+    def cancel_simulation(self) -> dict[str, Any]:
+        with self._lock:
+            if self._sim_cancel is not None:
+                self._sim_cancel.set()
+        return {"ok": True}
+
+    # ------------------------------------------------------------------
+    # Full Live Snapshot & Clean Shutdown
+    # ------------------------------------------------------------------
+
+    def get_state_snapshot(self) -> dict[str, Any]:
+        pending = self.get_pending_cards()
+        with self._lock:
+            return {
+                "revision": self._revision,
+                "env": {
+                    "is_admin": self._is_admin,
+                    "game_window": dict(self._game_window),
+                    "platform": sys.platform,
+                },
+                "runner": {
+                    "status": self._runner_status,
+                    "error": self._runner_error,
+                    "started_at": self._runner_started_at,
+                },
+                "config": dict(self._config),
+                "telemetry": dict(self._telemetry),
+                "logs": list(self._logs),
+                "counts": {
+                    "cards_total": len(self.card_db.cards),
+                    "pending_total": pending["pending_count"],
+                },
+                "simulation": dict(self._sim_state),
+            }
+
+    def shutdown(self) -> None:
+        self._shutdown_event.set()
+        self.stop_runner()
+        self.cancel_simulation()
+        with self._cond:
+            self._cond.notify_all()

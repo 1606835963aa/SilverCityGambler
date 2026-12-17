@@ -1,0 +1,36 @@
+# Temporary & build artifacts
+tmp/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+dist/
+build/
+*.egg-info/
+
+# Local virtual environments & IDE settings
+.venv/
+venv/
+ENV/
+.env
+.env.*
+.vscode/
+.idea/
+
+# OS metadata
+Thumbs.db
+.DS_Store
+desktop.ini
+
+# Local runtime captures, private screenshots, legacy local notes, pending card images & personal logs
+# (Never commit raw game screenshots containing UID or full copyrighted card art)
+记录/
+数据库/
+研究/技术方案.md
+pending_cards/
+captures/
+logs/
+traces/
+*.log
