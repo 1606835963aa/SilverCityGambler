@@ -293,6 +293,23 @@ class TestGuiServerAndController(unittest.TestCase):
         self.assertEqual(code_p2, 200)
         self.assertTrue(cfg_p2["config"]["auto_progress"])
 
+        # Verify frozen-EXE vs source UAC elevation parameters and resource resolution
+        from scarlet_gambit.gui.controller import _build_elevation_params
+        from scarlet_gambit.paths import resource_path
+
+        src_params, _ = _build_elevation_params(["--web"], frozen=False)
+        self.assertIn("-m scarlet_gambit.gui.app", src_params)
+        self.assertIn("--web", src_params)
+
+        exe_params, _ = _build_elevation_params([], frozen=True)
+        self.assertEqual(exe_params, "")
+        exe_web, _ = _build_elevation_params(["--web"], frozen=True)
+        self.assertEqual(exe_web, "--web")
+
+        self.assertTrue(resource_path("data", "cards.json").is_file())
+        self.assertTrue(resource_path("assets", "app_icon.ico").is_file())
+        self.assertTrue(resource_path("scarlet_gambit", "vision", "ocr_worker.ps1").is_file())
+
 
 if __name__ == "__main__":
     unittest.main()

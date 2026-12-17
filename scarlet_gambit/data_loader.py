@@ -11,9 +11,11 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
-DATA_DIR = REPO_ROOT / "data"
-LOCALES_DIR = REPO_ROOT / "locales"
+from scarlet_gambit.paths import resource_path
+
+REPO_ROOT = resource_path()
+DATA_DIR = resource_path("data")
+LOCALES_DIR = resource_path("locales")
 DEFAULT_CARDS_PATH = DATA_DIR / "cards.json"
 DEFAULT_RULES_PATH = DATA_DIR / "rules.json"
 

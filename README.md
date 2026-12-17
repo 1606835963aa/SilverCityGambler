@@ -84,12 +84,26 @@
 
 ## 快速开始
 
-### 环境要求
+### 方式一：下载独立桌面软件（推荐，免安装 Python）
+
+前往 **[GitHub Releases](https://github.com/1606835963aa/SilverCityGambler/releases/latest)** 下载 `SilverCityGambler-v1.0.0-win64.zip`：
+
+1. 将压缩包完整解压到任意目录（支持中文路径，请勿在压缩包内直接双击）；
+2. 双击 **`SilverCityGambler.exe`** 直接打开原生独立桌面软件（不会弹浏览器，也不弹黑框）；
+3. 若《白银之城》以管理员权限运行，请点击软件右上角「**以管理员重启**」（或右键 `.exe` 以管理员运行）。
+
+> **安全校验提示**：开源打包产物不含商业代码签名，Windows SmartScreen 首次运行可能提示「未知发布者」，可核对 Release 附带的 `SHA256SUMS.txt`，或使用下方源码方式自行运行与构建（`python -X utf8 tools/build_release.py`）。
+
+---
+
+### 方式二：从源码运行 / 自行打包
+
+#### 环境要求
 - **操作系统**：Windows 10 / 11（依赖系统内置 WinRT OCR 与 Win32 输入接口，无需安装 PyTorch / CUDA 等重型框架）
 - **Python**：3.10 及以上版本
 - **游戏分辨率**：任意 16:9 窗口或全屏（推荐 1920×1080），游戏语言支持简体中文 / 英文
 
-### 1. 安装依赖
+#### 1. 安装依赖
 
 ```powershell
 git clone https://github.com/1606835963aa/SilverCityGambler.git
@@ -97,16 +111,16 @@ cd SilverCityGambler
 pip install -r requirements.txt
 ```
 
-### 2. 启动桌面控制中心（推荐）
+#### 2. 启动独立桌面软件（推荐）
 
 双击根目录的 [`launch_gui.bat`](launch_gui.bat)，或在终端运行：
 
 ```powershell
-# 启动原生桌面窗口（浅色/深色主题、中英双语、迷你置顶胶囊）
+# 启动独立原生桌面窗口（浅色/深色主题、中英双语、迷你置顶胶囊）
 python -X utf8 -m scarlet_gambit.gui.app
 
-# 若不希望使用原生 WebView2，可直接改用本地浏览器打开
-python -X utf8 -m scarlet_gambit.gui.app --web
+# 如需自行打包免安装 Windows 独立软件（输出至 dist/SilverCityGambler-v1.0.0-win64.zip）
+python -X utf8 tools/build_release.py --version v1.0.0
 ```
 
 > **管理员权限说明（Windows UIPI）**：如果《白银之城》以管理员身份运行，普通权限程序的鼠标点击会被 Windows 系统安全机制拦截。请点击界面顶部的「**以管理员重启**」按钮（或右键 `launch_gui.bat` → 以管理员身份运行）；仅预览识别、逛卡牌图鉴或跑离线模拟时无需管理员权限。

@@ -11,9 +11,11 @@ import numpy as np
 
 from .coordinates import LOGICAL_H, LOGICAL_W
 
-REPO_ROOT = Path(__file__).resolve().parent.parent.parent
-DEFAULT_GLYPHS_PATH = REPO_ROOT / "data" / "templates" / "glyphs.npz"
-LEGACY_GLYPHS_PATH = REPO_ROOT / "自动化" / "templates" / "glyphs.npz"
+from scarlet_gambit.paths import resource_path
+
+REPO_ROOT = resource_path()
+DEFAULT_GLYPHS_PATH = resource_path("data", "templates", "glyphs.npz")
+LEGACY_GLYPHS_PATH = resource_path("自动化", "templates", "glyphs.npz")
 
 SEARCH_X0, SEARCH_X1 = 360, 1560  # Widened from 480..1470 to support Argos 10-card hands
 SEARCH_Y0, SEARCH_Y1 = 690, 1010

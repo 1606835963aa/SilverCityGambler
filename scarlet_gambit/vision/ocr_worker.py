@@ -13,7 +13,9 @@ from typing import Any
 import cv2
 import numpy as np
 
-PS1_PATH = Path(__file__).resolve().parent / "ocr_worker.ps1"
+from scarlet_gambit.paths import resource_path
+
+PS1_PATH = resource_path("scarlet_gambit", "vision", "ocr_worker.ps1")
 
 
 @dataclass(frozen=True)
@@ -76,6 +78,7 @@ class PersistentWinRTOcr:
             encoding="utf-8",
             errors="replace",
             bufsize=1,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         assert self._proc.stdout is not None
         ready = self._proc.stdout.readline()

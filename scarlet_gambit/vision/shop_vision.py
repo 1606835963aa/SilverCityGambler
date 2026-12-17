@@ -20,9 +20,11 @@ from .coordinates import (
     SHOP_TITLE_REL,
 )
 
-REPO_ROOT = Path(__file__).resolve().parent.parent.parent
-DEFAULT_ICON_BANK_PATH = REPO_ROOT / "data" / "templates" / "card_icons.npz"
-DEFAULT_HUD_DIGITS_PATH = REPO_ROOT / "data" / "templates" / "hud_digits.npz"
+from scarlet_gambit.paths import resource_path
+
+REPO_ROOT = resource_path()
+DEFAULT_ICON_BANK_PATH = resource_path("data", "templates", "card_icons.npz")
+DEFAULT_HUD_DIGITS_PATH = resource_path("data", "templates", "hud_digits.npz")
 
 ICON_W = 48
 ICON_H = 64

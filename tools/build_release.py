@@ -1,0 +1,202 @@
+#!/usr/bin/env python3
+"""Reproducible Windows portable package builder for 白银城赌神 (Silver City Gambler).
+
+Builds a fast-starting `--onedir` GUI bundle via PyInstaller, embeds `assets/app_icon.ico`,
+includes AGPL-3.0 license & quickstart notes, compresses into a portable ZIP archive, and
+emits SHA-256 checksums ready for GitHub Releases.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import shutil
+import subprocess
+import sys
+import zipfile
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+APP_NAME = "SilverCityGambler"
+
+QUICKSTART_TXT = """============================================================
+  白银城赌神 (Silver City Gambler) · Windows 便携版使用说明
+============================================================
+
+1. 快速启动
+   - 请先将整个压缩包完整解压到普通目录（不要直接在压缩包内双击运行）。
+   - 双击 `SilverCityGambler.exe` 即可打开现代桌面控制中心。
+
+2. 管理员权限提示（重要）
+   - 仅查看图鉴、离线模拟或「只读演练」模式时，普通权限即可运行。
+   - 如需「自动实战」向以管理员权限运行的《白银之城》发送点击，
+     请点击软件顶部的「以管理员重启」按钮，或右键 `SilverCityGambler.exe`
+     选择「以管理员身份运行」。
+
+3. 随时安全急停
+   - F9  : 启动 / 停止助手
+   - F12 : 立即急停
+   - 也可直接将鼠标快速甩到屏幕左上角 (0, 0) 触发急停。
+   - 程序内置硬保护：通关结算时绝不会自动消耗「空闲行程」领取奖励。
+
+4. 运行环境说明
+   - 本软件为独立 Windows 桌面应用（基于系统内置 Edge WebView2 渲染，
+     启动时不会弹出浏览器标签页或命令行黑框）。
+   - 支持解压到任意中文或英文路径直接双击运行。
+
+5. 安全与开源声明（GNU AGPL-3.0）
+   - 本软件为未签名开源打包产物，Windows SmartScreen 或杀软可能会提示未知发布者；
+     可核对 GitHub Releases 中的 SHA256SUMS.txt，或直接从源码自行构建：
+     https://github.com/1606835963aa/SilverCityGambler
+   - 完整开源协议见同目录 `LICENSE` 文件。
+"""
+
+
+def _sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def build_release(version: str, *, skip_pyinstaller: bool = False) -> tuple[Path, Path]:
+    dist_dir = REPO_ROOT / "dist"
+    build_dir = REPO_ROOT / "build"
+    app_dir = dist_dir / APP_NAME
+
+    if not skip_pyinstaller:
+        if app_dir.exists():
+            shutil.rmtree(app_dir)
+        if build_dir.exists():
+            shutil.rmtree(build_dir)
+
+        sep = ";" if sys.platform == "win32" else ":"
+        cmd = [
+            sys.executable,
+            "-X",
+            "utf8",
+            "-m",
+            "PyInstaller",
+            "--noconfirm",
+            "--clean",
+            "--onedir",
+            "--windowed",
+            "--name",
+            APP_NAME,
+            "--icon",
+            str(REPO_ROOT / "assets" / "app_icon.ico"),
+            "--workpath",
+            str(build_dir),
+            "--distpath",
+            str(dist_dir),
+            "--specpath",
+            str(build_dir),
+            # Bundle runtime data, locales, logo/ico, GUI web assets, and OCR PowerShell worker
+            "--add-data",
+            f"{REPO_ROOT / 'data'}{sep}data",
+            "--add-data",
+            f"{REPO_ROOT / 'locales'}{sep}locales",
+            "--add-data",
+            f"{REPO_ROOT / 'assets'}{sep}assets",
+            "--add-data",
+            f"{REPO_ROOT / 'scarlet_gambit' / 'gui' / 'web'}{sep}scarlet_gambit/gui/web",
+            "--add-data",
+            f"{REPO_ROOT / 'scarlet_gambit' / 'vision' / 'ocr_worker.ps1'}{sep}scarlet_gambit/vision",
+            # Collect pywebview + pythonnet / WebView2 managed assemblies
+            "--collect-all",
+            "webview",
+            "--collect-all",
+            "clr_loader",
+            "--collect-all",
+            "pythonnet",
+            # Explicit Win32 hidden imports
+            "--hidden-import",
+            "win32gui",
+            "--hidden-import",
+            "win32api",
+            "--hidden-import",
+            "win32con",
+            "--hidden-import",
+            "win32process",
+            "--hidden-import",
+            "pywintypes",
+            "--hidden-import",
+            "clr",
+            # Trim heavy unused GUI toolkits (Windows uses Edge WebView2 / WinForms only) & dev libs
+            "--exclude-module",
+            "PyQt5",
+            "--exclude-module",
+            "PyQt6",
+            "--exclude-module",
+            "PySide2",
+            "--exclude-module",
+            "PySide6",
+            "--exclude-module",
+            "qtpy",
+            "--exclude-module",
+            "gi",
+            "--exclude-module",
+            "tkinter",
+            "--exclude-module",
+            "matplotlib",
+            "--exclude-module",
+            "scipy",
+            "--exclude-module",
+            "pytest",
+            str(REPO_ROOT / "packaging" / "entrypoint.py"),
+        ]
+        print("[build] Running PyInstaller...", flush=True)
+        subprocess.run(cmd, cwd=str(REPO_ROOT), check=True)
+
+    exe_path = app_dir / f"{APP_NAME}.exe"
+    if not exe_path.is_file():
+        raise FileNotFoundError(f"Expected built executable not found: {exe_path}")
+
+    # Include .NET Framework app config (loadFromRemoteSources for Mark-of-the-Web ZIPs),
+    # AGPL-3.0 license, README, and quickstart notes alongside executable.
+    (app_dir / f"{APP_NAME}.exe.config").write_text(
+        '<?xml version="1.0" encoding="utf-8" ?>\n'
+        "<configuration>\n"
+        "  <runtime>\n"
+        '    <loadFromRemoteSources enabled="true" />\n'
+        "  </runtime>\n"
+        "</configuration>\n",
+        encoding="utf-8",
+    )
+    shutil.copy2(REPO_ROOT / "LICENSE", app_dir / "LICENSE")
+    shutil.copy2(REPO_ROOT / "README.md", app_dir / "README.md")
+    (app_dir / "使用说明.txt").write_text(QUICKSTART_TXT, encoding="utf-8")
+
+    zip_name = f"{APP_NAME}-{version}-win64.zip"
+    zip_path = dist_dir / zip_name
+    if zip_path.exists():
+        zip_path.unlink()
+
+    print(f"[build] Compressing {zip_path.name}...", flush=True)
+    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
+        for item in sorted(app_dir.rglob("*")):
+            if item.is_file():
+                arcname = f"{APP_NAME}/{item.relative_to(app_dir).as_posix()}"
+                zf.write(item, arcname)
+
+    digest = _sha256_file(zip_path)
+    sums_path = dist_dir / "SHA256SUMS.txt"
+    sums_path.write_text(f"{digest}  {zip_name}\n", encoding="utf-8")
+    size_mb = zip_path.stat().st_size / (1024 * 1024)
+    print(f"[build] Done: {zip_path} ({size_mb:.2f} MiB)", flush=True)
+    print(f"[build] SHA-256: {digest}", flush=True)
+    return zip_path, sums_path
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Build portable Windows release ZIP for SilverCityGambler.")
+    parser.add_argument("--version", default="v1.0.0", help="Release tag version (default: v1.0.0)")
+    parser.add_argument("--zip-only", action="store_true", help="Skip PyInstaller and re-zip existing dist/SilverCityGambler")
+    args = parser.parse_args(argv)
+    build_release(args.version, skip_pyinstaller=args.zip_only)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

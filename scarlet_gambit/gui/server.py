@@ -12,9 +12,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Callable
 
+from scarlet_gambit.paths import resource_path
 from .controller import GuiController, relaunch_elevated
 
-WEB_DIR = Path(__file__).resolve().parent / "web"
+WEB_DIR = resource_path("scarlet_gambit", "gui", "web")
 
 
 class LocalGuiServer:

@@ -7,6 +7,7 @@ import ctypes
 import ctypes.wintypes as wt
 import inspect
 import os
+import shutil
 import sys
 import tempfile
 import time
@@ -14,6 +15,7 @@ import webbrowser
 from pathlib import Path
 from typing import Any
 
+from scarlet_gambit.paths import resource_path
 from scarlet_gambit.runner.assistant import _enable_dpi_awareness
 from .controller import GuiController, is_process_admin
 from .server import WEB_DIR, LocalGuiServer
@@ -144,11 +146,99 @@ def _serve_in_browser(server: LocalGuiServer, open_browser: bool) -> int:
         return 0
 
 
+def _ascii_clr_staging_dir() -> Path | None:
+    """Return a writable pure-ASCII directory so clr_loader's netfx C loader never chokes on Chinese paths."""
+    candidates: list[Path] = []
+    public_dir = os.environ.get("PUBLIC")
+    if public_dir:
+        candidates.append(Path(public_dir) / "SilverCityGambler" / "clr_runtime")
+    program_data = os.environ.get("PROGRAMDATA")
+    if program_data:
+        candidates.append(Path(program_data) / "SilverCityGambler" / "clr_runtime")
+    candidates.append(Path(tempfile.gettempdir()) / "SilverCityGambler_clr")
+
+    for cand in candidates:
+        if not str(cand).isascii():
+            continue
+        try:
+            cand.mkdir(parents=True, exist_ok=True)
+            probe = cand / ".write_probe"
+            probe.write_bytes(b"ok")
+            probe.unlink(missing_ok=True)
+            return cand
+        except OSError:
+            continue
+    return None
+
+
+_NETFX_APP_CONFIG = """<?xml version="1.0" encoding="utf-8" ?>
+<configuration>
+  <runtime>
+    <loadFromRemoteSources enabled="true" />
+  </runtime>
+</configuration>
+"""
+
+
+def _prepare_clr_ascii_runtime() -> None:
+    """Work around clr_loader's netfx UTF-8 vs ANSI path mismatch AND Mark-of-the-Web HRESULT 0x80131515."""
+    if sys.platform != "win32":
+        return
+    try:
+        import clr_loader.netfx as _netfx
+        import pythonnet as _pythonnet
+    except Exception:
+        return
+
+    stage = _ascii_clr_staging_dir()
+    if not getattr(_netfx.NetFx, "_sg_ascii_patched", False):
+        orig_get_callable = _netfx.NetFx._get_callable
+
+        def _safe_get_callable(self: Any, assembly_path: Any, typename: str, function: str) -> Any:
+            src = Path(assembly_path)
+            if not str(src).isascii() and src.is_file() and stage is not None:
+                dst = stage / src.name
+                if (not dst.exists()) or dst.stat().st_size != src.stat().st_size:
+                    shutil.copy2(src, dst)
+                deps = src.with_suffix(".deps.json")
+                if deps.is_file():
+                    dst_deps = stage / deps.name
+                    if (not dst_deps.exists()) or dst_deps.stat().st_size != deps.stat().st_size:
+                        shutil.copy2(deps, dst_deps)
+                return orig_get_callable(self, dst, typename, function)
+            return orig_get_callable(self, assembly_path, typename, function)
+
+        _netfx.NetFx._get_callable = _safe_get_callable  # type: ignore[method-assign]
+        _netfx.NetFx._sg_ascii_patched = True  # type: ignore[attr-defined]
+
+    # Enable loadFromRemoteSources in the netfx AppDomain so downloaded ZIPs (Mark-of-the-Web)
+    # and mapped/network drives never fail with HRESULT 0x80131515 when loading WebView2 DLLs.
+    if stage is not None and not getattr(_pythonnet, "_LOADED", False):
+        try:
+            cfg_path = stage / "SilverCityGambler.exe.config"
+            if not cfg_path.is_file():
+                cfg_path.write_text(_NETFX_APP_CONFIG, encoding="utf-8")
+            _pythonnet.set_runtime("netfx", config_file=cfg_path)
+        except Exception:
+            pass
+
+
+def _show_native_error(title: str, message: str) -> None:
+    """Display a clean native Win32 dialog instead of silently popping open a web browser."""
+    if sys.platform == "win32":
+        try:
+            ctypes.windll.user32.MessageBoxW(None, message, title, 0x10)
+            return
+        except Exception:
+            pass
+    print(f"[error] {title}: {message}", file=sys.stderr, flush=True)
+
+
 def _apply_window_icon(bridge: WindowBridge) -> None:
     """Apply assets/app_icon.ico to the native Win32 window titlebar & taskbar when available."""
     if sys.platform != "win32":
         return
-    ico_path = Path(__file__).resolve().parent.parent.parent / "assets" / "app_icon.ico"
+    ico_path = resource_path("assets", "app_icon.ico")
     if not ico_path.is_file():
         return
     hwnd, _ = bridge._win32_hwnd_and_scale()
@@ -211,10 +301,14 @@ def main(argv: list[str] | None = None) -> int:
             return _serve_in_browser(server, open_browser=True)
 
         try:
+            _prepare_clr_ascii_runtime()
             import webview
-        except ImportError:
-            print("[info] pywebview is not installed; falling back to local browser mode.", flush=True)
-            return _serve_in_browser(server, open_browser=True)
+        except Exception as exc:
+            _show_native_error(
+                "白银城赌神 · 桌面窗口组件加载失败",
+                f"无法初始化独立桌面窗口运行时：{exc}\n\n请确认系统已安装 Microsoft Edge WebView2 Runtime。",
+            )
+            return 1
 
         try:
             window = webview.create_window(
@@ -232,9 +326,12 @@ def main(argv: list[str] | None = None) -> int:
             window.events.shown += lambda: _apply_window_icon(bridge)
             window.events.closed += lambda: controller.shutdown()
             storage_dir = _webview_storage_dir()
-            window_options = {}
-            if sys.platform == "win32" and "icon" in inspect.signature(webview.start).parameters:
-                window_options["icon"] = str(WEB_DIR / "logo.ico")
+            window_options: dict[str, Any] = {}
+            ico_best = resource_path("assets", "app_icon.ico")
+            if not ico_best.is_file():
+                ico_best = WEB_DIR / "logo.ico"
+            if sys.platform == "win32" and ico_best.is_file() and "icon" in inspect.signature(webview.start).parameters:
+                window_options["icon"] = str(ico_best)
             webview.start(
                 private_mode=False,
                 storage_path=str(storage_dir),
@@ -243,8 +340,11 @@ def main(argv: list[str] | None = None) -> int:
             )
             return 0
         except Exception as exc:
-            print(f"[warn] Native WebView2 window failed ({exc}); falling back to browser mode.", flush=True)
-            return _serve_in_browser(server, open_browser=True)
+            _show_native_error(
+                "白银城赌神 · 独立桌面窗口启动失败",
+                f"无法启动原生桌面窗口：{exc}\n\n请确认系统已安装 Microsoft Edge WebView2 Runtime。",
+            )
+            return 1
     finally:
         controller.shutdown()
         server.stop()

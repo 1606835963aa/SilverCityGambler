@@ -19,6 +19,7 @@ from scarlet_gambit.data_loader import (
     load_rules,
 )
 from scarlet_gambit.engine.simulator import HeadlessSimulator
+from scarlet_gambit.paths import app_root, is_frozen, resource_path
 from scarlet_gambit.runner.assistant import (
     LiveWindowFrameSource,
     RunnerConfig,
@@ -27,9 +28,9 @@ from scarlet_gambit.runner.assistant import (
 )
 from scarlet_gambit.runner.input_driver import Win32InputDriver
 
-REPO_ROOT = Path(__file__).resolve().parent.parent.parent
-ICONS_DIR = REPO_ROOT / "data" / "card_icons"
-DEFAULT_PENDING_DIR = REPO_ROOT / "pending_cards"
+REPO_ROOT = app_root()
+ICONS_DIR = resource_path("data", "card_icons")
+DEFAULT_PENDING_DIR = app_root() / "pending_cards"
 
 VK_F9 = 0x78
 VK_F12 = 0x7B
@@ -84,18 +85,27 @@ def detect_game_window() -> dict[str, Any]:
         return {"found": False, "title": "", "hwnd": None, "width": 0, "height": 0, "focused": False}
 
 
+def _build_elevation_params(args: list[str] | None = None, *, frozen: bool | None = None) -> tuple[str, str]:
+    """Return (ShellExecuteW lpParameters, lpDirectory) for both source Python and frozen EXE runs."""
+    is_exe = is_frozen() if frozen is None else frozen
+    extra = list(args or [])
+    if is_exe:
+        return " ".join(extra), str(app_root())
+    return " ".join(["-X", "utf8", "-m", "scarlet_gambit.gui.app", *extra]), str(REPO_ROOT)
+
+
 def relaunch_elevated(args: list[str] | None = None) -> tuple[bool, str]:
     """Request UAC elevation to relaunch the GUI as Administrator on Windows."""
     if sys.platform != "win32":
         return False, "Elevation is only supported on Windows."
-    params = " ".join(["-X", "utf8", "-m", "scarlet_gambit.gui.app", *(args or [])])
+    params, workdir = _build_elevation_params(args)
     try:
         rc = ctypes.windll.shell32.ShellExecuteW(
             None,
             "runas",
             sys.executable,
             params,
-            str(REPO_ROOT),
+            workdir,
             1,
         )
         if int(rc) > 32:

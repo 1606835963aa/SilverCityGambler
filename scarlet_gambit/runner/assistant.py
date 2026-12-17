@@ -35,6 +35,7 @@ from scarlet_gambit.engine.models import (
 from scarlet_gambit.engine.play_planner import PlayPlanner
 from scarlet_gambit.engine.scoring import ScoringEngine, default_hand_levels
 from scarlet_gambit.engine.shop_planner import ShopPlanner
+from scarlet_gambit.paths import app_root
 from scarlet_gambit.vision.cards_vision import HandVisionReader, normalize_to_logical_1080p
 from scarlet_gambit.vision.coordinates import (
     BTN_CHALLENGE,
@@ -86,7 +87,7 @@ from .state_machine import (
     parse_victory_clue_gain,
 )
 
-REPO_ROOT = Path(__file__).resolve().parent.parent.parent
+REPO_ROOT = app_root()
 
 
 @dataclass
