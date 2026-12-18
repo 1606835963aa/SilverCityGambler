@@ -228,10 +228,10 @@ class ShopPlanner:
         # Moderate safety: protect at most 15 clues
         return min(cur_bucket, 15)
 
-    def choose_action(self, state: ShopState) -> ShopDecision:
+    def choose_action(self, state: ShopState, *, allow_reorder: bool = True) -> ShopDecision:
         """Choose the single highest-priority next shop action (reorder / buy / sell / reroll / next_round)."""
         # 1. Auto-reorder owned Informants first (free score boost!)
-        if len(state.informants) >= 2:
+        if allow_reorder and len(state.informants) >= 2:
             opt_order = self.scoring.optimal_informant_order(state.informants)
             if opt_order != list(range(len(state.informants))):
                 return ShopDecision(

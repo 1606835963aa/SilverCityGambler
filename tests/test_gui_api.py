@@ -310,6 +310,59 @@ class TestGuiServerAndController(unittest.TestCase):
         self.assertTrue(resource_path("assets", "app_icon.ico").is_file())
         self.assertTrue(resource_path("scarlet_gambit", "vision", "ocr_worker.ps1").is_file())
 
+        # Verify Issue #1 config fields: defaults, validation, and clamping
+        _, st_def = _http_json(f"{self.base_url}/api/state")
+        self.assertEqual(st_def["config"]["claim_rewards_mode"], "off")
+        self.assertEqual(st_def["config"]["click_delay_ms"], 120)
+        self.assertTrue(st_def["config"]["verify_card_selection"])
+
+        code_c, res_c = _http_json(
+            f"{self.base_url}/api/runner/config",
+            method="POST",
+            payload={
+                "click_delay_ms": 9999,
+                "verify_card_selection": False,
+                "claim_rewards_mode": "count",
+                "claim_rewards_limit": 5,
+            },
+            headers=self.auth_headers,
+        )
+        self.assertEqual(code_c, 200)
+        self.assertEqual(res_c["config"]["click_delay_ms"], 600)
+        self.assertFalse(res_c["config"]["verify_card_selection"])
+        self.assertEqual(res_c["config"]["claim_rewards_mode"], "count")
+        self.assertEqual(res_c["config"]["claim_rewards_limit"], 5)
+
+        # Invalid claim_rewards_mode ignored; drain accepted
+        code_c2, res_c2 = _http_json(
+            f"{self.base_url}/api/runner/config",
+            method="POST",
+            payload={"claim_rewards_mode": "invalid_mode", "claim_rewards_limit": 0},
+            headers=self.auth_headers,
+        )
+        self.assertEqual(code_c2, 200)
+        self.assertEqual(res_c2["config"]["claim_rewards_mode"], "count")
+        self.assertEqual(res_c2["config"]["claim_rewards_limit"], 1)
+
+        # C6 guard: hot-updating config while runner is active propagates immediately to _active_rcfg
+        from scarlet_gambit.runner.assistant import RunnerConfig
+
+        live_rcfg = RunnerConfig(claim_rewards_mode="drain", click_delay_ms=120)
+        self.controller._active_rcfg = live_rcfg
+        try:
+            code_hot, _ = _http_json(
+                f"{self.base_url}/api/runner/config",
+                method="POST",
+                payload={"claim_rewards_mode": "off", "click_delay_ms": 220, "verify_card_selection": True},
+                headers=self.auth_headers,
+            )
+            self.assertEqual(code_hot, 200)
+            self.assertEqual(live_rcfg.claim_rewards_mode, "off")
+            self.assertEqual(live_rcfg.click_delay_ms, 220)
+            self.assertTrue(live_rcfg.verify_card_selection)
+        finally:
+            self.controller._active_rcfg = None
+
 
 if __name__ == "__main__":
     unittest.main()

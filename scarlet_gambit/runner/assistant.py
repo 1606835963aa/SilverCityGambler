@@ -39,15 +39,19 @@ from scarlet_gambit.paths import app_root
 from scarlet_gambit.vision.cards_vision import HandVisionReader, normalize_to_logical_1080p
 from scarlet_gambit.vision.coordinates import (
     BTN_CHALLENGE,
+    BTN_CLAIM_REWARD,
     BTN_CONTINUE,
     BTN_DISCARD,
     BTN_FINALE_CONTINUE,
     BTN_FINALE_TALLY,
     BTN_FIRST_CLEAR_EXIT,
     BTN_INFORMANT_SELL_OFFSET,
+    BTN_MODAL_CANCEL,
     BTN_OPPONENT_PAGE_NEXT,
     BTN_PLAY,
+    BTN_RESET_HAND,
     BTN_RETRY,
+    BTN_REWARD_MINUS,
     BTN_SHOP_NEXT_ROUND,
     BTN_SHOP_REROLL,
     BTN_SKIP_REWARD,
@@ -82,8 +86,10 @@ from .state_machine import (
     detect_locale_from_ocr,
     find_button_center,
     is_stage_locked,
+    parse_free_time,
     parse_hud_snapshot,
     parse_opponent_clear_progress,
+    parse_reward_claim_info,
     parse_victory_clue_gain,
 )
 
@@ -111,6 +117,11 @@ class RunnerConfig:
     auto_progress: bool = False  # Scan Level Select green checkmarks/locks & auto-clear I -> VIII sequentially
     max_stage_retries: int = 3
     enter_finale: bool = False  # False = click Tally (结算) at 12/12; True = enter Scarlet Finale
+    click_delay_ms: int = 120  # Delay between card clicks and before confirm (0..600 ms)
+    verify_card_selection: bool = True  # Visually verify raised cards and repair missed/extra clicks
+    max_selection_retries: int = 3  # Max visual repair attempts before resetting selection
+    claim_rewards_mode: str = "off"  # "off" (default, never spend Free Time) | "count" | "drain"
+    claim_rewards_limit: int = 1  # Number of settlement reward claims when claim_rewards_mode == "count"
     post_play_timeout_s: float = 45.0  # Accommodates 20s+ late-round Informant chains
     poll_interval_s: float = 0.45
     mc_samples: int = 80
@@ -186,12 +197,39 @@ class ScarletGambitAssistant:
         self._shop_sell_attempts: int = 0
         self._last_sell_idx: int | None = None
         self._last_sell_owned_before: int | None = None
+        self._last_sell_clues_before: int | None = None
+        self._prev_shop_offers: dict[int, ShopOffer] = {}
+        self._prev_shop_clues: int | None = None
+        self._prev_shop_owned: int | None = None
+        self._recorded_shop_buys: set[int] = set()
+        self._pending_buy_offer: ShopOffer | None = None
+        self._pending_buy_clues_before: int | None = None
+        self._pending_buy_owned_before: int | None = None
+        self._pending_reroll: bool = False
+        self._pending_reroll_clues_before: int | None = None
+        self._shop_reorder_failures: int = 0
+        self._shop_reorder_disabled: bool = False
+        self._last_play_ts: float = 0.0
+        self._last_play_lethal: bool = False
+        self._last_score_change_ts: float = 0.0
+        self._last_dry_shop_log_key: str = ""
+        self._last_dry_play_log_key: str = ""
         self._in_active_run: bool = False
         self._saw_clear_victory: bool = False
         self._stage_failures: int = 0
         self._last_selected_stage: str = ""
         self._selected_stage_clicks: int = 0
         self._stage_progress: list[dict[str, str]] = []
+        self._stuck_selected_ticks: int = 0
+        self._free_time_remaining: int | None = None
+        self._rewards_claimed_runs: int = 0
+        self._stamina_exhausted: bool = False
+        self._claimed_this_settlement: bool = False
+        self._reward_adjust_clicks: int = 0
+        self._claim_clicks_this_settlement: int = 0
+        self._reward_unreadable_ticks: int = 0
+        self._stamina_popup_retries: int = 0
+        self._expected_post_claim_ft: int | None = None
         self._rng = random.Random(config.mc_seed) if config.mc_seed is not None else random.Random()
 
     def _default_round_discards(self) -> int:
@@ -203,6 +241,10 @@ class ScarletGambitAssistant:
         self._round_score_max = 0
         self._round_plays_left = self.opponent.plays_per_round
         self._round_discards_left = self._default_round_discards()
+        self._last_play_ts = 0.0
+        self._last_play_lethal = False
+        self._last_score_change_ts = 0.0
+        self.tracker.start_round()
 
     def reset_run_state(self) -> None:
         self.tracker = DeckTracker.for_opponent(self.opponent)
@@ -229,6 +271,10 @@ class ScarletGambitAssistant:
         self._last_telemetry["total_rounds"] = self.total_rounds
         self._last_telemetry["locale"] = self.active_locale_key
         self._last_telemetry["clues"] = self.clue_ledger.current
+        self._last_telemetry["free_time"] = self._free_time_remaining
+        self._last_telemetry["rewards_claimed"] = self._rewards_claimed_runs
+        self._last_telemetry["claim_rewards_mode"] = self.cfg.claim_rewards_mode
+        self._last_telemetry["claim_rewards_limit"] = self.cfg.claim_rewards_limit
         self._last_telemetry["stage_progress"] = list(self._stage_progress)
         self._last_telemetry["informants"] = [
             {
@@ -275,6 +321,68 @@ class ScarletGambitAssistant:
         for loc in self.locale_list:
             kws.extend(loc.ui.get(key, []))
         return kws
+
+    def _capture_fast_rgb(self) -> np.ndarray | None:
+        fn = getattr(self.frame_source, "capture_rgb", None)
+        if not callable(fn):
+            return None
+        try:
+            rgb = fn()
+            return normalize_to_logical_1080p(rgb) if rgb is not None else None
+        except Exception:
+            return None
+
+    def _want_claim_rewards(self) -> bool:
+        mode = str(self.cfg.claim_rewards_mode or "off").lower()
+        if mode == "off" or self._stamina_exhausted:
+            return False
+        if self._free_time_remaining is not None and self._free_time_remaining < 5:
+            return False
+        if mode == "drain":
+            return True
+        if mode == "count":
+            return self._rewards_claimed_runs < max(1, int(self.cfg.claim_rewards_limit))
+        return False
+
+    def _selection_interrupted(self) -> bool:
+        self.input_sink.check_failsafe()
+        if self.stop_event is not None and self.stop_event.is_set():
+            return True
+        return not self.input_sink.is_game_focused()
+
+    def _stamina_goal_finished(self) -> bool:
+        mode = str(self.cfg.claim_rewards_mode or "off").lower()
+        if mode == "drain":
+            return self._stamina_exhausted or (
+                self._free_time_remaining is not None and self._free_time_remaining < 5
+            )
+        if mode == "count":
+            return (
+                self._stamina_exhausted
+                or (self._free_time_remaining is not None and self._free_time_remaining < 5)
+                or (self._rewards_claimed_runs >= max(1, int(self.cfg.claim_rewards_limit)))
+            )
+        return False
+
+    def _stamina_stop_outcome(self) -> tuple[str, str]:
+        """Return (outcome, log_msg) for a completed stamina goal."""
+        mode = str(self.cfg.claim_rewards_mode or "off").lower()
+        ft_str = str(self._free_time_remaining) if self._free_time_remaining is not None else "<5"
+        if mode == "count" and self._rewards_claimed_runs >= max(1, int(self.cfg.claim_rewards_limit)):
+            return (
+                "stopped_rewards_done",
+                f"[stamina] 已领满设定次数（{self._rewards_claimed_runs}/{self.cfg.claim_rewards_limit} 次），安全停机",
+            )
+        return (
+            "stopped_stamina_empty",
+            f"[stamina] 空闲行程已打空（剩余 {ft_str}/300，不足 5 点），打空目标达成，安全停机",
+        )
+
+    def _reset_settlement_claim_state(self) -> None:
+        self._claimed_this_settlement = False
+        self._reward_adjust_clicks = 0
+        self._claim_clicks_this_settlement = 0
+        self._reward_unreadable_ticks = 0
 
     def _enqueue_unknown_offers(
         self,
@@ -343,6 +451,41 @@ class ScarletGambitAssistant:
             return int(th[next_round - 1])
         return int(th[-1] * 1.35) if th else 4500
 
+    def _apply_confirmed_purchase(self, off: ShopOffer, clues_before: int | None = None) -> None:
+        """Commit a verified shop purchase exactly once to local run state."""
+        if off.category == "lager" and off.card_id:
+            cdef = self.card_db.get(off.card_id)
+            if cdef and cdef.upgrade_hand_type:
+                ht = cdef.upgrade_hand_type
+                self.hand_levels[ht] = self.hand_levels.get(ht, 1) + 1
+                self.lagers_used += 1
+        elif off.category == "informant" and off.card_id and len(self.informants) < self.opponent.informant_slots:
+            self.informants.append(
+                OwnedInformant(
+                    card_id=off.card_id,
+                    edition=off.edition,
+                    fated=off.fated,
+                    buy_price=off.price,
+                )
+            )
+        elif off.category == "seal" and off.card_id == "seal_data_leak":
+            if clues_before is not None and not self.cfg.dry_run:
+                self.clue_ledger.on_gain(min(20, max(0, clues_before - off.price)))
+            self.seals_used += 1
+
+    @staticmethod
+    def _informant_slot_tile(rgb_any: np.ndarray, slot_idx: int) -> np.ndarray | None:
+        if slot_idx < 0 or slot_idx >= len(INFORMANT_SLOT_CENTERS):
+            return None
+        rgb = normalize_to_logical_1080p(rgb_any)
+        cx, cy = INFORMANT_SLOT_CENTERS[slot_idx]
+        h, w = rgb.shape[:2]
+        y0, y1 = max(0, cy - 24), min(h, cy + 24)
+        x0, x1 = max(0, cx - 52), min(w, cx + 52)
+        if y1 <= y0 or x1 <= x0:
+            return None
+        return rgb[y0:y1, x0:x1]
+
     def _handle_shop(self, obs: FrameObservation, hud: Any) -> str:
         if not self._in_shop:
             self._in_shop = True
@@ -354,22 +497,55 @@ class ScarletGambitAssistant:
             self._shop_sell_attempts = 0
             self._last_sell_idx = None
             self._last_sell_owned_before = None
+            self._last_sell_clues_before = None
+            self._prev_shop_offers = {}
+            self._prev_shop_clues = None
+            self._prev_shop_owned = None
+            self._recorded_shop_buys = set()
+            self._pending_buy_offer = None
+            self._pending_buy_clues_before = None
+            self._pending_buy_owned_before = None
+            self._pending_reroll = False
+            self._pending_reroll_clues_before = None
+            self._shop_reorder_failures = 0
+            self._shop_reorder_disabled = False
+            self._last_dry_shop_log_key = ""
             self.deduper.reset_shop_session()
-
-        # Verify previous sell action against live HUD informant count
-        if self._last_sell_idx is not None and hud.informants_owned is not None:
-            if self._last_sell_owned_before is not None and hud.informants_owned < self._last_sell_owned_before:
-                if 0 <= self._last_sell_idx < len(self.informants):
-                    sold = self.informants.pop(self._last_sell_idx)
-                    self.clue_ledger.on_gain(sold.sell_value)
-            elif 0 <= self._last_sell_idx < len(self.informants):
-                # Sell did not reduce count (e.g. Fated / unsellable card!) — mark fated to prevent retry loops
-                self.informants[self._last_sell_idx].fated = True
-            self._last_sell_idx = None
-            self._last_sell_owned_before = None
 
         vis_clues = read_clue_balance_visual(obs.frame_rgb, self.digit_bank)
         clues = self.clue_ledger.observe_ocr(vis_clues if vis_clues is not None else hud.clues)
+
+        # Verify previous sell action against live HUD informant count or real clue increase (never pop blindly!)
+        if not self.cfg.dry_run and self._last_sell_idx is not None:
+            idx_s = self._last_sell_idx
+            owned_dropped = (
+                hud.informants_owned is not None
+                and self._last_sell_owned_before is not None
+                and hud.informants_owned < self._last_sell_owned_before
+            )
+            clues_rose = (
+                clues is not None
+                and self._last_sell_clues_before is not None
+                and clues > self._last_sell_clues_before
+            )
+            if (owned_dropped or clues_rose) and 0 <= idx_s < len(self.informants):
+                sold = self.informants.pop(idx_s)
+                if not clues_rose:
+                    self.clue_ledger.on_gain(sold.sell_value)
+            elif (
+                hud.informants_owned is not None
+                and self._last_sell_owned_before is not None
+                and hud.informants_owned >= self._last_sell_owned_before
+                and 0 <= idx_s < len(self.informants)
+            ):
+                # Sell did not reduce count (e.g. Fated / unsellable card!) — mark fated to prevent retry loops
+                self.informants[idx_s].fated = True
+            else:
+                self.log(f"[shop] 上次出售槽位 {idx_s} 未读到数量/线索变化，保守保留内存状态以防误删")
+            self._last_sell_idx = None
+            self._last_sell_owned_before = None
+            self._last_sell_clues_before = None
+
         offers = parse_shop_offers(
             obs.ocr_lines,
             self.card_db,
@@ -379,16 +555,137 @@ class ScarletGambitAssistant:
         )
         self._enqueue_unknown_offers(offers, obs.ocr_lines, obs.frame_rgb)
 
+        offers_by_slot = {o.slot_index: o for o in offers}
+
+        # Reconcile real observed shop changes (rerolls & confirmed purchases) BEFORE planning
+        is_reroll = False
+        if self._prev_shop_offers:
+            changed_unsold = 0
+            unsold_curr_count = sum(1 for o in offers if not o.sold_out)
+            for s_idx, prev_off in self._prev_shop_offers.items():
+                if prev_off.sold_out:
+                    continue
+                cur_off = offers_by_slot.get(s_idx)
+                if cur_off is not None and not cur_off.sold_out:
+                    prev_key = prev_off.card_id or prev_off.raw_name
+                    cur_key = cur_off.card_id or cur_off.raw_name
+                    if prev_key and cur_key and prev_key != cur_key:
+                        changed_unsold += 1
+            clues_dropped_reroll = (
+                self._prev_shop_clues is not None
+                and clues is not None
+                and clues < self._prev_shop_clues
+            )
+            is_reroll = (changed_unsold >= 2) or (changed_unsold >= 1 and unsold_curr_count <= 2 and clues_dropped_reroll)
+
+        # Live mode: confirm deferred reroll only when cards actually changed or clues actually dropped
+        if not self.cfg.dry_run and self._pending_reroll:
+            reroll_clues_dropped = (
+                self._pending_reroll_clues_before is not None
+                and clues is not None
+                and clues < self._pending_reroll_clues_before
+            )
+            if is_reroll or reroll_clues_dropped:
+                self.reroll_cost += int(self.rules["economy"]["reroll_increment"])
+                self.rerolls_used += 1
+                self._recorded_shop_buys.clear()
+                self._prev_shop_offers = {}
+            else:
+                self.log("[shop] 上次刷新商店未生效（商品与线索未变化），不递增刷新费用")
+            self._pending_reroll = False
+            self._pending_reroll_clues_before = None
+
+        if self._prev_shop_offers:
+            if is_reroll:
+                if self.cfg.dry_run:
+                    self.rerolls_used += 1
+                    self.reroll_cost += int(self.rules["economy"]["reroll_increment"])
+                self._recorded_shop_buys.clear()
+                self._pending_buy_offer = None
+                self._pending_buy_clues_before = None
+                self._pending_buy_owned_before = None
+                self._prev_shop_offers = {}
+            else:
+                # Live mode: confirm deferred buy only if slot actually became sold-out or informant count rose
+                if not self.cfg.dry_run and self._pending_buy_offer is not None:
+                    pend = self._pending_buy_offer
+                    cur_off = offers_by_slot.get(pend.slot_index)
+                    slot_gone = (cur_off is None) or cur_off.sold_out
+                    owned_rose = (
+                        pend.category == "informant"
+                        and hud.informants_owned is not None
+                        and self._pending_buy_owned_before is not None
+                        and hud.informants_owned > self._pending_buy_owned_before
+                    )
+                    if (slot_gone or owned_rose) and pend.slot_index not in self._recorded_shop_buys:
+                        self._apply_confirmed_purchase(pend, self._pending_buy_clues_before)
+                        self._recorded_shop_buys.add(pend.slot_index)
+                    elif not slot_gone and not owned_rose:
+                        self.log(
+                            f"[shop] 上次购买槽位 {pend.slot_index}（{pend.card_id or pend.raw_name}）未生效，不计入倍率/线人"
+                        )
+                    self._pending_buy_offer = None
+                    self._pending_buy_clues_before = None
+                    self._pending_buy_owned_before = None
+
+                # Dry-run (hint mode): passively detect ONLY real player purchases (slot flipped unsold -> sold_out + clue/owned delta)
+                if self.cfg.dry_run:
+                    clues_dropped = (
+                        self._prev_shop_clues is not None
+                        and clues is not None
+                        and clues < self._prev_shop_clues
+                    )
+                    clues_changed = (
+                        self._prev_shop_clues is not None
+                        and clues is not None
+                        and clues != self._prev_shop_clues
+                    )
+                    owned_rose = (
+                        self._prev_shop_owned is not None
+                        and hud.informants_owned is not None
+                        and hud.informants_owned > self._prev_shop_owned
+                    )
+                    for s_idx, prev_off in self._prev_shop_offers.items():
+                        if prev_off.sold_out or s_idx in self._recorded_shop_buys:
+                            continue
+                        cur_off = offers_by_slot.get(s_idx)
+                        if cur_off is None or cur_off.sold_out:
+                            confirmed = (
+                                (prev_off.category == "seal" and clues_changed)
+                                or clues_dropped
+                                or (prev_off.category == "informant" and owned_rose)
+                            )
+                            if confirmed:
+                                self._apply_confirmed_purchase(prev_off, self._prev_shop_clues)
+                                self._recorded_shop_buys.add(s_idx)
+                                self.log(f"[shop] [提示] 检测到已购买槽位 {s_idx}：{prev_off.card_id or prev_off.raw_name}")
+
+        # Reconcile if player manually sold an informant in dry-run (trim excess tail so count stays truthful)
+        if self.cfg.dry_run and hud.informants_owned is not None and len(self.informants) > hud.informants_owned:
+            del self.informants[hud.informants_owned :]
+
+        # Record latest unsold slots & HUD baseline for next frame diff
+        for o in offers:
+            if not o.sold_out:
+                self._prev_shop_offers[o.slot_index] = o
+        if clues is not None:
+            self._prev_shop_clues = clues
+        if hud.informants_owned is not None:
+            self._prev_shop_owned = hud.informants_owned
+
         snap = compute_shop_snapshot(offers, clues, hud.informants_owned)
-        if snap == self._last_shop_snapshot:
-            self._shop_no_change_retries += 1
+        if not self.cfg.dry_run:
+            if snap == self._last_shop_snapshot:
+                self._shop_no_change_retries += 1
+            else:
+                self._last_shop_snapshot = snap
+                self._shop_no_change_retries = 0
+            self._shop_visit_actions += 1
         else:
             self._last_shop_snapshot = snap
-            self._shop_no_change_retries = 0
-        self._shop_visit_actions += 1
 
-        # Hard anti-loop guard: exit shop if unreadable clues, 2 unchanged frames, or >14 actions in one shop visit
-        if (
+        # Hard anti-loop guard (live mode only; in dry-run hint mode, wait peacefully for the player!)
+        if not self.cfg.dry_run and (
             (not self.cfg.auto_shop)
             or clues is None
             or self._shop_no_change_retries >= 2
@@ -403,6 +700,13 @@ class ScarletGambitAssistant:
             self._in_shop = False
             self.clue_ledger.on_leave_shop()
             return "shop_next_round"
+
+        if self.cfg.dry_run and clues is None:
+            self._emit_telemetry(
+                screen_state="shop",
+                last_decision={"action": "shop_next_round", "reason": "等待读取当前线索余额", "hand_type": None, "expected_score": None},
+            )
+            return "shop_waiting_clues"
 
         next_target = self._estimate_next_threshold(self.current_round + 1)
         fated_chance = float(self.rules["difficulties"].get(self.cfg.difficulty, {}).get("fated_chance", 0.0))
@@ -438,8 +742,14 @@ class ScarletGambitAssistant:
             seals_used=self.seals_used,
             fated_chance=fated_chance,
         )
-        dec = self.shop_planner.choose_action(sstate)
-        self.log(f"[shop] clues={clues} decision={dec.action} ({dec.reason})")
+        dec = self.shop_planner.choose_action(sstate, allow_reorder=not self._shop_reorder_disabled)
+        if self.cfg.dry_run:
+            dry_key = f"{snap}|{dec.action}|{dec.slot_index}|{dec.informant_index}|{dec.reason}"
+            if dry_key != self._last_dry_shop_log_key:
+                self._last_dry_shop_log_key = dry_key
+                self.log(f"[shop] [提示] clues={clues} 推荐={dec.action} ({dec.reason})")
+        else:
+            self.log(f"[shop] clues={clues} decision={dec.action} ({dec.reason})")
         self._emit_telemetry(
             screen_state="shop",
             shop_offers=[
@@ -465,8 +775,12 @@ class ScarletGambitAssistant:
             },
         )
 
+        # In dry-run (hint mode), NEVER speculatively mutate hand_levels, informants, clues, rerolls, or _in_shop!
+        if self.cfg.dry_run:
+            return f"shop_{dec.action}"
+
         if dec.action == "reorder" and dec.new_order:
-            # Perform one vertical drag per step to move an out-of-place Informant to its target slot
+            # Perform one vertical drag per step and verify slot tiles actually shifted before mutating self.informants!
             cur = list(range(len(self.informants)))
             target = list(dec.new_order)
             for dst_idx, src_orig in enumerate(target):
@@ -474,9 +788,45 @@ class ScarletGambitAssistant:
                 if cur_pos != dst_idx and cur_pos < len(INFORMANT_SLOT_CENTERS) and dst_idx < len(INFORMANT_SLOT_CENTERS):
                     p0 = INFORMANT_SLOT_CENTERS[cur_pos]
                     p1 = INFORMANT_SLOT_CENTERS[dst_idx]
+                    src_before = self._informant_slot_tile(obs.frame_rgb, cur_pos) if obs.frame_rgb is not None else None
+                    dst_before = self._informant_slot_tile(obs.frame_rgb, dst_idx) if obs.frame_rgb is not None else None
                     self.input_sink.drag(p0[0], p0[1], p1[0], p1[1], reason=f"reorder_informant_{cur_pos}_to_{dst_idx}")
-                    item = self.informants.pop(cur_pos)
-                    self.informants.insert(dst_idx, item)
+                    confirmed_move = True
+                    if (
+                        src_before is not None
+                        and dst_before is not None
+                        and callable(getattr(self.frame_source, "capture_rgb", None))
+                    ):
+                        self.input_sink.sleep(0.28)
+                        after_rgb = self._capture_fast_rgb()
+                        if after_rgb is None:
+                            confirmed_move = False
+                        else:
+                            src_after = self._informant_slot_tile(after_rgb, cur_pos)
+                            dst_after = self._informant_slot_tile(after_rgb, dst_idx)
+                            if src_after is None or dst_after is None:
+                                confirmed_move = False
+                            else:
+                                mad_dst_vs_src0 = float(np.abs(dst_after.astype(np.int16) - src_before.astype(np.int16)).mean())
+                                mad_dst_vs_dst0 = float(np.abs(dst_after.astype(np.int16) - dst_before.astype(np.int16)).mean())
+                                mad_src_vs_src0 = float(np.abs(src_after.astype(np.int16) - src_before.astype(np.int16)).mean())
+                                confirmed_move = (
+                                    (mad_dst_vs_src0 + 4.0 < mad_dst_vs_dst0)
+                                    or (mad_dst_vs_dst0 >= 12.0 and mad_src_vs_src0 >= 12.0)
+                                )
+                    if confirmed_move:
+                        item = self.informants.pop(cur_pos)
+                        self.informants.insert(dst_idx, item)
+                        self._shop_reorder_failures = 0
+                    else:
+                        self._shop_reorder_failures += 1
+                        self.log(
+                            f"[shop] 拖拽调整线人 {cur_pos}->{dst_idx} 未生效（保持内存顺序不变，"
+                            f"失败 {self._shop_reorder_failures}/2）"
+                        )
+                        if self._shop_reorder_failures >= 2:
+                            self._shop_reorder_disabled = True
+                            self.log("[shop] 本轮商店暂停继续重排以防错位，直接进入后续购买/下一回合")
                     return "shop_reorder"
             return "shop_reorder"
 
@@ -492,13 +842,12 @@ class ScarletGambitAssistant:
                 sell_y = sy + BTN_INFORMANT_SELL_OFFSET[1]
                 self.input_sink.click(sell_x, sell_y, reason=f"sell_informant_{idx}")
                 self.input_sink.sleep(0.35)
-                if hud.informants_owned is not None:
-                    # Defer pop until next frame verifies HUD informant count actually decreased
-                    self._last_sell_idx = idx
-                    self._last_sell_owned_before = hud.informants_owned
-                else:
-                    sold = self.informants.pop(idx)
-                    self.clue_ledger.on_gain(sold.sell_value)
+                # Always defer pop until next frame confirms HUD count decreased or clues increased (never blind-pop!)
+                self._last_sell_idx = idx
+                self._last_sell_owned_before = (
+                    hud.informants_owned if hud.informants_owned is not None else len(self.informants)
+                )
+                self._last_sell_clues_before = clues
                 return "shop_sell"
             # Sell attempt budget exhausted -> advance safely instead of looping
             btn = find_button_center(obs.ocr_lines, self._ui_keywords("next_round"), y_min=860) or BTN_SHOP_NEXT_ROUND
@@ -514,32 +863,19 @@ class ScarletGambitAssistant:
             cy = sy0 + SHOP_BUY_CLICK_REL[1]
             self.input_sink.click(cx, cy, reason=f"buy_slot_{dec.slot_index}_{off.card_id}")
             self.clue_ledger.on_spend(off.price)
-            if off.category == "lager" and off.card_id:
-                cdef = self.card_db.get(off.card_id)
-                if cdef and cdef.upgrade_hand_type:
-                    ht = cdef.upgrade_hand_type
-                    self.hand_levels[ht] = self.hand_levels.get(ht, 1) + 1
-                    self.lagers_used += 1
-            elif off.category == "informant" and off.card_id and len(self.informants) < self.opponent.informant_slots:
-                self.informants.append(
-                    OwnedInformant(
-                        card_id=off.card_id,
-                        edition=off.edition,
-                        fated=off.fated,
-                        buy_price=off.price,
-                    )
-                )
-            elif off.category == "seal" and off.card_id == "seal_data_leak":
-                self.clue_ledger.on_gain(min(20, max(0, clues - off.price)))
-                self.seals_used += 1
+            # Defer committing hand_levels / informants until next frame verifies the buy actually succeeded!
+            self._pending_buy_offer = off
+            self._pending_buy_clues_before = clues
+            self._pending_buy_owned_before = hud.informants_owned
             return "shop_buy"
 
         if dec.action == "reroll":
             btn = find_button_center(obs.ocr_lines, self._ui_keywords("reroll"), y_min=860) or BTN_SHOP_REROLL
             self.input_sink.click(btn[0], btn[1], reason="shop_reroll")
             self.clue_ledger.on_spend(self.reroll_cost)
-            self.reroll_cost += int(self.rules["economy"]["reroll_increment"])
-            self.rerolls_used += 1
+            # Defer reroll_cost / rerolls_used increment until next frame confirms offers or clues changed!
+            self._pending_reroll = True
+            self._pending_reroll_clues_before = clues
             return "shop_reroll"
 
         btn = find_button_center(obs.ocr_lines, self._ui_keywords("next_round"), y_min=860) or BTN_SHOP_NEXT_ROUND
@@ -555,7 +891,6 @@ class ScarletGambitAssistant:
         if hud.round_num and hud.round_num != self.current_round:
             self.current_round = hud.round_num
             self._reset_round_trackers()
-            self.tracker.start_round()
         if hud.total_rounds:
             self.total_rounds = hud.total_rounds
         if hud.score_target is not None and hud.score_target >= 100:
@@ -568,6 +903,8 @@ class ScarletGambitAssistant:
         vis_score_cur = read_player_score_visual(obs.frame_rgb, self.digit_bank) if hud.score_current is None else None
         score_cur_eff = hud.score_current if hud.score_current is not None else vis_score_cur
         if score_cur_eff is not None and score_cur_eff > self._round_score_max:
+            if self._last_play_ts > 0.0:
+                self._last_score_change_ts = time.monotonic()
             self._round_score_max = score_cur_eff
         cur = max(self._round_score_max, score_cur_eff or 0)
         if hud.plays_left is not None:
@@ -587,9 +924,43 @@ class ScarletGambitAssistant:
 
         if obs.frame_rgb is None:
             return "waiting_frame"
+        # Wait cleanly while score counter is actively rolling up from our previous play
+        if (
+            not self.cfg.dry_run
+            and self._last_play_ts > 0.0
+            and self._last_score_change_ts > 0.0
+            and (time.monotonic() - self._last_score_change_ts) < 1.2
+        ):
+            return "waiting_scoring_animation"
         vis_cards, meta = self.hand_reader.read_hand(obs.frame_rgb)
         if not vis_cards or meta.get("layout") != "clean":
+            geom_sel = meta.get("geom") or {}
+            # Ignore mid-scoring animation frames (tucked remaining hand bottom > 990 or Play/Reset buttons absent)
+            has_hand_controls = (
+                find_button_center(obs.ocr_lines, self._ui_keywords("play"), y_min=600, y_max=760) is not None
+                or find_button_center(obs.ocr_lines, self._ui_keywords("reset"), y_min=740, y_max=900) is not None
+            )
+            is_real_stuck_sel = (
+                meta.get("layout") == "selected"
+                and not self.cfg.dry_run
+                and int(geom_sel.get("bottom", 960)) <= 990
+                and has_hand_controls
+            )
+            if is_real_stuck_sel:
+                self._stuck_selected_ticks += 1
+                if self._stuck_selected_ticks >= 2:
+                    self._stuck_selected_ticks = 0
+                    btn_reset = (
+                        find_button_center(obs.ocr_lines, self._ui_keywords("reset"), y_min=740, y_max=900)
+                        or BTN_RESET_HAND
+                    )
+                    self.input_sink.click(btn_reset[0], btn_reset[1], reason="reset_stuck_selection")
+                    self.log("[verify] 检测到手牌残留选中状态，自动点击重置选区")
+                    return "in_game_reset_hand"
+            else:
+                self._stuck_selected_ticks = 0
             return "waiting_clean_hand"
+        self._stuck_selected_ticks = 0
 
         playing_cards = [PlayingCard(rank=c.rank, suit=c.suit, uid=c.slot) for c in vis_cards]
         self.tracker.mark_observed_hand(playing_cards)
@@ -619,11 +990,18 @@ class ScarletGambitAssistant:
             deck_chaos_count=self.tracker.chaos_count,
         )
         decision = self.play_planner.choose_action(rstate, rng=self._rng)
-        self.log(
-            f"[play R{self.current_round}] {decision.action} idx={list(decision.indices)} "
-            f"cards={[f'{vis_cards[i].rank}:{vis_cards[i].suit[0]}' for i in decision.indices]} "
-            f"({decision.reason})"
-        )
+        cards_summary = [f"{vis_cards[i].rank}:{vis_cards[i].suit[0]}" for i in decision.indices]
+        if self.cfg.dry_run:
+            play_key = f"{self.current_round}|{cur}|{plays_left}|{discards_left}|{decision.action}|{cards_summary}"
+            if play_key != self._last_dry_play_log_key:
+                self._last_dry_play_log_key = play_key
+                self.log(f"[play R{self.current_round}] [提示] {decision.action} idx={list(decision.indices)} cards={cards_summary} ({decision.reason})")
+        else:
+            self.log(
+                f"[play R{self.current_round}] {decision.action} idx={list(decision.indices)} "
+                f"cards={cards_summary} "
+                f"({decision.reason})"
+            )
         selected_set = set(decision.indices)
         self._emit_telemetry(
             screen_state="in_game",
@@ -648,21 +1026,111 @@ class ScarletGambitAssistant:
             },
         )
 
-        # Click each selected card
+        # Click each selected card with configurable inter-click pacing (no fake sleeps in dry-run)
+        card_gap_s = 0.0 if self.cfg.dry_run else max(0.0, min(0.6, self.cfg.click_delay_ms / 1000.0))
         for idx in decision.indices:
+            if not self.cfg.dry_run and self._selection_interrupted():
+                self.log("[verify] 选牌期间游戏失焦或收到停止信号，安全中止本次出牌")
+                return "paused_unfocused"
             card = vis_cards[idx]
             self.input_sink.click(card.center_x, card.center_y, reason=f"select_card_{idx}_{card.rank}_{card.suit}")
+            if card_gap_s > 0.0:
+                self.input_sink.sleep(card_gap_s)
+
+        # Visual post-click verification: catch missed/extra clicks & repair before confirming!
+        clean_geom = meta.get("geom")
+        should_verify = (
+            bool(self.cfg.verify_card_selection)
+            and (not self.cfg.dry_run)
+            and bool(clean_geom)
+            and callable(getattr(self.frame_source, "capture_rgb", None))
+        )
+        if should_verify:
+            settle_s = max(0.16, card_gap_s + 0.08)
+            self.input_sink.sleep(settle_s)
+            max_retries = max(0, int(self.cfg.max_selection_retries))
+            for attempt in range(max_retries + 1):
+                if self._selection_interrupted():
+                    self.log("[verify] 选牌校验期间游戏失焦或收到停止信号，安全中止本次出牌")
+                    return "paused_unfocused"
+                after_rgb = self._capture_fast_rgb()
+                if after_rgb is None:
+                    # Fail-closed: never confirm an unverified play when capture fails!
+                    self.log("[verify] 选牌后快速截屏失败，拒绝盲目出牌并等待重读")
+                    return "waiting_clean_hand"
+                actual_sel, _ = self.hand_reader.detect_selected_slots(
+                    after_rgb,
+                    clean_geom,
+                    len(vis_cards),
+                    baseline_rgb=obs.frame_rgb,
+                )
+                if actual_sel == selected_set:
+                    if attempt > 0:
+                        self.log(f"[verify] 选牌补正成功（第 {attempt} 次重试，已准确选中 {sorted(actual_sel)}）")
+                    break
+                # Guard: if hand already left screen (e.g. user manually played), abort instead of clicking Victory/Shop
+                if not self.hand_reader.hand_still_present(after_rgb, clean_geom):
+                    self.log("[verify] 手牌区域已离开牌桌，取消补点并等待下一帧")
+                    return "waiting_clean_hand"
+                if attempt < max_retries:
+                    missing = sorted(selected_set - actual_sel)
+                    extra = sorted(actual_sel - selected_set)
+                    self.log(
+                        f"[verify] 选牌校验不一致：目标={sorted(selected_set)} 实测={sorted(actual_sel)}，"
+                        f"先取消误选={extra} 再补点={missing}（重试 {attempt + 1}/{max_retries}）"
+                    )
+                    repair_gap_s = max(card_gap_s, 0.14)
+                    # Deselect extra cards FIRST so 5-card selection cap never blocks selecting missing cards!
+                    for e_idx in extra:
+                        if self._selection_interrupted():
+                            self.log("[verify] 取消误选期间游戏失焦或收到停止信号，安全中止")
+                            return "paused_unfocused"
+                        ec = vis_cards[e_idx]
+                        self.input_sink.click(ec.center_x, max(100, ec.center_y - 35), reason=f"repair_deselect_card_{e_idx}")
+                        self.input_sink.sleep(repair_gap_s)
+                    for m_idx in missing:
+                        if self._selection_interrupted():
+                            self.log("[verify] 补点期间游戏失焦或收到停止信号，安全中止")
+                            return "paused_unfocused"
+                        mc = vis_cards[m_idx]
+                        self.input_sink.click(mc.center_x, mc.center_y, reason=f"repair_select_card_{m_idx}")
+                        self.input_sink.sleep(repair_gap_s)
+                    self.input_sink.sleep(settle_s + 0.06)
+                else:
+                    self.log(
+                        f"[verify] 连续 {max_retries} 次选牌校验未通过"
+                        f"（目标={sorted(selected_set)} 实测={sorted(actual_sel)}），拒绝错误出牌并重置选区"
+                    )
+                    btn_reset = (
+                        find_button_center(obs.ocr_lines, self._ui_keywords("reset"), y_min=740, y_max=900)
+                        or BTN_RESET_HAND
+                    )
+                    self.input_sink.click(btn_reset[0], btn_reset[1], reason="reset_failed_selection")
+                    return "in_game_select_reset"
+
+        if card_gap_s > 0.0:
+            self.input_sink.sleep(min(0.25, max(0.08, card_gap_s)))
+
+        if not self.cfg.dry_run and self._selection_interrupted():
+            self.log("[verify] 确认出牌前游戏失焦或收到停止信号，安全中止本次出牌")
+            return "paused_unfocused"
 
         if decision.action == "discard":
             btn = find_button_center(obs.ocr_lines, self._ui_keywords("discard"), y_min=600, y_max=760) or BTN_DISCARD
             self.input_sink.click(btn[0], btn[1], reason="confirm_discard")
-            self._round_discards_left = max(0, self._round_discards_left - 1)
+            if not self.cfg.dry_run:
+                self._round_discards_left = max(0, self._round_discards_left - 1)
             return "in_game_discard"
 
         btn = find_button_center(obs.ocr_lines, self._ui_keywords("play"), y_min=600, y_max=760) or BTN_PLAY
         self.input_sink.click(btn[0], btn[1], reason="confirm_play")
-        self._round_plays_left = max(0, self._round_plays_left - 1)
-        self.consecutive_high_card = (self.consecutive_high_card + 1) if decision.hand_type == "high_card" else 0
+        if not self.cfg.dry_run:
+            self._round_plays_left = max(0, self._round_plays_left - 1)
+            self.consecutive_high_card = (self.consecutive_high_card + 1) if decision.hand_type == "high_card" else 0
+            self._last_play_ts = time.monotonic()
+            self._last_play_lethal = bool(
+                decision.expected_score is not None and (cur + float(decision.expected_score)) >= target
+            )
         return "in_game_play"
 
     def step_once(self) -> str:
@@ -679,6 +1147,8 @@ class ScarletGambitAssistant:
 
         if self.cfg.locale == "auto" and obs.ocr_lines:
             self.active_locale_key = detect_locale_from_ocr(obs.ocr_lines, self.locales, current=self.active_locale_key)
+        elif self.cfg.locale in self.locales:
+            self.active_locale_key = self.cfg.locale
 
         has_hand = False
         if obs.frame_rgb is not None:
@@ -686,10 +1156,37 @@ class ScarletGambitAssistant:
 
         state = classify_screen_state(obs.ocr_lines, self.locale_list, has_hand_cards=has_hand)
         hud = parse_hud_snapshot(obs.ocr_lines, screen_state=state)
+        ft_pair = parse_free_time(obs.ocr_lines)
+        if ft_pair is not None:
+            self._free_time_remaining = ft_pair[0]
+            self._expected_post_claim_ft = None
+        elif state in ("clear_first_reward", "level_select", "opponent_select") and self._expected_post_claim_ft is not None:
+            # OCR missed X/300 right after claiming -> use expected post-claim balance instead of stale pre-claim value
+            self._free_time_remaining = self._expected_post_claim_ft
+            self._expected_post_claim_ft = None
+        if state != "in_game":
+            self._stuck_selected_ticks = 0
+        if state != "stamina_popup":
+            self._stamina_popup_retries = 0
+        if state in ("in_game", "round_banner", "level_select", "opponent_select"):
+            self._reset_settlement_claim_state()
         if hud.round_num:
-            if hud.round_num != self.current_round:
+            if hud.round_num == 1 and self.current_round > 1:
+                # Guard against single-frame OCR digit drop ('11/12' -> '1/12'): require corroborating Round-1 evidence!
+                corroborated_r1 = (
+                    (state == "round_banner" and (hud.score_target is None or hud.score_target <= 300))
+                    or (
+                        state == "in_game"
+                        and hud.informants_owned == 0
+                        and (hud.score_target is None or hud.score_target <= 300)
+                    )
+                )
+                if corroborated_r1:
+                    self.reset_run_state()
+                    self.current_round = 1
+            elif hud.round_num != self.current_round:
                 self._reset_round_trackers()
-            self.current_round = hud.round_num
+                self.current_round = hud.round_num
         if hud.total_rounds:
             self.total_rounds = hud.total_rounds
         if state in ("in_game", "round_banner") and hud.score_target is not None and hud.score_target >= 100:
@@ -749,6 +1246,8 @@ class ScarletGambitAssistant:
             return self._handle_in_game(obs, hud)
 
         if state == "clear_summary":
+            if self.cfg.dry_run:
+                return "clear_summary_dry"
             if self._in_active_run:
                 summary_txt = " ".join((ln.get("text") or "") for ln in obs.ocr_lines)
                 explicit_win = any(k in summary_txt for k in ("完美通关", "窥秘成功", "竞秘成功", "Perfect Clear", "Victory"))
@@ -761,28 +1260,131 @@ class ScarletGambitAssistant:
             self.input_sink.click(BTN_CONTINUE[0], BTN_CONTINUE[1], reason="clear_summary_continue")
             return "clear_summary_continue"
 
+        if state == "stamina_popup":
+            if self.cfg.dry_run:
+                return "stamina_popup_dry"
+            # Ironclad guard: NEVER spend crystals/items to refill Free Time!
+            self._stamina_exhausted = True
+            self._expected_post_claim_ft = None
+            if self._claimed_this_settlement:
+                self._rewards_claimed_runs = max(0, self._rewards_claimed_runs - 1)
+                self._claimed_this_settlement = False
+            self._stamina_popup_retries += 1
+            if self._stamina_popup_retries > 3:
+                self.log("[stamina] 补充/确认弹窗连续 3 次未能关闭，已安全停机（绝不点确定）")
+                self._emit_telemetry(screen_state="stamina_done", last_outcome="stopped_stamina_empty")
+                return "stopped_stamina_empty"
+            self.log("[stamina] 检测到空闲行程不足/确认弹窗，绝不花结晶补充，立即取消并停止领奖")
+            btn = find_button_center(obs.ocr_lines, self._ui_keywords("cancel"), y_min=450) or BTN_MODAL_CANCEL
+            self.input_sink.click(btn[0], btn[1], reason="stamina_popup_cancel")
+            return "stamina_popup_cancel"
+
         if state == "clear_rewards":
-            # Safety rule: NEVER auto-click Claim Rewards (spends Free Time)
+            if self.cfg.dry_run:
+                return "clear_rewards_dry"
+            if self._want_claim_rewards():
+                info = parse_reward_claim_info(obs.ocr_lines)
+                ft = info["free_time"] if info["free_time"] is not None else self._free_time_remaining
+                cost = info["cost"]
+                if ft is not None and ft < 5:
+                    self._stamina_exhausted = True
+                    self.log(f"[stamina] 剩余空闲行程仅 {ft}/300（不足 5 点），停止领奖并跳过")
+                    btn = find_button_center(obs.ocr_lines, ["跳过", "Skip", "退出", "Exit"], y_min=880) or BTN_SKIP_REWARD
+                    self.input_sink.click(btn[0], btn[1], reason="clear_rewards_skip_empty")
+                    return "clear_rewards_skip_empty"
+                # Fail-closed when Free Time or batch cost cannot be read cleanly
+                if ft is None or cost is None:
+                    self._reward_unreadable_ticks += 1
+                    if self._reward_unreadable_ticks <= 2:
+                        self.log(f"[stamina] 领奖页体力或消耗暂未读清（ft={ft}, cost={cost}），等待重读")
+                        return "clear_rewards_wait_ocr"
+                    self.log(f"[stamina] 连续未读清体力/消耗（ft={ft}, cost={cost}），安全回退为跳过以防误触弹窗")
+                    btn = find_button_center(obs.ocr_lines, ["跳过", "Skip", "退出", "Exit"], y_min=880) or BTN_SKIP_REWARD
+                    self.input_sink.click(btn[0], btn[1], reason="clear_rewards_skip_unreadable")
+                    return "clear_rewards_skip_unreadable"
+                self._reward_unreadable_ticks = 0
+                if ft < cost:
+                    if self._reward_adjust_clicks < 12:
+                        self._reward_adjust_clicks += 1
+                        self.log(f"[stamina] 剩余空闲行程 {ft} < 当前批次消耗 {cost}，自动点 [-] 下调份数")
+                        self.input_sink.click(BTN_REWARD_MINUS[0], BTN_REWARD_MINUS[1], reason="clear_rewards_minus")
+                        self.input_sink.sleep(0.28)
+                        return "clear_rewards_adjust_minus"
+                    # Fail-closed: NEVER fall through to claim when ft < cost!
+                    self._stamina_exhausted = True
+                    self.log(f"[stamina] 多次下调份数后体力仍不足（{ft} < {cost}），拒绝盲领并安全跳过")
+                    btn = find_button_center(obs.ocr_lines, ["跳过", "Skip", "退出", "Exit"], y_min=880) or BTN_SKIP_REWARD
+                    self.input_sink.click(btn[0], btn[1], reason="clear_rewards_skip_empty")
+                    return "clear_rewards_skip_empty"
+                if self._claim_clicks_this_settlement < 2:
+                    btn = find_button_center(obs.ocr_lines, self._ui_keywords("claim_rewards"), y_min=880) or BTN_CLAIM_REWARD
+                    self.input_sink.click(btn[0], btn[1], reason="clear_rewards_claim")
+                    self._claim_clicks_this_settlement += 1
+                    if not self._claimed_this_settlement:
+                        self._claimed_this_settlement = True
+                        self._rewards_claimed_runs += 1
+                    self._expected_post_claim_ft = max(0, ft - cost)
+                    mode_tag = (
+                        "打到空"
+                        if self.cfg.claim_rewards_mode == "drain"
+                        else f"{self._rewards_claimed_runs}/{self.cfg.claim_rewards_limit}"
+                    )
+                    self.log(
+                        f"[stamina] 自动领取竞秘奖励（{mode_tag}，批次消耗={cost}，当前体力={ft}/300）"
+                    )
+                    self._emit_telemetry(screen_state="clear_rewards")
+                    return "clear_rewards_claim"
+                # Button did not leave page after 2 attempts (e.g. disabled / insufficient stamina)
+                self._stamina_exhausted = True
+                self._expected_post_claim_ft = None
+                if self._claimed_this_settlement:
+                    self._rewards_claimed_runs = max(0, self._rewards_claimed_runs - 1)
+                    self._claimed_this_settlement = False
+                self.log("[stamina] 领取奖励按钮无响应（可能体力不足），安全回退为跳过")
+                btn = find_button_center(obs.ocr_lines, ["跳过", "Skip", "退出", "Exit"], y_min=880) or BTN_SKIP_REWARD
+                self.input_sink.click(btn[0], btn[1], reason="clear_rewards_skip_fallback")
+                return "clear_rewards_skip_empty"
+
+            # Default / finished claiming: safely skip without spending Free Time
             btn = find_button_center(obs.ocr_lines, ["跳过", "Skip", "退出", "Exit"], y_min=880) or BTN_SKIP_REWARD
             self.input_sink.click(btn[0], btn[1], reason="clear_rewards_skip")
             return "clear_rewards_skip"
 
         if state == "clear_first_reward":
+            if self.cfg.dry_run:
+                return "first_clear_dry"
             self._saw_clear_victory = True
             self._stage_failures = 0
             self._in_active_run = False
+            mode = str(self.cfg.claim_rewards_mode or "off").lower()
+            if mode in ("drain", "count") and self._free_time_remaining is not None and self._free_time_remaining < 5:
+                self._stamina_exhausted = True
+            if not self.cfg.auto_progress and (self._want_claim_rewards() or self.cfg.auto_continue):
+                re_btn = find_button_center(obs.ocr_lines, self._ui_keywords("rechallenge"), y_min=880)
+                if re_btn is not None:
+                    self.input_sink.click(re_btn[0], re_btn[1], reason="rechallenge_next_run")
+                    self.reset_run_state()
+                    self._in_active_run = True
+                    return "rechallenge_next_run"
             btn = find_button_center(obs.ocr_lines, self._ui_keywords("exit"), y_min=880) or BTN_FIRST_CLEAR_EXIT
             self.input_sink.click(btn[0], btn[1], reason="first_clear_exit")
+            if not self.cfg.auto_progress and not self.cfg.auto_continue and self._stamina_goal_finished():
+                stop_outcome, stop_msg = self._stamina_stop_outcome()
+                self.log(stop_msg)
+                self._emit_telemetry(screen_state="stamina_done", last_outcome=stop_outcome)
+                return stop_outcome
             return "first_clear_exit"
 
         if state == "failure":
+            if self.cfg.dry_run:
+                return "failure_dry"
             if self._in_active_run:
                 self._stage_failures += 1
                 self._in_active_run = False
-            if self.cfg.auto_progress and self._stage_failures >= self.cfg.max_stage_retries:
+            if (self.cfg.auto_progress or self._want_claim_rewards()) and self._stage_failures >= self.cfg.max_stage_retries:
                 self.log(f"[progress] 难度 {self.cfg.difficulty} 连续失败已达上限 ({self.cfg.max_stage_retries})，安全停止")
                 return "stopped_failure"
-            if self.cfg.auto_continue or self.cfg.auto_progress:
+            if self.cfg.auto_continue or self.cfg.auto_progress or self._want_claim_rewards():
                 btn = find_button_center(obs.ocr_lines, self._ui_keywords("retry"), y_min=860) or BTN_RETRY
                 self.input_sink.click(btn[0], btn[1], reason="failure_retry")
                 self.reset_run_state()
@@ -791,45 +1393,63 @@ class ScarletGambitAssistant:
             return "stopped_failure"
 
         if state == "level_select":
-            if not self.cfg.auto_continue and not self.cfg.auto_progress:
+            if self.cfg.dry_run:
+                return "idle_level_select"
+            mode = str(self.cfg.claim_rewards_mode or "off").lower()
+            if mode in ("drain", "count") and self._free_time_remaining is not None and self._free_time_remaining < 5:
+                self._stamina_exhausted = True
+            if not self.cfg.auto_progress and not self.cfg.auto_continue and self._stamina_goal_finished():
+                stop_outcome, stop_msg = self._stamina_stop_outcome()
+                self.log(stop_msg)
+                self._emit_telemetry(screen_state="stamina_done", last_outcome=stop_outcome)
+                return stop_outcome
+
+            if not self.cfg.auto_continue and not self.cfg.auto_progress and not self._want_claim_rewards():
                 return "idle_level_select"
 
+            if (self.cfg.auto_progress or self._want_claim_rewards()) and self._stage_failures >= self.cfg.max_stage_retries:
+                self.log(f"[progress] 难度 {self.cfg.difficulty} 连续失败已达上限 ({self.cfg.max_stage_retries})，安全停止")
+                return "stopped_failure"
+
             if self.cfg.auto_progress:
-                if self._stage_failures >= self.cfg.max_stage_retries:
-                    self.log(f"[progress] 难度 {self.cfg.difficulty} 连续失败已达上限 ({self.cfg.max_stage_retries})，安全停止")
-                    return "stopped_failure"
+                all_cleared_continue_stamina = False
                 if obs.frame_rgb is not None:
                     stages = inspect_level_select_stages(obs.frame_rgb, opponent_id=self.opponent.id)
                     self._stage_progress = [{"difficulty": s.difficulty, "status": s.status} for s in stages]
                     self._emit_telemetry(screen_state="level_select")
                     self.log(f"[progress] 关卡状态: {format_stage_progress_bar(stages)}")
                     if stages and all(s.status == "cleared" for s in stages):
-                        self.log(f"[progress] 全部 {len(stages)} 个难度已通关，自动停止！")
-                        self._emit_telemetry(screen_state="all_stages_cleared", last_outcome="all_stages_cleared")
-                        return "all_stages_cleared"
-                    nxt = pick_next_uncleared_stage(stages)
-                    if nxt is None:
-                        self.log("[progress] 未检测到可挑战的未通关关卡（均处于锁定状态）")
+                        if not self._want_claim_rewards():
+                            self.log(f"[progress] 全部 {len(stages)} 个难度已通关，自动停止！")
+                            self._emit_telemetry(screen_state="all_stages_cleared", last_outcome="all_stages_cleared")
+                            return "all_stages_cleared"
+                        self.log(f"[stamina] 全部 {len(stages)} 个难度已通关，继续在难度 {self.cfg.difficulty} 完成体力消耗目标")
+                        all_cleared_continue_stamina = True
+                    else:
+                        nxt = pick_next_uncleared_stage(stages)
+                        if nxt is None:
+                            self.log("[progress] 未检测到可挑战的未通关关卡（均处于锁定状态）")
+                            return "stage_locked"
+                        self._set_active_difficulty(nxt.difficulty)
+                        if not (nxt.selected or self._is_difficulty_selected(obs.ocr_lines, nxt.difficulty)):
+                            if self._last_selected_stage != nxt.difficulty:
+                                self._last_selected_stage = nxt.difficulty
+                                self._selected_stage_clicks = 0
+                            if self._selected_stage_clicks < 2:
+                                self._selected_stage_clicks += 1
+                                self.input_sink.click(nxt.center[0], nxt.center[1], reason=f"select_difficulty_{nxt.difficulty}")
+                                self.input_sink.sleep(0.45)
+                                return "select_stage"
+                        self._selected_stage_clicks = 0
+                if not all_cleared_continue_stamina:
+                    if is_stage_locked(obs.ocr_lines, self.locale_list):
+                        self.log(f"[nav] difficulty {self.cfg.difficulty} is locked")
                         return "stage_locked"
-                    self._set_active_difficulty(nxt.difficulty)
-                    if not (nxt.selected or self._is_difficulty_selected(obs.ocr_lines, nxt.difficulty)):
-                        if self._last_selected_stage != nxt.difficulty:
-                            self._last_selected_stage = nxt.difficulty
-                            self._selected_stage_clicks = 0
-                        if self._selected_stage_clicks < 2:
-                            self._selected_stage_clicks += 1
-                            self.input_sink.click(nxt.center[0], nxt.center[1], reason=f"select_difficulty_{nxt.difficulty}")
-                            self.input_sink.sleep(0.45)
-                            return "select_stage"
-                    self._selected_stage_clicks = 0
-                if is_stage_locked(obs.ocr_lines, self.locale_list):
-                    self.log(f"[nav] difficulty {self.cfg.difficulty} is locked")
-                    return "stage_locked"
-                btn = find_button_center(obs.ocr_lines, self._ui_keywords("start_game"), y_min=880) or BTN_START_STAGE
-                self.input_sink.click(btn[0], btn[1], reason=f"start_stage_{self.cfg.difficulty}")
-                self.reset_run_state()
-                self._in_active_run = True
-                return "level_start"
+                    btn = find_button_center(obs.ocr_lines, self._ui_keywords("start_game"), y_min=880) or BTN_START_STAGE
+                    self.input_sink.click(btn[0], btn[1], reason=f"start_stage_{self.cfg.difficulty}")
+                    self.reset_run_state()
+                    self._in_active_run = True
+                    return "level_start"
 
             if is_stage_locked(obs.ocr_lines, self.locale_list):
                 self.log(f"[nav] difficulty {self.cfg.difficulty} is locked")
@@ -848,9 +1468,20 @@ class ScarletGambitAssistant:
             return "level_start"
 
         if state == "opponent_select":
-            if not self.cfg.auto_continue and not self.cfg.auto_progress:
+            if self.cfg.dry_run:
                 return "idle_opponent_select"
-            if self.cfg.auto_progress:
+            mode = str(self.cfg.claim_rewards_mode or "off").lower()
+            if mode in ("drain", "count") and self._free_time_remaining is not None and self._free_time_remaining < 5:
+                self._stamina_exhausted = True
+            if not self.cfg.auto_progress and not self.cfg.auto_continue and self._stamina_goal_finished():
+                stop_outcome, stop_msg = self._stamina_stop_outcome()
+                self.log(stop_msg)
+                self._emit_telemetry(screen_state="stamina_done", last_outcome=stop_outcome)
+                return stop_outcome
+
+            if not self.cfg.auto_continue and not self.cfg.auto_progress and not self._want_claim_rewards():
+                return "idle_opponent_select"
+            if self.cfg.auto_progress and not self._want_claim_rewards():
                 prog = parse_opponent_clear_progress(obs.ocr_lines)
                 if prog is not None and prog[0] >= prog[1]:
                     self.log(f"[progress] 全部难度已通关 ({prog[0]}/{prog[1]})，自动停止！")
@@ -883,11 +1514,18 @@ class ScarletGambitAssistant:
                 outcome = self.step_once()
                 self._emit_telemetry(last_outcome=outcome)
                 steps += 1
-                if outcome in ("stopped_failure", "stage_locked", "all_stages_cleared"):
+                if outcome in (
+                    "stopped_failure",
+                    "stage_locked",
+                    "all_stages_cleared",
+                    "stopped_stamina_empty",
+                    "stopped_rewards_done",
+                ):
                     break
-                if outcome == "in_game_play":
-                    # Wait generously for late-round multi-Informant scoring animations (up to post_play_timeout_s)
-                    self._interruptible_sleep(min(2.2, self.cfg.post_play_timeout_s))
+                if outcome == "in_game_play" and not self.cfg.dry_run:
+                    # Scale scoring animation wait with owned Informants & lethal clear to avoid premature next-hand clicks
+                    anim_wait = min(6.0, 2.0 + 0.55 * len(self.informants) + (1.2 if self._last_play_lethal else 0.0))
+                    self._interruptible_sleep(min(anim_wait, self.cfg.post_play_timeout_s))
                 else:
                     self._interruptible_sleep(self.cfg.poll_interval_s)
             return 0
@@ -906,7 +1544,8 @@ class LiveWindowFrameSource:
         self.hwnd = hwnd
         self.ocr = PersistentWinRTOcr(default_lang=default_lang)
 
-    def capture(self, lang: str) -> FrameObservation:
+    def capture_rgb(self) -> np.ndarray:
+        """Fast raw RGB client-area capture normalized to 1920x1080 (no OCR latency)."""
         import win32gui
         from PIL import ImageGrab
 
@@ -915,7 +1554,10 @@ class LiveWindowFrameSource:
         bbox = (left, top, left + (cr - cl), top + (cb - ct))
         img = ImageGrab.grab(bbox=bbox)
         rgb = np.array(img, dtype=np.uint8)
-        rgb1080 = normalize_to_logical_1080p(rgb)
+        return normalize_to_logical_1080p(rgb)
+
+    def capture(self, lang: str) -> FrameObservation:
+        rgb1080 = self.capture_rgb()
         res: OcrResult = self.ocr.recognize_rgb(rgb1080, lang=lang)
         return FrameObservation(frame_rgb=rgb1080, ocr_lines=res.lines)
 
@@ -968,6 +1610,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--auto-progress", action="store_true", default=False, help="Auto-scan Level Select green checkmarks/locks and clear all stages sequentially (I -> VIII).")
     parser.add_argument("--max-stage-retries", type=int, default=3)
     parser.add_argument("--enter-finale", action="store_true", default=False)
+    parser.add_argument("--click-delay-ms", type=int, default=120, help="Delay in ms between card clicks & before confirm (0-600).")
+    parser.add_argument("--no-verify-selection", dest="verify_card_selection", action="store_false", default=True)
+    parser.add_argument("--claim-rewards", choices=["off", "count", "drain"], default="off", help="Free Time reward claiming mode (default: off).")
+    parser.add_argument("--claim-limit", type=int, default=1, help="Number of reward claims when --claim-rewards=count.")
     parser.add_argument("--play-timeout", type=float, default=45.0)
     parser.add_argument("--mc-samples", type=int, default=80)
     parser.add_argument("--dry-run", action="store_true", default=False)
@@ -984,6 +1630,10 @@ def main(argv: list[str] | None = None) -> int:
         auto_progress=args.auto_progress,
         max_stage_retries=args.max_stage_retries,
         enter_finale=args.enter_finale,
+        click_delay_ms=max(0, min(600, args.click_delay_ms)),
+        verify_card_selection=args.verify_card_selection,
+        claim_rewards_mode=args.claim_rewards,
+        claim_rewards_limit=max(1, min(99, args.claim_limit)),
         post_play_timeout_s=args.play_timeout,
         mc_samples=args.mc_samples,
         dry_run=args.dry_run,

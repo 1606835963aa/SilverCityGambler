@@ -41,12 +41,22 @@ const I18N = {
     cfg_ocr_lang: "游戏文字识别",
     opt_auto: "自动中英双语",
     cfg_mc: "蒙特卡洛采样",
+    cfg_click_delay: "选牌延时 (ms)",
+    cfg_claim_mode: "体力消耗领奖",
+    opt_claim_off: "关闭（永不花体力）",
+    opt_claim_count: "按次领取奖励",
+    opt_claim_drain: "打到空（<5 停机）",
+    cfg_claim_limit: "领取轮数上限",
+    claim_hint_count: "已开启按次领奖：每通关一局将自动消耗空闲行程领取竞秘奖励，领满设定次数后自动切回跳过（绝不花结晶买体力）。",
+    claim_hint_drain: "已开启体力打空：通关后自动领取奖励并续局，余量不足整批时自动点 [-] 凑整，低于 5 点安全停机（绝不花结晶买体力）。",
+    cfg_verify_selection: "选牌视觉校验与自动补点",
+    cfg_verify_selection_desc: "选完牌自动核对弹起状态，漏点补点、误选取消，多次失败则重置选区绝不错牌",
     cfg_auto_progress: "自动顺序推关（I → VIII）",
     cfg_auto_progress_desc: "自动识别已通绿勾与未打关卡，跳过已通关卡一路打到第八关全通后自动停机",
     cfg_auto_shop: "自动商店构筑",
     cfg_auto_shop_desc: "自动评估流派收益、吃利息、买牌并拖拽排序",
     cfg_auto_continue: "自动续局与重开",
-    cfg_auto_continue_desc: "通关结算或失败后自动开始下一局（永不消耗免费时间领奖）",
+    cfg_auto_continue_desc: "通关结算或失败后自动开始下一局（是否耗体力由上方领奖模式决定）",
     cfg_enter_finale: "12/12 进入红藤终幕",
     cfg_enter_finale_desc: "关闭则在第 12 回合稳妥点击结算；开启则挑战终幕",
     cfg_save_unknown: "未知卡牌自动入队",
@@ -123,8 +133,9 @@ const I18N = {
     screen_labels: {
       idle: "空闲", in_game: "对局中", shop: "商店构筑", victory: "回合胜利",
       finale_choice: "终幕选择", paused_unfocused: "失焦待命", failsafe: "已急停",
-      round_banner: "回合过场", clear_summary: "通关结算", clear_rewards: "奖励跳过",
-      clear_first_reward: "首通奖励", modal_confirm: "玩法弹窗", all_stages_cleared: "全部通关",
+      round_banner: "回合过场", clear_summary: "通关结算", clear_rewards: "奖励结算",
+      clear_first_reward: "首通/道具", modal_confirm: "玩法弹窗", stamina_popup: "体力弹窗",
+      stamina_done: "体力完成", all_stages_cleared: "全部通关",
       failure: "挑战失败", level_select: "难度选择", opponent_select: "对手选择",
     },
     win_badge: "胜利",
@@ -137,7 +148,7 @@ const I18N = {
     log_tags: {
       system: "系统", runner: "运行", play: "出牌", shop: "商店",
       focus: "焦点", failsafe: "急停", hotkey: "热键", uipi: "权限",
-      unknown: "新卡", ingest: "入库", nav: "导航", progress: "推关", error: "异常",
+      unknown: "新卡", ingest: "入库", nav: "导航", verify: "校验", stamina: "体力", progress: "推关", error: "异常",
     },
     action_labels: {
       play: "出牌", discard: "弃牌", shop_buy: "商店购买", shop_sell: "出售线人",
@@ -188,12 +199,22 @@ const I18N = {
     cfg_ocr_lang: "Game OCR Language",
     opt_auto: "Auto (ZH / EN)",
     cfg_mc: "Monte Carlo Samples",
+    cfg_click_delay: "Card Click Delay (ms)",
+    cfg_claim_mode: "Free Time Rewards",
+    opt_claim_off: "Off (Never Spend)",
+    opt_claim_count: "Claim N Runs",
+    opt_claim_drain: "Drain Until Empty (<5)",
+    cfg_claim_limit: "Max Claim Runs",
+    claim_hint_count: "Will spend Free Time to claim Contention Rewards up to the set count, then revert to Skip (never buys stamina with Crystals).",
+    claim_hint_drain: "Will claim rewards and re-challenge until Free Time drops below 5, tapping [-] to fit partial batches (never buys stamina with Crystals).",
+    cfg_verify_selection: "Visual Selection Check & Repair",
+    cfg_verify_selection_desc: "Verifies raised cards after clicking, repairs missed/extra picks, or resets hand before playing",
     cfg_auto_progress: "Auto Progression (I → VIII)",
     cfg_auto_progress_desc: "Auto-detect cleared checkmarks & locks, clear every remaining stage to VIII and stop",
     cfg_auto_shop: "Auto Shop Builder",
     cfg_auto_shop_desc: "Evaluate archetype EV, protect interest, buy & reorder Informants",
     cfg_auto_continue: "Auto Continue / Retry",
-    cfg_auto_continue_desc: "Automatically start next run (never spends Free Time on rewards)",
+    cfg_auto_continue_desc: "Automatically start next run (Free Time spending obeys the reward mode above)",
     cfg_enter_finale: "Enter Scarlet Finale (12/12)",
     cfg_enter_finale_desc: "Off = safely Tally at Round 12; On = continue into Finale",
     cfg_save_unknown: "Queue Unknown Cards",
@@ -271,7 +292,8 @@ const I18N = {
       idle: "Idle", in_game: "In Game", shop: "Shop", victory: "Victory",
       finale_choice: "Finale", paused_unfocused: "Standby", failsafe: "Failsafe",
       round_banner: "Round Intro", clear_summary: "Summary", clear_rewards: "Rewards",
-      clear_first_reward: "First Clear", modal_confirm: "Modal", all_stages_cleared: "All Cleared",
+      clear_first_reward: "Items", modal_confirm: "Modal", stamina_popup: "Stamina Guard",
+      stamina_done: "Stamina Done", all_stages_cleared: "All Cleared",
       failure: "Defeat", level_select: "Difficulty", opponent_select: "Opponent",
     },
     win_badge: "Win",
@@ -284,7 +306,7 @@ const I18N = {
     log_tags: {
       system: "SYS", runner: "RUN", play: "PLAY", shop: "SHOP",
       focus: "FOCUS", failsafe: "STOP", hotkey: "KEY", uipi: "ADMIN",
-      unknown: "NEW", ingest: "DB", nav: "NAV", progress: "STAGE", error: "ERR",
+      unknown: "NEW", ingest: "DB", nav: "NAV", verify: "CHECK", stamina: "FT", progress: "STAGE", error: "ERR",
     },
     action_labels: {
       play: "Play", discard: "Discard", shop_buy: "Shop Buy", shop_sell: "Sell",
@@ -544,7 +566,39 @@ function renderSnapshot(snap) {
   if (document.activeElement !== $("#cfg-mc")) {
     $("#cfg-mc").value = cfg.mc_samples ?? 80;
   }
+  if (document.activeElement !== $("#cfg-click-delay")) {
+    $("#cfg-click-delay").value = cfg.click_delay_ms ?? 120;
+  }
+  const claimMode = cfg.claim_rewards_mode || "off";
+  $("#cfg-claim-mode").value = claimMode;
+  if (document.activeElement !== $("#cfg-claim-limit")) {
+    $("#cfg-claim-limit").value = cfg.claim_rewards_limit ?? 1;
+  }
+  const claimSub = $("#cfg-claim-subrow");
+  claimSub.style.display = claimMode === "off" ? "none" : "flex";
+  $("#cfg-claim-limit-wrap").style.display = claimMode === "count" ? "flex" : "none";
+  const progNote = cfg.auto_progress
+    ? (state.lang === "zh"
+      ? " 提示：开启「自动顺序推关」时将自动按序推完所有未通关卡；若要固定刷指定难度并领满/打空即停，请先关闭「自动顺序推关」。"
+      : " Note: Auto Progression overrides difficulty until all stages clear; turn it off to farm one stage and stop on target.")
+    : "";
+  if (claimMode === "count") {
+    const claimed = tel.rewards_claimed ?? 0;
+    const lim = cfg.claim_rewards_limit ?? 1;
+    const ftPart = tel.free_time != null
+      ? `${state.lang === "zh" ? "当前空闲行程" : "Free Time"} ${tel.free_time}/300 · `
+      : "";
+    const progPart = `${state.lang === "zh" ? "已领" : "Claimed"} ${claimed}/${lim}`;
+    $("#cfg-claim-hint").textContent = `${t("claim_hint_count")} (${ftPart}${progPart})${progNote}`;
+  } else if (claimMode === "drain") {
+    const ftBit = tel.free_time != null
+      ? ` (${state.lang === "zh" ? "当前空闲行程" : "Free Time"}: ${tel.free_time}/300)`
+      : "";
+    $("#cfg-claim-hint").textContent = `${t("claim_hint_drain")}${ftBit}${progNote}`;
+  }
+  $("#cfg-verify-selection").checked = cfg.verify_card_selection !== false;
   $("#cfg-auto-progress").checked = Boolean(cfg.auto_progress);
+  $("#cfg-opponent").disabled = active;
   $("#cfg-difficulty").disabled = Boolean(cfg.auto_progress);
   $("#cfg-auto-shop").checked = Boolean(cfg.auto_shop);
   $("#cfg-auto-continue").checked = Boolean(cfg.auto_continue);
@@ -989,8 +1043,43 @@ function bindEvents() {
     b.addEventListener("click", () => applyLang(b.dataset.langVal));
   });
 
+  // Safe numeric input helper: ignore empty/NaN while editing, restore on blur, flush before Start
+  const numericFields = [
+    { sel: "#cfg-mc", key: "mc_samples", min: 20, max: 200, def: 80 },
+    { sel: "#cfg-click-delay", key: "click_delay_ms", min: 0, max: 600, def: 120 },
+    { sel: "#cfg-claim-limit", key: "claim_rewards_limit", min: 1, max: 99, def: 1 },
+  ];
+  const commitNumericField = async (spec, restoreIfBlank = false) => {
+    const el = $(spec.sel);
+    if (!el) return;
+    const raw = String(el.value ?? "").trim();
+    if (raw === "" || Number.isNaN(Number(raw))) {
+      if (restoreIfBlank && state.snapshot?.config) {
+        el.value = state.snapshot.config[spec.key] ?? spec.def;
+      }
+      return;
+    }
+    const clamped = Math.max(spec.min, Math.min(spec.max, Math.round(Number(raw))));
+    await apiPost("/api/runner/config", { [spec.key]: clamped });
+  };
+  const flushNumericConfigs = async () => {
+    const patch = {};
+    for (const spec of numericFields) {
+      const el = $(spec.sel);
+      if (!el) continue;
+      const raw = String(el.value ?? "").trim();
+      if (raw !== "" && !Number.isNaN(Number(raw))) {
+        patch[spec.key] = Math.max(spec.min, Math.min(spec.max, Math.round(Number(raw))));
+      }
+    }
+    if (Object.keys(patch).length > 0) {
+      await apiPost("/api/runner/config", patch);
+    }
+  };
+
   // Start / Stop
   const doToggle = async () => {
+    await flushNumericConfigs();
     const res = await apiPost("/api/runner/toggle");
     if (!res.ok && res.message) showToast(res.message);
   };
@@ -1016,7 +1105,23 @@ function bindEvents() {
   });
   $("#cfg-difficulty").addEventListener("change", (e) => apiPost("/api/runner/config", { difficulty: e.target.value }));
   $("#cfg-locale").addEventListener("change", (e) => apiPost("/api/runner/config", { locale: e.target.value }));
-  $("#cfg-mc").addEventListener("change", (e) => apiPost("/api/runner/config", { mc_samples: Number(e.target.value) }));
+  for (const spec of numericFields) {
+    let timer = null;
+    $(spec.sel).addEventListener("input", () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => commitNumericField(spec, false), 250);
+    });
+    $(spec.sel).addEventListener("change", () => {
+      clearTimeout(timer);
+      commitNumericField(spec, true);
+    });
+    $(spec.sel).addEventListener("blur", () => {
+      clearTimeout(timer);
+      commitNumericField(spec, true);
+    });
+  }
+  $("#cfg-claim-mode").addEventListener("change", (e) => apiPost("/api/runner/config", { claim_rewards_mode: e.target.value }));
+  $("#cfg-verify-selection").addEventListener("change", (e) => apiPost("/api/runner/config", { verify_card_selection: e.target.checked }));
   $("#cfg-auto-progress").addEventListener("change", (e) => apiPost("/api/runner/config", { auto_progress: e.target.checked }));
   $("#cfg-auto-shop").addEventListener("change", (e) => apiPost("/api/runner/config", { auto_shop: e.target.checked }));
   $("#cfg-auto-continue").addEventListener("change", (e) => apiPost("/api/runner/config", { auto_continue: e.target.checked }));

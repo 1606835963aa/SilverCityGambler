@@ -97,6 +97,13 @@ class LocalGuiServer:
                 supplied = self.headers.get("X-SG-Token", "")
                 if secrets.compare_digest(supplied, server_ref.token):
                     return True
+                # Drain small unread POST payload before sending 403 to prevent Windows TCP RST (WinError 10053)
+                try:
+                    length = int(self.headers.get("Content-Length", "0") or 0)
+                    if 0 < length <= 65536:
+                        self.rfile.read(length)
+                except Exception:
+                    pass
                 self._send_json({"ok": False, "error": "invalid_session_token"}, status=HTTPStatus.FORBIDDEN)
                 return False
 

@@ -109,6 +109,19 @@ def classify_screen_state(
                 return True
         return False
 
+    # 0.5 Ironclad anti-refill guard: NEVER confirm a Free Time / stamina refill popup,
+    # and NEVER auto-confirm any dual-button Cancel+Confirm dialog!
+    if has_ui("stamina_refill"):
+        return "stamina_popup"
+    if (
+        has_ui("cancel")
+        and has_ui("confirm")
+        and not has_ui("play")
+        and not has_ui("start_game")
+        and not has_ui("shop_headers")
+    ):
+        return "stamina_popup"
+
     # 1. Diff IV+ 12/12 dual-button Finale Choice (MUST precede victory!)
     if has_ui("tally") and has_ui("scarlet_finale"):
         return "finale_choice"
@@ -152,8 +165,8 @@ def classify_screen_state(
     if (has_ui("shop_headers") and not has_bottom_confirm) or (has_ui("next_round") and (has_ui("reroll") or has_ui("purchase"))):
         return "shop"
 
-    # 7.5 Tutorial / info modal popup with bottom Confirm ('确定') button
-    if has_bottom_confirm and not has_shop_action and not has_ui("play") and not has_ui("start_game"):
+    # 7.5 Tutorial / info modal popup with bottom Confirm ('确定') button (NEVER when Cancel is present!)
+    if has_bottom_confirm and not has_ui("cancel") and not has_shop_action and not has_ui("play") and not has_ui("start_game"):
         return "modal_confirm"
 
     # 8. Opponent selection screen
@@ -190,6 +203,89 @@ def _compact_cjk(text: str) -> str:
     s = re.sub(r"(?<=[\u4e00-\u9fff])\s+(?=[\u4e00-\u9fff0-9/：:()（）\[\]])", "", s)
     s = re.sub(r"(?<=[0-9/：:()（）\[\]])\s+(?=[\u4e00-\u9fff])", "", s)
     return s.strip()
+
+
+def parse_free_time(ocr_or_lines: Any) -> tuple[int, int] | None:
+    """Parse top-right Free Time (空闲行程) counter such as '279/300' or '293 / 300 +'."""
+    lines = _extract_lines(ocr_or_lines)
+    rx = re.compile(r"(?<!\d)0?(\d{1,3})\s*/\s*(300)(?!\d)")
+    for ln in lines:
+        words = ln.get("words") or []
+        if words:
+            # Filter out oversized ticket-icon misreads (icon word height ~35-42px vs digit height ~14-22px)
+            clean_words = [
+                str(w.get("text") or "")
+                for w in words
+                if float(w.get("h", 0)) <= 28 or "/" in str(w.get("text") or "")
+            ]
+            raw_txt = " ".join(clean_words) if clean_words else str(ln.get("text") or "")
+        else:
+            raw_txt = str(ln.get("text") or "")
+        txt = _compact_cjk(raw_txt)
+        if not txt:
+            continue
+        x0, y0, x1, y1 = _line_bbox(ln)
+        # When bboxes exist, Free Time HUD sits strictly in the top-right bar (y <= 150, x >= 1200)
+        if x1 > 0 and (y0 > 150 or x1 < 1200):
+            continue
+        m = rx.search(txt)
+        if m:
+            cur, cap = int(m.group(1)), int(m.group(2))
+            if 0 <= cur <= 999:
+                return (cur, cap)
+    return None
+
+
+def parse_reward_claim_info(ocr_or_lines: Any) -> dict[str, int | None]:
+    """Parse chest batch ratio (e.g. '6/6'), Free Time cost (e.g. '消耗：30'), and current Free Time."""
+    lines = _extract_lines(ocr_or_lines)
+    ft_pair = parse_free_time(lines)
+    free_time = ft_pair[0] if ft_pair is not None else None
+
+    selected_chests: int | None = None
+    max_chests: int | None = None
+    raw_cost: int | None = None
+
+    rx_chests = re.compile(r"^\s*(\d{1,2})\s*/\s*(\d{1,2})\s*$")
+    rx_cost = re.compile(r"(?:消耗|Cost)\s*[:：]?\s*\D*0?(\d{1,2})(?!\d)", re.IGNORECASE)
+
+    for ln in lines:
+        txt = _compact_cjk(ln.get("text") or "")
+        if not txt:
+            continue
+        x0, y0, x1, y1 = _line_bbox(ln)
+
+        m_cost = rx_cost.search(txt)
+        if m_cost:
+            val = int(m_cost.group(1))
+            if 5 <= val <= 80 and val % 5 == 0:
+                raw_cost = val
+            continue
+
+        if selected_chests is None:
+            m_ch = rx_chests.match(txt)
+            if m_ch:
+                # When bboxes exist, chest count '6/6' sits centered below the chest icon (y in 480..740)
+                if y1 > 0 and not (450 <= y0 <= 760 and 700 <= x0 <= 1220):
+                    continue
+                sel, mx = int(m_ch.group(1)), int(m_ch.group(2))
+                if 1 <= sel <= mx <= 16:
+                    selected_chests = sel
+                    max_chests = mx
+
+    # Each contention reward chest costs 5 Free Time; prefer selected_chests * 5 to avoid icon OCR digits (e.g. '030' / '830')
+    effective_cost: int | None = None
+    if selected_chests is not None:
+        effective_cost = selected_chests * 5
+    elif raw_cost is not None:
+        effective_cost = raw_cost
+
+    return {
+        "selected_chests": selected_chests,
+        "max_chests": max_chests,
+        "cost": effective_cost,
+        "free_time": free_time,
+    }
 
 
 def parse_opponent_clear_progress(ocr_or_lines: Any) -> tuple[int, int] | None:

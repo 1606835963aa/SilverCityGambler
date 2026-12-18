@@ -18,7 +18,7 @@ DEFAULT_GLYPHS_PATH = resource_path("data", "templates", "glyphs.npz")
 LEGACY_GLYPHS_PATH = resource_path("自动化", "templates", "glyphs.npz")
 
 SEARCH_X0, SEARCH_X1 = 360, 1560  # Widened from 480..1470 to support Argos 10-card hands
-SEARCH_Y0, SEARCH_Y1 = 690, 1010
+SEARCH_Y0, SEARCH_Y1 = 725, 1010  # Strictly below bright Play/Discard buttons (y=665..720)
 
 NORM_H = 30
 NORM_W = 46
@@ -249,8 +249,12 @@ class HandVisionReader:
 
     def detect_hand_geometry(self, rgb_any: np.ndarray) -> dict[str, Any] | None:
         rgb = normalize_to_logical_1080p(rgb_any)
-        h, _ = rgb.shape[:2]
-        white = rgb.min(axis=2) > 150
+        h, w = rgb.shape[:2]
+        cmin = rgb.min(axis=2)
+        cmax = rgb.max(axis=2)
+        white = cmin > 150
+        # Neutral cream/white card paper mask excludes warm character skin & red dresses above cards
+        paper = (cmin > 155) & ((cmax - cmin) < 48)
         area = white[SEARCH_Y0:SEARCH_Y1, SEARCH_X0:SEARCH_X1]
         if area.size == 0:
             return None
@@ -258,12 +262,14 @@ class HandVisionReader:
         rows = np.where(row_count > 220)[0]
         if len(rows) == 0:
             return None
-        top = int(rows.min() + SEARCH_Y0)
+        main_top = int(rows.min() + SEARCH_Y0)
         bottom = int(rows.max() + SEARCH_Y0)
-        height = bottom - top + 1
 
-        # Top 45px of cards stays uniformly bright cream/white even across J/Q/K face portraits
-        band = white[top : min(top + 45, h), SEARCH_X0:SEARCH_X1]
+        # Measure horizontal span in the card-body overlap band (y ~825..930) where BOTH raised
+        # and unselected cards sit contiguously, so non-adjacent raised cards never split the hand.
+        band_y0 = max(main_top, bottom - 150)
+        band_y1 = min(h, max(band_y0 + 45, bottom - 45))
+        band = white[band_y0:band_y1, SEARCH_X0:SEARCH_X1]
         col_count = band.sum(axis=0)
         active = col_count > 12
         if not active.any():
@@ -303,12 +309,23 @@ class HandVisionReader:
         right = int(best_seg[1] + SEARCH_X0)
         width = right - left + 1
 
+        # Scan within [left..right] using neutral card paper with a single-card width threshold (>55px)
+        # so even 1 raised card is reliably detected as layout="selected".
+        paper_sub = paper[SEARCH_Y0 : min(bottom + 1, h), max(0, left) : min(right + 1, w)]
+        raised_rows = np.where(paper_sub.sum(axis=1) > 55)[0]
+        top = int(raised_rows.min() + SEARCH_Y0) if len(raised_rows) else main_top
+        height = bottom - top + 1
+
         # Widened width bounds: supports 4 cards (~440px) up to 12 cards (~1200px)
         layout = None
-        if 120 <= height <= 215 and 380 <= width <= 1220:
-            layout = "clean"
-        elif 215 < height <= 300 and 380 <= width <= 1220:
-            layout = "selected"
+        if 380 <= width <= 1220:
+            if top <= 775 and 120 <= height <= 300:
+                # Raised cards lift into y~730..750 (even if all cards in a small hand are raised)
+                layout = "selected"
+            elif 120 <= height <= 215:
+                layout = "clean"
+            elif 215 < height <= 300:
+                layout = "selected"
         if layout is None:
             return None
 
@@ -433,7 +450,11 @@ class HandVisionReader:
         good.sort(key=lambda c: (c["bbox"][1], c["bbox"][0]))
         picked = good[:expected_count]
         if len(picked) < expected_count:
-            return None, {"error": f"Only found {len(picked)}/{expected_count} confident glyphs"}
+            return None, {
+                "layout": "selected",
+                "geom": geom,
+                "error": f"Only found {len(picked)}/{expected_count} confident glyphs",
+            }
         picked.sort(key=lambda c: c["bbox"][0])
 
         cards: list[CardVisionResult] = []
@@ -466,3 +487,83 @@ class HandVisionReader:
         if geom["layout"] == "clean":
             return self.read_clean_hand(rgb, expected_count=expected_count, geom=geom)
         return self.read_selected_hand(rgb, expected_count=expected_count or geom["estimated_count"], geom=geom)
+
+    def detect_selected_slots(
+        self,
+        after_rgb: np.ndarray,
+        clean_geom: dict[str, Any],
+        card_count: int,
+        *,
+        baseline_rgb: np.ndarray | None = None,
+    ) -> tuple[set[int], list[float]]:
+        """Detect which hand slots are visibly raised (selected) after clicking.
+
+        Calibrated on real Scarlet Gambit hand captures: selected cards lift ~67-76px
+        above `clean_geom['top']`, filling `[top - 52 : top - 10]` with neutral cream/white
+        card paper (`0.92-0.99` ratio vs `0.00` for unselected slots, immune to background
+        character skin tones and red/orange Insignia slashes).
+        """
+        if card_count <= 0:
+            return set(), []
+        top = int(clean_geom.get("top", 0))
+        left = int(clean_geom.get("left", 0))
+        width = int(clean_geom.get("width", 0))
+        if top < 55 or width < 80:
+            return set(), []
+
+        after = normalize_to_logical_1080p(after_rgb)
+        base = normalize_to_logical_1080p(baseline_rgb) if baseline_rgb is not None else None
+        h, w = after.shape[:2]
+        y0 = max(0, top - 52)
+        y1 = min(h, max(y0 + 1, top - 10))
+        sw = width / float(card_count)
+        pad = max(10, int(round(sw * 0.14)))
+
+        def _paper_ratio(img: np.ndarray, x0: int, x1: int) -> float:
+            patch = img[y0:y1, x0:x1]
+            if patch.size == 0:
+                return 0.0
+            cmin = patch.min(axis=2)
+            cmax = patch.max(axis=2)
+            return float(((cmin > 155) & ((cmax - cmin) < 48)).mean())
+
+        selected: set[int] = set()
+        ratios: list[float] = []
+        for i in range(card_count):
+            sx0 = max(0, left + int(round(i * sw)) + pad)
+            sx1 = min(w, left + int(round((i + 1) * sw)) - pad)
+            if sx1 <= sx0:
+                ratios.append(0.0)
+                continue
+            ra = _paper_ratio(after, sx0, sx1)
+            ratios.append(round(ra, 3))
+            if base is not None:
+                rb = _paper_ratio(base, sx0, sx1)
+                patch_a = after[y0:y1, sx0:sx1]
+                patch_b = base[y0:y1, sx0:sx1]
+                mad = float(np.abs(patch_a.astype(np.int16) - patch_b.astype(np.int16)).mean()) if patch_a.size else 0.0
+                is_sel = (ra >= 0.40 and (ra - rb) >= 0.25) or (ra >= 0.85 and rb < 0.75 and mad >= 12.0)
+            else:
+                is_sel = ra >= 0.45
+            if is_sel:
+                selected.add(i)
+        return selected, ratios
+
+    def hand_still_present(self, rgb_any: np.ndarray, clean_geom: dict[str, Any]) -> bool:
+        """Verify the hand row still sits on screen before issuing repair clicks (prevents clicking into Victory/Shop)."""
+        top = int(clean_geom.get("top", 0))
+        left = int(clean_geom.get("left", 0))
+        width = int(clean_geom.get("width", 0))
+        if width < 80 or top < 100:
+            return False
+        rgb = normalize_to_logical_1080p(rgb_any)
+        h, w = rgb.shape[:2]
+        y0, y1 = max(0, top + 10), min(h, top + 115)
+        x0, x1 = max(0, left), min(w, left + width)
+        patch = rgb[y0:y1, x0:x1]
+        if patch.size == 0:
+            return False
+        cmin = patch.min(axis=2)
+        cmax = patch.max(axis=2)
+        paper_ratio = float(((cmin > 150) & ((cmax - cmin) < 55)).mean())
+        return paper_ratio >= 0.25

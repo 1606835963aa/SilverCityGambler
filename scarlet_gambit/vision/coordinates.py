@@ -84,8 +84,13 @@ BTN_FINALE_TALLY = (696, 970)
 BTN_FINALE_CONTINUE = (1224, 970)
 
 # Clear / rewards / navigation buttons
-BTN_SKIP_REWARD = (706, 989)       # Never auto-click Claim Rewards (spends Free Time)
+BTN_SKIP_REWARD = (706, 989)       # Skip button on Free Time Contention reward page
+BTN_CLAIM_REWARD = (1214, 988)     # Golden Claim Rewards button (measured center of y=960..1016)
+BTN_REWARD_MINUS = (795, 524)      # [-] decrement chest count button on reward page
+BTN_REWARD_PLUS = (1128, 524)      # [+] increment chest count button on reward page
 BTN_FIRST_CLEAR_EXIT = (705, 989)
+BTN_RECHALLENGE = (1216, 989)      # Right-side Rechallenge button on Obtained Items / First Clear screen
+BTN_MODAL_CANCEL = (706, 700)      # Fallback Cancel button on stamina refill / confirmation popups
 BTN_RETRY = (1220, 968)
 BTN_CHALLENGE = (1680, 947)
 BTN_START_STAGE = (1668, 989)

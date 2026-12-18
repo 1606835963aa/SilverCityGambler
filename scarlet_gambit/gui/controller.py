@@ -159,6 +159,10 @@ class GuiController:
             "auto_continue": False,
             "auto_progress": True,
             "enter_finale": False,
+            "click_delay_ms": 120,
+            "verify_card_selection": True,
+            "claim_rewards_mode": "off",
+            "claim_rewards_limit": 1,
             "dry_run": not self._is_admin,
             "mc_samples": 80,
             "post_play_timeout_s": 45.0,
@@ -170,6 +174,7 @@ class GuiController:
         self._runner_started_at: float | None = None
         self._runner_thread: threading.Thread | None = None
         self._runner_stop: threading.Event | None = None
+        self._active_rcfg: RunnerConfig | None = None
         self._telemetry: dict[str, Any] = self._empty_telemetry()
 
         self._logs: collections.deque[dict[str, Any]] = collections.deque(maxlen=300)
@@ -223,6 +228,10 @@ class GuiController:
             "plays_left": None,
             "discards_left": None,
             "clues": None,
+            "free_time": None,
+            "rewards_claimed": 0,
+            "claim_rewards_mode": "off",
+            "claim_rewards_limit": 1,
             "hand": [],
             "informants": [],
             "shop_offers": [],
@@ -287,6 +296,18 @@ class GuiController:
             tag = "unknown"
         elif "[nav]" in msg:
             tag = "nav"
+        elif "[verify]" in msg:
+            tag = "verify"
+            if "不一致" in msg or "未通过" in msg or "残留" in msg:
+                level = "warning"
+            elif "成功" in msg:
+                level = "success"
+        elif "[stamina]" in msg:
+            tag = "stamina"
+            if "打空目标达成" in msg or "已打空" in msg or "领满" in msg or "已完成" in msg:
+                level = "success"
+            elif "不足" in msg or "弹窗" in msg or "无响应" in msg or "拒绝" in msg:
+                level = "warning"
         elif "[progress]" in msg:
             tag = "progress"
             if "已通关" in msg or "已全部通关" in msg:
@@ -381,9 +402,29 @@ class GuiController:
                     self._config["difficulty"] = diff
             if "locale" in patch and patch["locale"] in ("auto", "zh_CN", "en_US"):
                 self._config["locale"] = patch["locale"]
-            for bkey in ("auto_shop", "auto_continue", "auto_progress", "enter_finale", "dry_run", "save_unknown_cards"):
+            for bkey in (
+                "auto_shop",
+                "auto_continue",
+                "auto_progress",
+                "enter_finale",
+                "verify_card_selection",
+                "dry_run",
+                "save_unknown_cards",
+            ):
                 if bkey in patch:
                     self._config[bkey] = bool(patch[bkey])
+            if "click_delay_ms" in patch:
+                try:
+                    self._config["click_delay_ms"] = max(0, min(600, int(patch["click_delay_ms"])))
+                except (TypeError, ValueError):
+                    pass
+            if "claim_rewards_mode" in patch and patch["claim_rewards_mode"] in ("off", "count", "drain"):
+                self._config["claim_rewards_mode"] = str(patch["claim_rewards_mode"])
+            if "claim_rewards_limit" in patch:
+                try:
+                    self._config["claim_rewards_limit"] = max(1, min(99, int(patch["claim_rewards_limit"])))
+                except (TypeError, ValueError):
+                    pass
             if "mc_samples" in patch:
                 try:
                     self._config["mc_samples"] = max(20, min(200, int(patch["mc_samples"])))
@@ -394,6 +435,21 @@ class GuiController:
                     self._config["post_play_timeout_s"] = max(10.0, min(90.0, float(patch["post_play_timeout_s"])))
                 except (TypeError, ValueError):
                     pass
+            # Hot-propagate runtime-safe settings to an active runner immediately ("修改即时生效")
+            if self._active_rcfg is not None:
+                self._active_rcfg.locale = self._config["locale"]
+                self._active_rcfg.auto_shop = self._config["auto_shop"]
+                self._active_rcfg.auto_continue = self._config["auto_continue"]
+                self._active_rcfg.auto_progress = self._config["auto_progress"]
+                self._active_rcfg.enter_finale = self._config["enter_finale"]
+                self._active_rcfg.click_delay_ms = self._config["click_delay_ms"]
+                self._active_rcfg.verify_card_selection = self._config["verify_card_selection"]
+                self._active_rcfg.claim_rewards_mode = self._config["claim_rewards_mode"]
+                self._active_rcfg.claim_rewards_limit = self._config["claim_rewards_limit"]
+                self._active_rcfg.post_play_timeout_s = self._config["post_play_timeout_s"]
+                self._active_rcfg.save_unknown_cards = self._config["save_unknown_cards"]
+                if not self._config["auto_progress"]:
+                    self._active_rcfg.difficulty = self._config["difficulty"]
             self._bump()
             return dict(self._config)
 
@@ -425,6 +481,10 @@ class GuiController:
             auto_continue=cfg_dict["auto_continue"],
             auto_progress=cfg_dict["auto_progress"],
             enter_finale=cfg_dict["enter_finale"],
+            click_delay_ms=cfg_dict["click_delay_ms"],
+            verify_card_selection=cfg_dict["verify_card_selection"],
+            claim_rewards_mode=cfg_dict["claim_rewards_mode"],
+            claim_rewards_limit=cfg_dict["claim_rewards_limit"],
             post_play_timeout_s=cfg_dict["post_play_timeout_s"],
             mc_samples=cfg_dict["mc_samples"],
             pending_dir=self.pending_dir,
@@ -434,6 +494,7 @@ class GuiController:
 
         with self._lock:
             self._runner_stop = stop_ev
+            self._active_rcfg = rcfg
             self._runner_error = ""
             self._runner_started_at = time.time()
             self._last_focus_paused_logged = False
@@ -486,6 +547,7 @@ class GuiController:
                         self._runner_status = "idle"
                     self._runner_thread = None
                     self._runner_stop = None
+                    self._active_rcfg = None
                     self._bump()
             self._append_log("info", "runner", "挂机循环已停止")
 

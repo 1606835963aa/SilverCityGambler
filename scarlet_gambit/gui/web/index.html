@@ -225,6 +225,37 @@
                 </div>
               </div>
 
+              <div class="config-grid-2">
+                <div class="field-group">
+                  <label class="field-label" for="cfg-click-delay" data-i18n="cfg_click_delay">选牌延时 (ms)</label>
+                  <input class="input tabular" id="cfg-click-delay" type="number" min="0" max="600" step="20" value="120" />
+                </div>
+                <div class="field-group">
+                  <label class="field-label" for="cfg-claim-mode" data-i18n="cfg_claim_mode">体力消耗领奖</label>
+                  <select class="select" id="cfg-claim-mode">
+                    <option value="off" data-i18n="opt_claim_off">关闭（永不花体力）</option>
+                    <option value="count" data-i18n="opt_claim_count">按次领取奖励</option>
+                    <option value="drain" data-i18n="opt_claim_drain">打到空（&lt;5 停机）</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="stamina-subpanel" id="cfg-claim-subrow" style="display:none;">
+                <div class="stamina-limit-row" id="cfg-claim-limit-wrap" style="display:none;">
+                  <label class="field-label" for="cfg-claim-limit" data-i18n="cfg_claim_limit">领取轮数上限</label>
+                  <input class="input tabular" id="cfg-claim-limit" type="number" min="1" max="99" step="1" value="1" style="width:96px;" />
+                </div>
+                <div class="stamina-hint" id="cfg-claim-hint"></div>
+              </div>
+
+              <div class="toggle-row">
+                <div class="toggle-text">
+                  <div class="toggle-title" data-i18n="cfg_verify_selection">选牌视觉校验与自动补点</div>
+                  <div class="toggle-desc" data-i18n="cfg_verify_selection_desc">选完牌自动核对弹起状态，漏点补点、误选取消，多次失败则重置选区绝不错牌</div>
+                </div>
+                <label class="switch"><input type="checkbox" id="cfg-verify-selection" checked /><span class="switch-track"></span></label>
+              </div>
+
               <div class="toggle-row">
                 <div class="toggle-text">
                   <div class="toggle-title" data-i18n="cfg_auto_progress">自动顺序推关（I → VIII）</div>
@@ -244,7 +275,7 @@
               <div class="toggle-row">
                 <div class="toggle-text">
                   <div class="toggle-title" data-i18n="cfg_auto_continue">自动续局与重开</div>
-                  <div class="toggle-desc" data-i18n="cfg_auto_continue_desc">通关结算或失败后自动开始下一局（永不消耗免费时间领奖）</div>
+                  <div class="toggle-desc" data-i18n="cfg_auto_continue_desc">通关结算或失败后自动开始下一局（是否耗体力由上方领奖模式决定）</div>
                 </div>
                 <label class="switch"><input type="checkbox" id="cfg-auto-continue" /><span class="switch-track"></span></label>
               </div>

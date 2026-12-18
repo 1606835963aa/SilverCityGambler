@@ -676,6 +676,892 @@ class TestRunnerVisionDataSeam(unittest.TestCase):
         self.assertEqual(len(bot_shop.informants), 2)
         self.assertTrue(bot_shop.informants[0].fated)
 
+    def test_visual_card_selection_verify_repair_and_reset(self) -> None:
+        """Issue #1 root fix: verify raised cards visually, repair missed/extra picks, reset on persistent failure."""
+        import numpy as np
+        from scarlet_gambit.vision.cards_vision import CardVisionResult, HandVisionReader
+
+        clean_geom = {"layout": "clean", "top": 808, "bottom": 960, "left": 526, "right": 1412, "width": 886, "height": 152, "estimated_count": 8}
+
+        def make_hand_frame(raised_slots: set[int]) -> np.ndarray:
+            frame = np.full((1080, 1920, 3), (38, 22, 24), dtype=np.uint8)
+            # Simulate warm rosy skin behind slot 5 above clean_top (must NOT fool neutral-paper check!)
+            frame[750:804, 1080:1190] = (232, 182, 166)
+            sw = clean_geom["width"] / 8.0
+            for i in range(8):
+                x0 = clean_geom["left"] + int(round(i * sw)) + 4
+                x1 = clean_geom["left"] + int(round((i + 1) * sw)) - 4
+                y_top = clean_geom["top"] - 70 if i in raised_slots else clean_geom["top"]
+                frame[y_top : y_top + 152, x0:x1] = (238, 236, 232)
+            return frame
+
+        # 1. Pure HandVisionReader.detect_selected_slots accuracy (immune to rosy skin behind slot 5)
+        hr = HandVisionReader()
+        base_frame = make_hand_frame(set())
+        raised_frame = make_hand_frame({0, 1, 2, 3, 4})
+        detected, ratios = hr.detect_selected_slots(raised_frame, clean_geom, 8, baseline_rgb=base_frame)
+        self.assertEqual(detected, {0, 1, 2, 3, 4})
+        self.assertGreater(ratios[0], 0.90)
+        self.assertLess(ratios[5], 0.10)  # Rosy skin behind unselected slot 5 rejected!
+
+        # Helper stub HandReader returning deterministic Full House hand (A, A, A, K, K, 5, 4, 2)
+        class StubHandReader(HandVisionReader):
+            def __init__(self, layout: str = "clean"):
+                self._layout = layout
+
+            def detect_hand_geometry(self, rgb_any: np.ndarray):
+                return dict(clean_geom, layout=self._layout)
+
+            def read_hand(self, rgb_any: np.ndarray, expected_count: int | None = None):
+                ranks = ["A", "A", "A", "K", "K", "5", "4", "2"]
+                suits = ["moon", "rose", "snowflake", "moon", "feather", "rose", "feather", "snowflake"]
+                sw = clean_geom["width"] / 8.0
+                cards = [
+                    CardVisionResult(
+                        slot=i,
+                        rank=ranks[i],
+                        suit=suits[i],
+                        center_x=clean_geom["left"] + int(round((i + 0.5) * sw)),
+                        center_y=clean_geom["top"] + 76,
+                        rank_distance=10.0,
+                        rank_margin=50.0,
+                        suit_votes=100,
+                    )
+                    for i in range(8)
+                ]
+                return cards, {"layout": self._layout, "card_count": 8, "geom": dict(clean_geom)}
+
+        class VerifiableFrameSource:
+            def __init__(self, obs_list: list[FrameObservation], verify_frames: list[np.ndarray]):
+                self._obs = list(obs_list)
+                self._verify = list(verify_frames)
+
+            def capture(self, lang: str) -> FrameObservation:
+                return self._obs.pop(0)
+
+            def capture_rgb(self) -> np.ndarray:
+                return self._verify.pop(0) if len(self._verify) > 1 else self._verify[0]
+
+            def close(self) -> None:
+                pass
+
+        in_game_ocr = [
+            {"text": "回合 1/8", "words": []},
+            {"text": "我方：0", "words": []},
+            {"text": "对方：500", "words": []},
+            {"text": "出牌(4)", "words": [{"text": "出牌", "x": 1192, "y": 681, "w": 70, "h": 24}]},
+            {"text": "弃牌(4)", "words": [{"text": "弃牌", "x": 657, "y": 681, "w": 70, "h": 24}]},
+            {"text": "重置", "words": [{"text": "重置", "x": 310, "y": 805, "w": 45, "h": 22}]},
+        ]
+
+        # 2. Repair missed 2 cards + extra 1 card (simulates Full House reduced to 1 pair + stray card!)
+        sink_fix = FakeInputSink()
+        src_fix = VerifiableFrameSource(
+            [FrameObservation(frame_rgb=base_frame, ocr_lines=in_game_ocr)],
+            verify_frames=[
+                make_hand_frame({0, 3, 4, 6}),  # Missed slots 1 & 2, accidentally clicked slot 6!
+                make_hand_frame({0, 1, 2, 3, 4}),  # After repair: exact Full House selected!
+            ],
+        )
+        bot_fix = ScarletGambitAssistant(
+            RunnerConfig(click_delay_ms=100, verify_card_selection=True, max_selection_retries=3, save_unknown_cards=False),
+            src_fix,
+            sink_fix,
+            card_db=self.db,
+            rules=self.rules,
+            locales=self.locales,
+            hand_reader=StubHandReader("clean"),
+            logger=lambda _: None,
+        )
+        self.assertEqual(bot_fix.step_once(), "in_game_play")
+        reasons = [a.reason for a in sink_fix.actions if a.kind == "click"]
+        self.assertIn("repair_select_card_1", reasons)
+        self.assertIn("repair_select_card_2", reasons)
+        self.assertIn("repair_deselect_card_6", reasons)
+        self.assertEqual(reasons[-1], "confirm_play")
+        self.assertEqual(bot_fix._round_plays_left, 3)
+
+        # 3. Persistent mismatch after max retries -> REFUSE to play broken hand, click Reset instead!
+        sink_rst = FakeInputSink()
+        src_rst = VerifiableFrameSource(
+            [FrameObservation(frame_rgb=base_frame, ocr_lines=in_game_ocr)],
+            verify_frames=[make_hand_frame({0, 3, 4})],  # Stuck missing slots 1 & 2 forever
+        )
+        bot_rst = ScarletGambitAssistant(
+            RunnerConfig(click_delay_ms=60, verify_card_selection=True, max_selection_retries=2, save_unknown_cards=False),
+            src_rst,
+            sink_rst,
+            card_db=self.db,
+            rules=self.rules,
+            locales=self.locales,
+            hand_reader=StubHandReader("clean"),
+            logger=lambda _: None,
+        )
+        self.assertEqual(bot_rst.step_once(), "in_game_select_reset")
+        reasons_rst = [a.reason for a in sink_rst.actions if a.kind == "click"]
+        self.assertNotIn("confirm_play", reasons_rst)
+        self.assertEqual(reasons_rst[-1], "reset_failed_selection")
+        self.assertEqual(bot_rst._round_plays_left, 4)  # Did NOT burn play!
+
+        # 4. Dry-run skips live pixel re-verification (never loops on unchanged frame)
+        sink_dry = FakeInputSink()
+        src_dry = VerifiableFrameSource(
+            [FrameObservation(frame_rgb=base_frame, ocr_lines=in_game_ocr)],
+            verify_frames=[base_frame],
+        )
+        bot_dry = ScarletGambitAssistant(
+            RunnerConfig(dry_run=True, verify_card_selection=True, save_unknown_cards=False),
+            src_dry,
+            sink_dry,
+            card_db=self.db,
+            rules=self.rules,
+            locales=self.locales,
+            hand_reader=StubHandReader("clean"),
+            logger=lambda _: None,
+        )
+        self.assertEqual(bot_dry.step_once(), "in_game_play")
+        self.assertNotIn("reset_failed_selection", [a.reason for a in sink_dry.actions])
+
+        # 5. Stuck selected hand for 2 consecutive ticks auto-clicks Reset
+        sink_stuck = FakeInputSink()
+        bot_stuck = ScarletGambitAssistant(
+            RunnerConfig(save_unknown_cards=False),
+            ScriptedFrameSource([
+                FrameObservation(frame_rgb=raised_frame, ocr_lines=in_game_ocr),
+                FrameObservation(frame_rgb=raised_frame, ocr_lines=in_game_ocr),
+            ]),
+            sink_stuck,
+            card_db=self.db,
+            rules=self.rules,
+            locales=self.locales,
+            hand_reader=StubHandReader("selected"),
+            logger=lambda _: None,
+        )
+        self.assertEqual(bot_stuck.step_once(), "waiting_clean_hand")
+        self.assertEqual(bot_stuck.step_once(), "in_game_reset_hand")
+        self.assertEqual([a.reason for a in sink_stuck.actions if a.kind == "click"], ["reset_stuck_selection"])
+
+    def test_optional_free_time_claim_count_drain_and_refill_guard(self) -> None:
+        """Issue #1 part 2: default off; count limit; drain with [-] adjustment; ironclad anti-crystal popup guard."""
+        from scarlet_gambit.runner.state_machine import parse_free_time, parse_reward_claim_info
+
+        # 1. Exact parser checks (including ticket-icon OCR noise '消耗：030' / '消耗：830')
+        reward_ocr_full = [
+            {"text": "（0，孬279/300+", "words": []},
+            {"text": "获得道具", "words": []},
+            {"text": "6/6", "words": []},
+            {"text": "有竟秘奖励需要耗费空闲行程领取，可能获得", "words": []},
+            {"text": "消耗：030", "words": []},
+            {"text": "领取奖励", "words": [{"text": "领取奖励", "x": 1150, "y": 958, "w": 120, "h": 28}]},
+            {"text": "跳过", "words": [{"text": "跳过", "x": 670, "y": 975, "w": 70, "h": 28}]},
+        ]
+        self.assertEqual(parse_free_time(reward_ocr_full), (279, 300))
+        info = parse_reward_claim_info(reward_ocr_full)
+        self.assertEqual(info["selected_chests"], 6)
+        self.assertEqual(info["cost"], 30)
+        self.assertEqual(info["free_time"], 279)
+
+        # Even if icon OCRs as '8' -> '消耗：830', chest ratio 6/6 overrides reliably to 30!
+        noisy = [dict(x, text="消耗：830") if "消耗" in x["text"] else x for x in reward_ocr_full]
+        self.assertEqual(parse_reward_claim_info(noisy)["cost"], 30)
+
+        obtained_rechallenge_ocr = [
+            {"text": "249/300+", "words": []},
+            {"text": "竞秘成功", "words": []},
+            {"text": "获得道具", "words": []},
+            {"text": "退出", "words": [{"text": "退出", "x": 670, "y": 975, "w": 70, "h": 28}]},
+            {"text": "重新挑战", "words": [{"text": "重新挑战", "x": 1160, "y": 975, "w": 110, "h": 28}]},
+        ]
+
+        # 2. Default mode ('off') ALWAYS skips, NEVER claims!
+        sink_off = FakeInputSink()
+        bot_off = ScarletGambitAssistant(
+            RunnerConfig(save_unknown_cards=False),
+            ScriptedFrameSource([FrameObservation(frame_rgb=None, ocr_lines=reward_ocr_full)]),
+            sink_off,
+            card_db=self.db,
+            rules=self.rules,
+            locales=self.locales,
+            logger=lambda _: None,
+        )
+        self.assertEqual(bot_off.cfg.claim_rewards_mode, "off")
+        self.assertEqual(bot_off.step_once(), "clear_rewards_skip")
+        self.assertEqual(bot_off._rewards_claimed_runs, 0)
+
+        # 3. Mode 'count' (limit=1): claims once, then exits & stops cleanly on Obtained Items screen
+        sink_cnt = FakeInputSink()
+        bot_cnt = ScarletGambitAssistant(
+            RunnerConfig(claim_rewards_mode="count", claim_rewards_limit=1, auto_progress=False, auto_continue=False, save_unknown_cards=False),
+            ScriptedFrameSource([
+                FrameObservation(frame_rgb=None, ocr_lines=reward_ocr_full),
+                FrameObservation(frame_rgb=None, ocr_lines=obtained_rechallenge_ocr),
+            ]),
+            sink_cnt,
+            card_db=self.db,
+            rules=self.rules,
+            locales=self.locales,
+            logger=lambda _: None,
+        )
+        self.assertEqual(bot_cnt.step_once(), "clear_rewards_claim")
+        self.assertEqual(bot_cnt._rewards_claimed_runs, 1)
+        self.assertEqual(bot_cnt.step_once(), "stopped_rewards_done")
+        self.assertEqual([a.reason for a in sink_cnt.actions if a.kind == "click"], ["clear_rewards_claim", "first_clear_exit"])
+
+        # 4. Mode 'drain': partial stamina (15 < 30) clicks [-] until batch fits (3/6 = 15), claims, then stops at <5
+        reward_partial_30 = [
+            {"text": "15/300+", "words": []},
+            {"text": "6/6", "words": []},
+            {"text": "有竞秘奖励需要耗费空闲行程领取", "words": []},
+            {"text": "消耗：030", "words": []},
+            {"text": "领取奖励", "words": [{"text": "领取奖励", "x": 1150, "y": 958, "w": 120, "h": 28}]},
+            {"text": "跳过", "words": [{"text": "跳过", "x": 670, "y": 975, "w": 70, "h": 28}]},
+        ]
+        reward_partial_15 = [
+            {"text": "15/300+", "words": []},
+            {"text": "3/6", "words": []},
+            {"text": "有竞秘奖励需要耗费空闲行程领取", "words": []},
+            {"text": "消耗：015", "words": []},
+            {"text": "领取奖励", "words": [{"text": "领取奖励", "x": 1150, "y": 958, "w": 120, "h": 28}]},
+            {"text": "跳过", "words": [{"text": "跳过", "x": 670, "y": 975, "w": 70, "h": 28}]},
+        ]
+        obtained_empty = [
+            {"text": "0/300+", "words": []},
+            {"text": "竞秘成功", "words": []},
+            {"text": "获得道具", "words": []},
+            {"text": "退出", "words": [{"text": "退出", "x": 670, "y": 975, "w": 70, "h": 28}]},
+            {"text": "重新挑战", "words": [{"text": "重新挑战", "x": 1160, "y": 975, "w": 110, "h": 28}]},
+        ]
+        sink_dr = FakeInputSink()
+        bot_dr = ScarletGambitAssistant(
+            RunnerConfig(claim_rewards_mode="drain", auto_progress=False, auto_continue=False, save_unknown_cards=False),
+            ScriptedFrameSource([
+                FrameObservation(frame_rgb=None, ocr_lines=reward_partial_30),
+                FrameObservation(frame_rgb=None, ocr_lines=reward_partial_15),
+                FrameObservation(frame_rgb=None, ocr_lines=obtained_empty),
+            ]),
+            sink_dr,
+            card_db=self.db,
+            rules=self.rules,
+            locales=self.locales,
+            logger=lambda _: None,
+        )
+        self.assertEqual(bot_dr.step_once(), "clear_rewards_adjust_minus")
+        self.assertEqual(bot_dr.step_once(), "clear_rewards_claim")
+        self.assertEqual(bot_dr.step_once(), "stopped_stamina_empty")
+        self.assertEqual(
+            [a.reason for a in sink_dr.actions if a.kind == "click"],
+            ["clear_rewards_minus", "clear_rewards_claim", "first_clear_exit"],
+        )
+
+        # 5. Ironclad anti-crystal guard: stamina refill popup NEVER clicks Confirm, always Cancels & stops claiming
+        refill_popup_ocr = [
+            {"text": "空闲行程不足", "words": []},
+            {"text": "是否消耗反应堆结晶补充空闲行程？", "words": []},
+            {"text": "取消", "words": [{"text": "取消", "x": 680, "y": 720, "w": 80, "h": 30}]},
+            {"text": "确定", "words": [{"text": "确定", "x": 1160, "y": 720, "w": 80, "h": 30}]},
+        ]
+        self.assertEqual(classify_screen_state(refill_popup_ocr, self.locale_list), "stamina_popup")
+        sink_pop = FakeInputSink()
+        bot_pop = ScarletGambitAssistant(
+            RunnerConfig(claim_rewards_mode="drain", save_unknown_cards=False),
+            ScriptedFrameSource([
+                FrameObservation(frame_rgb=None, ocr_lines=refill_popup_ocr),
+                FrameObservation(frame_rgb=None, ocr_lines=reward_ocr_full),
+            ]),
+            sink_pop,
+            card_db=self.db,
+            rules=self.rules,
+            locales=self.locales,
+            logger=lambda _: None,
+        )
+        self.assertEqual(bot_pop.step_once(), "stamina_popup_cancel")
+        self.assertTrue(bot_pop._stamina_exhausted)
+        # Once exhausted, subsequent clear_rewards MUST skip instead of claiming again!
+        self.assertEqual(bot_pop.step_once(), "clear_rewards_skip")
+        self.assertEqual([a.reason for a in sink_pop.actions if a.kind == "click"], ["stamina_popup_cancel", "clear_rewards_skip"])
+
+    def test_dry_run_hint_mode_never_stacks_unbought_shop_items(self) -> None:
+        """Regression guard for dry-run hint mode bug:
+        1. Sitting in shop for 6 consecutive ticks while bot recommends buying a Lager / Informant
+           MUST NOT speculatively increment hand_levels, informants, rerolls, or exit shop.
+        2. Once the human ACTUALLY buys slot 0 (slot flips to '暂无道具' + clues drop 12 -> 9),
+           the upgrade is committed EXACTLY ONCE and stays stable across subsequent ticks.
+        3. Live mode also defers committing buys until the next frame confirms the slot is sold out.
+        """
+        shop_unsold = [
+            {"text": "桌边服务", "words": []},
+            {"text": "知情者 0/5", "words": []},
+            {"text": "12", "words": [{"text": "12", "x": 380, "y": 55, "w": 30, "h": 24}]},
+            {"text": "琥珀拉格", "words": [{"text": "琥珀拉格", "x": 620, "y": 310, "w": 110, "h": 26}]},
+            {"text": "成对+15传闻 +2可信度", "words": [{"text": "成对+15传闻", "x": 620, "y": 360, "w": 160, "h": 22}]},
+            {"text": "购买 3", "words": [{"text": "购买", "x": 790, "y": 465, "w": 80, "h": 24}]},
+            {"text": "下一回合", "words": [{"text": "下一回合", "x": 1160, "y": 960, "w": 90, "h": 24}]},
+        ]
+        shop_bought = [
+            {"text": "桌边服务", "words": []},
+            {"text": "知情者 0/5", "words": []},
+            {"text": "9", "words": [{"text": "9", "x": 380, "y": 55, "w": 22, "h": 24}]},
+            {"text": "暂无道具", "words": [{"text": "暂无道具", "x": 620, "y": 360, "w": 110, "h": 26}]},
+            {"text": "下一回合", "words": [{"text": "下一回合", "x": 1160, "y": 960, "w": 90, "h": 24}]},
+        ]
+
+        # 1. Dry-run: 6 ticks staring at unbought Golden Lager -> level stays 1! Then human buys -> level becomes 2 ONCE!
+        sink_dry = FakeInputSink()
+        bot_dry = ScarletGambitAssistant(
+            RunnerConfig(dry_run=True, auto_shop=True, save_unknown_cards=False),
+            ScriptedFrameSource([
+                FrameObservation(frame_rgb=None, ocr_lines=shop_unsold),
+                FrameObservation(frame_rgb=None, ocr_lines=shop_unsold),
+                FrameObservation(frame_rgb=None, ocr_lines=shop_unsold),
+                FrameObservation(frame_rgb=None, ocr_lines=shop_unsold),
+                FrameObservation(frame_rgb=None, ocr_lines=shop_unsold),
+                FrameObservation(frame_rgb=None, ocr_lines=shop_unsold),
+                FrameObservation(frame_rgb=None, ocr_lines=shop_bought),
+                FrameObservation(frame_rgb=None, ocr_lines=shop_bought),
+            ]),
+            sink_dry,
+            card_db=self.db,
+            rules=self.rules,
+            locales=self.locales,
+            logger=lambda _: None,
+        )
+        for _ in range(6):
+            out = bot_dry.step_once()
+            self.assertEqual(out, "shop_buy")
+            self.assertEqual(bot_dry.hand_levels["one_pair"], 1)  # NEVER stacks while unbought!
+            self.assertEqual(bot_dry.lagers_used, 0)
+            self.assertTrue(bot_dry._in_shop)
+
+        # Now human clicks buy -> slot 0 becomes '暂无道具' and clues drop 12 -> 9
+        bot_dry.step_once()
+        self.assertEqual(bot_dry.hand_levels["one_pair"], 2)  # Committed EXACTLY ONCE!
+        self.assertEqual(bot_dry.lagers_used, 1)
+        # Subsequent tick with same sold-out shop must NOT double-commit
+        bot_dry.step_once()
+        self.assertEqual(bot_dry.hand_levels["one_pair"], 2)
+        self.assertEqual(bot_dry.lagers_used, 1)
+
+        # 2. Live mode deferred buy verification: dropped buy click (slot stays unsold) does NOT stack hand_levels!
+        sink_live = FakeInputSink()
+        bot_live = ScarletGambitAssistant(
+            RunnerConfig(dry_run=False, auto_shop=True, save_unknown_cards=False),
+            ScriptedFrameSource([
+                FrameObservation(frame_rgb=None, ocr_lines=shop_unsold),
+                FrameObservation(frame_rgb=None, ocr_lines=shop_unsold),  # Buy click missed!
+                FrameObservation(frame_rgb=None, ocr_lines=shop_bought),  # Second buy click landed!
+            ]),
+            sink_live,
+            card_db=self.db,
+            rules=self.rules,
+            locales=self.locales,
+            logger=lambda _: None,
+        )
+        self.assertEqual(bot_live.step_once(), "shop_buy")
+        self.assertEqual(bot_live.hand_levels["one_pair"], 1)  # Deferred until verified!
+        self.assertEqual(bot_live.step_once(), "shop_buy")
+        self.assertEqual(bot_live.hand_levels["one_pair"], 1)  # Missed click NOT committed!
+        bot_live.step_once()
+        self.assertEqual(bot_live.hand_levels["one_pair"], 2)  # Confirmed sold-out -> committed ONCE!
+
+    def test_code_review_critical_and_major_regression_guards(self) -> None:
+        """Guards every Critical (C1-C7) and Major (M2-M8) bug caught by independent code review."""
+        import numpy as np
+        from scarlet_gambit.engine.models import OwnedInformant
+        from scarlet_gambit.runner.state_machine import parse_free_time, parse_reward_claim_info
+        from scarlet_gambit.vision.cards_vision import CardVisionResult, HandVisionReader
+
+        hr = HandVisionReader()
+
+        # C1: Bright Play button at y=665..720 + single raised card + non-adjacent raised cards MUST yield layout="selected"
+        def make_realistic_frame(raised: set[int], light_bg_slot: int | None = None) -> np.ndarray:
+            frame = np.full((1080, 1920, 3), (38, 22, 24), dtype=np.uint8)
+            # Draw bright cream Play button right above hand (y=665..720, x=1071..1380)
+            frame[665:720, 1071:1380] = (232, 224, 194)
+            left, top, width = 526, 805, 886
+            sw = width / 8.0
+            if light_bg_slot is not None:
+                lx0 = left + int(round(light_bg_slot * sw)) + 8
+                lx1 = left + int(round((light_bg_slot + 1) * sw)) - 8
+                frame[top - 52 : top - 8, lx0:lx1] = (210, 210, 210)
+            for i in range(8):
+                x0 = left + int(round(i * sw)) + 4
+                x1 = left + int(round((i + 1) * sw)) - 4
+                yt = top - 70 if i in raised else top
+                frame[yt : yt + 172, x0:x1] = (238, 236, 232)
+            return frame
+
+        g_clean = hr.detect_hand_geometry(make_realistic_frame(set()))
+        self.assertIsNotNone(g_clean)
+        self.assertEqual(g_clean["layout"], "clean")
+
+        g_one = hr.detect_hand_geometry(make_realistic_frame({2}))
+        self.assertIsNotNone(g_one)
+        self.assertEqual(g_one["layout"], "selected")
+
+        g_nonadj = hr.detect_hand_geometry(make_realistic_frame({0, 1, 3, 4}))
+        self.assertIsNotNone(g_nonadj)
+        self.assertEqual(g_nonadj["layout"], "selected")
+        _, meta_sel = hr.read_hand(make_realistic_frame({0, 1, 3, 4}))
+        self.assertEqual(meta_sel.get("layout"), "selected")
+
+        # M4: Neutral-bright opponent outfit behind slot 6 (identical in baseline & after) must NOT false-positive!
+        base_light = make_realistic_frame(set(), light_bg_slot=6)
+        after_light = make_realistic_frame({0, 1}, light_bg_slot=6)
+        sel_slots, _ = hr.detect_selected_slots(after_light, g_clean, 8, baseline_rgb=base_light)
+        self.assertEqual(sel_slots, {0, 1})
+
+        # C4 + C5: Repair loop deselects extra BEFORE missing; after_rgb=None fails closed (never confirms play!)
+        class StubHR(HandVisionReader):
+            def detect_hand_geometry(self, rgb_any: np.ndarray):
+                return dict(g_clean)
+
+            def read_hand(self, rgb_any: np.ndarray, expected_count: int | None = None):
+                ranks = ["A", "A", "A", "K", "K", "5", "4", "2"]
+                suits = ["moon", "rose", "snowflake", "moon", "feather", "rose", "feather", "snowflake"]
+                sw = g_clean["width"] / 8.0
+                cards = [
+                    CardVisionResult(i, ranks[i], suits[i], g_clean["left"] + int(round((i + 0.5) * sw)), 885, 10.0, 50.0, 100)
+                    for i in range(8)
+                ]
+                return cards, {"layout": "clean", "card_count": 8, "geom": dict(g_clean)}
+
+        in_game_500 = [
+            {"text": "回合 1/8", "words": []},
+            {"text": "我方：0", "words": []},
+            {"text": "对方：500", "words": []},
+            {"text": "出牌(4)", "words": [{"text": "出牌", "x": 1192, "y": 681, "w": 70, "h": 24}]},
+            {"text": "弃牌(4)", "words": [{"text": "弃牌", "x": 657, "y": 681, "w": 70, "h": 24}]},
+        ]
+
+        class VerifySeqSource:
+            def __init__(self, obs: FrameObservation, frames: list[np.ndarray | None]):
+                self._obs = obs
+                self._frames = list(frames)
+
+            def capture(self, lang: str) -> FrameObservation:
+                return self._obs
+
+            def capture_rgb(self) -> np.ndarray | None:
+                return self._frames.pop(0) if self._frames else None
+
+            def close(self) -> None:
+                pass
+
+        # C4: 5-card cap full with wrong slot 5 instead of 4 -> MUST deselect 5 BEFORE selecting 4!
+        sink_ord = FakeInputSink()
+        bot_ord = ScarletGambitAssistant(
+            RunnerConfig(click_delay_ms=20, verify_card_selection=True, save_unknown_cards=False),
+            VerifySeqSource(
+                FrameObservation(frame_rgb=make_realistic_frame(set()), ocr_lines=in_game_500),
+                [make_realistic_frame({0, 1, 2, 3, 5}), make_realistic_frame({0, 1, 2, 3, 4})],
+            ),
+            sink_ord,
+            card_db=self.db,
+            rules=self.rules,
+            locales=self.locales,
+            hand_reader=StubHR(),
+            logger=lambda _: None,
+        )
+        self.assertEqual(bot_ord.step_once(), "in_game_play")
+        click_reasons = [a.reason for a in sink_ord.actions if a.kind == "click"]
+        self.assertLess(click_reasons.index("repair_deselect_card_5"), click_reasons.index("repair_select_card_4"))
+
+        # C5: capture_rgb returning None fails closed (no confirm_play!)
+        sink_none = FakeInputSink()
+        bot_none = ScarletGambitAssistant(
+            RunnerConfig(click_delay_ms=0, verify_card_selection=True, save_unknown_cards=False),
+            VerifySeqSource(FrameObservation(frame_rgb=make_realistic_frame(set()), ocr_lines=in_game_500), [None]),
+            sink_none,
+            card_db=self.db,
+            rules=self.rules,
+            locales=self.locales,
+            hand_reader=StubHR(),
+            logger=lambda _: None,
+        )
+        self.assertEqual(bot_none.step_once(), "waiting_clean_hand")
+        self.assertNotIn("confirm_play", [a.reason for a in sink_none.actions])
+
+        # C2: ft < cost after 12 [-] attempts MUST skip (never claim!), and missing ft/cost fails closed after wait
+        rew_low = [
+            {"text": "15/300+", "words": []},
+            {"text": "6/6", "words": []},
+            {"text": "有竞秘奖励需要耗费空闲行程领取", "words": []},
+            {"text": "消耗：030", "words": []},
+            {"text": "领取奖励", "words": [{"text": "领取奖励", "x": 1150, "y": 975, "w": 120, "h": 28}]},
+            {"text": "跳过", "words": [{"text": "跳过", "x": 670, "y": 975, "w": 70, "h": 28}]},
+        ]
+        sink_c2 = FakeInputSink()
+        bot_c2 = ScarletGambitAssistant(
+            RunnerConfig(claim_rewards_mode="drain", save_unknown_cards=False),
+            ScriptedFrameSource([FrameObservation(frame_rgb=None, ocr_lines=rew_low)]),
+            sink_c2,
+            card_db=self.db,
+            rules=self.rules,
+            locales=self.locales,
+            logger=lambda _: None,
+        )
+        bot_c2._reward_adjust_clicks = 12
+        self.assertEqual(bot_c2.step_once(), "clear_rewards_skip_empty")
+        self.assertEqual(bot_c2._rewards_claimed_runs, 0)
+
+        rew_unreadable = [
+            {"text": "有竞秘奖励需要耗费空闲行程领取", "words": []},
+            {"text": "领取奖励", "words": [{"text": "领取奖励", "x": 1150, "y": 975, "w": 120, "h": 28}]},
+            {"text": "跳过", "words": [{"text": "跳过", "x": 670, "y": 975, "w": 70, "h": 28}]},
+        ]
+        sink_unr = FakeInputSink()
+        bot_unr = ScarletGambitAssistant(
+            RunnerConfig(claim_rewards_mode="drain", save_unknown_cards=False),
+            ScriptedFrameSource([FrameObservation(frame_rgb=None, ocr_lines=rew_unreadable)] * 3),
+            sink_unr,
+            card_db=self.db,
+            rules=self.rules,
+            locales=self.locales,
+            logger=lambda _: None,
+        )
+        self.assertEqual(bot_unr.step_once(), "clear_rewards_wait_ocr")
+        self.assertEqual(bot_unr.step_once(), "clear_rewards_wait_ocr")
+        self.assertEqual(bot_unr.step_once(), "clear_rewards_skip_unreadable")
+        self.assertEqual(bot_unr._rewards_claimed_runs, 0)
+
+        # C3: Expanded wording ('空闲行程补充') + generic Cancel+Confirm dialog NEVER classify as modal_confirm!
+        generic_dual = [
+            {"text": "确认消耗道具继续操作？", "words": []},
+            {"text": "取消", "words": [{"text": "取消", "x": 680, "y": 900, "w": 80, "h": 30}]},
+            {"text": "确定", "words": [{"text": "确定", "x": 1160, "y": 900, "w": 80, "h": 30}]},
+        ]
+        self.assertEqual(classify_screen_state(generic_dual, self.locale_list), "stamina_popup")
+        self.assertEqual(classify_screen_state([{"text": "空闲行程补充", "words": []}], self.locale_list), "stamina_popup")
+        # Rollback claim count & cap popup retries
+        sink_c3 = FakeInputSink()
+        bot_c3 = ScarletGambitAssistant(
+            RunnerConfig(claim_rewards_mode="count", claim_rewards_limit=2, save_unknown_cards=False),
+            ScriptedFrameSource([FrameObservation(frame_rgb=None, ocr_lines=generic_dual)] * 4),
+            sink_c3,
+            card_db=self.db,
+            rules=self.rules,
+            locales=self.locales,
+            logger=lambda _: None,
+        )
+        bot_c3._claimed_this_settlement = True
+        bot_c3._rewards_claimed_runs = 1
+        self.assertEqual(bot_c3.step_once(), "stamina_popup_cancel")
+        self.assertEqual(bot_c3._rewards_claimed_runs, 0)  # Rolled back!
+        self.assertEqual(bot_c3.step_once(), "stamina_popup_cancel")
+        self.assertEqual(bot_c3.step_once(), "stamina_popup_cancel")
+        self.assertEqual(bot_c3.step_once(), "stopped_stamina_empty")  # Retry cap stops cleanly!
+
+        # C7: Single-frame OCR drop '回合 1/12' mid-run with informants owned MUST NOT wipe informants/hand_levels!
+        sink_c7 = FakeInputSink()
+        bot_c7 = ScarletGambitAssistant(
+            RunnerConfig(save_unknown_cards=False),
+            ScriptedFrameSource([
+                FrameObservation(
+                    frame_rgb=None,
+                    ocr_lines=[
+                        {"text": "回合 1/12", "words": []},
+                        {"text": "知情者 2/5", "words": []},
+                        {"text": "对方：15000", "words": []},
+                        {"text": "出牌(4)", "words": []},
+                        {"text": "弃牌(3)", "words": []},
+                    ],
+                )
+            ]),
+            sink_c7,
+            card_db=self.db,
+            rules=self.rules,
+            locales=self.locales,
+            logger=lambda _: None,
+        )
+        bot_c7.current_round = 11
+        bot_c7.informants = [OwnedInformant("inf_bandit"), OwnedInformant("inf_radiation")]
+        bot_c7.hand_levels["one_pair"] = 5
+        bot_c7.step_once()
+        self.assertEqual(len(bot_c7.informants), 2)
+        self.assertEqual(bot_c7.hand_levels["one_pair"], 5)
+
+        # M2 + M3: count mode stops cleanly at free_time < 5 even if OCR drops X/300 on Obtained Items after 30-30=0!
+        rew_exact_30 = [
+            {"text": "030/300+", "words": []},
+            {"text": "6/6", "words": []},
+            {"text": "有竞秘奖励需要耗费空闲行程领取", "words": []},
+            {"text": "Cost 30", "words": []},
+            {"text": "领取奖励", "words": [{"text": "领取奖励", "x": 1150, "y": 975, "w": 120, "h": 28}]},
+            {"text": "跳过", "words": [{"text": "跳过", "x": 670, "y": 975, "w": 70, "h": 28}]},
+        ]
+        self.assertEqual(parse_free_time(rew_exact_30), (30, 300))
+        self.assertEqual(parse_reward_claim_info(rew_exact_30)["cost"], 30)
+        obtained_no_ft = [
+            {"text": "竞秘成功", "words": []},
+            {"text": "获得道具", "words": []},
+            {"text": "退出", "words": [{"text": "退出", "x": 670, "y": 975, "w": 70, "h": 28}]},
+            {"text": "重新挑战", "words": [{"text": "重新挑战", "x": 1160, "y": 975, "w": 110, "h": 28}]},
+        ]
+        sink_m2 = FakeInputSink()
+        bot_m2 = ScarletGambitAssistant(
+            RunnerConfig(claim_rewards_mode="count", claim_rewards_limit=5, auto_progress=False, auto_continue=False, save_unknown_cards=False),
+            ScriptedFrameSource([
+                FrameObservation(frame_rgb=None, ocr_lines=rew_exact_30),
+                FrameObservation(frame_rgb=None, ocr_lines=obtained_no_ft),
+            ]),
+            sink_m2,
+            card_db=self.db,
+            rules=self.rules,
+            locales=self.locales,
+            logger=lambda _: None,
+        )
+        self.assertEqual(bot_m2.step_once(), "clear_rewards_claim")
+        self.assertEqual(bot_m2.step_once(), "stopped_stamina_empty")
+        self.assertEqual([a.reason for a in sink_m2.actions if a.kind == "click"], ["clear_rewards_claim", "first_clear_exit"])
+
+        # M7: Dry-run on opponent_select 8/8 stays idle instead of terminating run
+        sink_m7 = FakeInputSink()
+        bot_m7 = ScarletGambitAssistant(
+            RunnerConfig(dry_run=True, auto_progress=True, save_unknown_cards=False),
+            ScriptedFrameSource([
+                FrameObservation(frame_rgb=None, ocr_lines=[{"text": "红藤漫游 8", "words": []}, {"text": "已通关 8/8", "words": []}])
+            ]),
+            sink_m7,
+            card_db=self.db,
+            rules=self.rules,
+            locales=self.locales,
+            logger=lambda _: None,
+        )
+        self.assertEqual(bot_m7.step_once(), "idle_opponent_select")
+
+        # M8: level_select enforces max_stage_retries when auto_progress=False and claim_rewards_mode='drain'
+        sink_m8 = FakeInputSink()
+        bot_m8 = ScarletGambitAssistant(
+            RunnerConfig(claim_rewards_mode="drain", auto_progress=False, max_stage_retries=3, save_unknown_cards=False),
+            ScriptedFrameSource([
+                FrameObservation(frame_rgb=None, ocr_lines=[{"text": "关卡选择", "words": []}, {"text": "开始竞秘", "words": []}])
+            ]),
+            sink_m8,
+            card_db=self.db,
+            rules=self.rules,
+            locales=self.locales,
+            logger=lambda _: None,
+        )
+        bot_m8._stage_failures = 3
+        self.assertEqual(bot_m8.step_once(), "stopped_failure")
+
+    def test_tier1_tracker_reset_verified_shop_ops_and_scoring_wait(self) -> None:
+        """Guards Tier-1 systemic fixes:
+        1. DeckTracker incremental mark_observed_hand never double-drains same hand (even on Gratia 2-copy deck)
+           and resets cleanly on round transition via _reset_round_trackers().
+        2. Shop reorder verifies slot tile swap via capture_rgb (failed drag preserves order & disables after 2 fails);
+           reroll & sell never mutate optimistically when clicks miss or HUD count is unreadable.
+        3. Active score-roll animation after a play returns 'waiting_scoring_animation' instead of premature clicks.
+        """
+        import numpy as np
+        from scarlet_gambit.engine.deck_tracker import DeckTracker
+        from scarlet_gambit.engine.models import OpponentConfig, OwnedInformant, PlayingCard
+        from scarlet_gambit.vision.coordinates import INFORMANT_SLOT_CENTERS
+
+        # 1. DeckTracker idempotent observation on Gratia's 2-copy deck (26 Moon + 26 Feather)
+        gratia = OpponentConfig.from_rules(self.rules, "gratia")
+        dt = DeckTracker.for_opponent(gratia)
+        self.assertEqual(len(dt.remaining), 52)
+        hand1 = [
+            PlayingCard("A", "moon"), PlayingCard("K", "moon"), PlayingCard("Q", "moon"), PlayingCard("J", "moon"),
+            PlayingCard("10", "feather"), PlayingCard("9", "feather"), PlayingCard("8", "feather"), PlayingCard("7", "feather"),
+        ]
+        for _ in range(5):
+            dt.mark_observed_hand(hand1)
+        self.assertEqual(len(dt.remaining), 44)  # Must NEVER drain the 2nd copy of A:moon on repeated polls!
+        # Keep 4 moon cards + draw 4 new (including 2nd copy of A:moon!)
+        hand2 = hand1[:4] + [
+            PlayingCard("A", "moon"), PlayingCard("6", "feather"), PlayingCard("5", "feather"), PlayingCard("4", "feather"),
+        ]
+        dt.mark_observed_hand(hand2)
+        self.assertEqual(len(dt.remaining), 40)
+
+        # Round transition on round_banner MUST call tracker.start_round() back to 52!
+        sink_rt = FakeInputSink()
+        bot_rt = ScarletGambitAssistant(
+            RunnerConfig(opponent_id="red_rose", save_unknown_cards=False),
+            ScriptedFrameSource([
+                FrameObservation(frame_rgb=None, ocr_lines=[{"text": "回合开始", "words": []}, {"text": "回合 2/8", "words": []}]),
+            ]),
+            sink_rt,
+            card_db=self.db,
+            rules=self.rules,
+            locales=self.locales,
+            logger=lambda _: None,
+        )
+        bot_rt.tracker.mark_observed_hand(hand1)
+        self.assertEqual(len(bot_rt.tracker.remaining), 44)
+        self.assertEqual(bot_rt.step_once(), "banner_continue")
+        self.assertEqual(bot_rt.current_round, 2)
+        self.assertEqual(len(bot_rt.tracker.remaining), 52)  # Reshuffled cleanly for Round 2!
+
+        # 2a. Shop reorder visual verification: failed drag preserves order & disables reorder after 2 failures
+        def make_shop_slots_frame(slot_colors: list[tuple[int, int, int]]) -> np.ndarray:
+            frame = np.full((1080, 1920, 3), (20, 14, 18), dtype=np.uint8)
+            for idx, color in enumerate(slot_colors):
+                cx, cy = INFORMANT_SLOT_CENTERS[idx]
+                frame[cy - 24 : cy + 24, cx - 52 : cx + 52] = color
+            return frame
+
+        frame_orig = make_shop_slots_frame([(220, 40, 40), (40, 210, 60)])
+        frame_swapped = make_shop_slots_frame([(40, 210, 60), (220, 40, 40)])
+        shop_reorder_ocr = [
+            {"text": "桌边服务", "words": []},
+            {"text": "知情者 2/5", "words": []},
+            {"text": "15", "words": [{"text": "15", "x": 380, "y": 55, "w": 30, "h": 24}]},
+            {"text": "暂无道具", "words": [{"text": "暂无道具", "x": 620, "y": 360, "w": 110, "h": 26}]},
+            {"text": "下一回合", "words": [{"text": "下一回合", "x": 1160, "y": 960, "w": 90, "h": 24}]},
+        ]
+
+        class DragVerifySource:
+            def __init__(self, obs_frames: list[np.ndarray], post_drag_frames: list[np.ndarray]):
+                self._obs = list(obs_frames)
+                self._post = list(post_drag_frames)
+
+            def capture(self, lang: str) -> FrameObservation:
+                f = self._obs.pop(0) if len(self._obs) > 1 else self._obs[0]
+                return FrameObservation(frame_rgb=f, ocr_lines=shop_reorder_ocr)
+
+            def capture_rgb(self) -> np.ndarray:
+                return self._post.pop(0) if len(self._post) > 1 else self._post[0]
+
+            def close(self) -> None:
+                pass
+
+        # Suboptimal order: xMult (Delight) above +Mult -> shop_planner wants to reorder [1, 0]
+        # Failed drags (frame stays frame_orig) -> MUST keep original order, then disable reorder on 2nd failure!
+        sink_re = FakeInputSink()
+        bot_re = ScarletGambitAssistant(
+            RunnerConfig(auto_shop=True, save_unknown_cards=False),
+            DragVerifySource([frame_orig, frame_orig, frame_orig], [frame_orig, frame_orig]),
+            sink_re,
+            card_db=self.db,
+            rules=self.rules,
+            locales=self.locales,
+            logger=lambda _: None,
+        )
+        bot_re.informants = [
+            OwnedInformant("inf_bandit", edition="delight", buy_price=8),
+            OwnedInformant("inf_twin_crown", edition=None, buy_price=4),
+        ]
+        self.assertEqual(bot_re.step_once(), "shop_reorder")
+        self.assertEqual([i.card_id for i in bot_re.informants], ["inf_bandit", "inf_twin_crown"])  # Unchanged!
+        self.assertEqual(bot_re._shop_reorder_failures, 1)
+        self.assertEqual(bot_re.step_once(), "shop_reorder")
+        self.assertEqual([i.card_id for i in bot_re.informants], ["inf_bandit", "inf_twin_crown"])
+        self.assertTrue(bot_re._shop_reorder_disabled)
+
+        # Successful drag (post_drag returns frame_swapped) -> commits order swap cleanly!
+        sink_re_ok = FakeInputSink()
+        bot_re_ok = ScarletGambitAssistant(
+            RunnerConfig(auto_shop=True, save_unknown_cards=False),
+            DragVerifySource([frame_orig], [frame_swapped]),
+            sink_re_ok,
+            card_db=self.db,
+            rules=self.rules,
+            locales=self.locales,
+            logger=lambda _: None,
+        )
+        bot_re_ok.informants = [
+            OwnedInformant("inf_bandit", edition="delight", buy_price=8),
+            OwnedInformant("inf_twin_crown", edition=None, buy_price=4),
+        ]
+        self.assertEqual(bot_re_ok.step_once(), "shop_reorder")
+        self.assertEqual([i.card_id for i in bot_re_ok.informants], ["inf_twin_crown", "inf_bandit"])
+
+        # 2b. Deferred reroll & sell: missed reroll does NOT inflate reroll_cost; unreadable sell does NOT blind-pop!
+        shop_reroll_same = [
+            {"text": "桌边服务", "words": []},
+            {"text": "知情者 1/5", "words": []},
+            {"text": "30", "words": [{"text": "30", "x": 380, "y": 55, "w": 30, "h": 24}]},
+            {"text": "琥珀拉格", "words": [{"text": "琥珀拉格", "x": 620, "y": 310, "w": 110, "h": 26}]},
+            {"text": "购买 3", "words": [{"text": "购买", "x": 790, "y": 465, "w": 80, "h": 24}]},
+            {"text": "下一回合", "words": [{"text": "下一回合", "x": 1160, "y": 960, "w": 90, "h": 24}]},
+        ]
+        shop_reroll_done = [
+            {"text": "桌边服务", "words": []},
+            {"text": "知情者 1/5", "words": []},
+            {"text": "26", "words": [{"text": "26", "x": 380, "y": 55, "w": 30, "h": 24}]},
+            {"text": "三花拉格", "words": [{"text": "三花拉格", "x": 620, "y": 310, "w": 110, "h": 26}]},
+            {"text": "购买 3", "words": [{"text": "购买", "x": 790, "y": 465, "w": 80, "h": 24}]},
+            {"text": "下一回合", "words": [{"text": "下一回合", "x": 1160, "y": 960, "w": 90, "h": 24}]},
+        ]
+        sink_rr = FakeInputSink()
+        bot_rr = ScarletGambitAssistant(
+            RunnerConfig(auto_shop=False, save_unknown_cards=False),
+            ScriptedFrameSource([
+                FrameObservation(frame_rgb=None, ocr_lines=shop_reroll_same),
+                FrameObservation(frame_rgb=None, ocr_lines=shop_reroll_done),
+            ]),
+            sink_rr,
+            card_db=self.db,
+            rules=self.rules,
+            locales=self.locales,
+            logger=lambda _: None,
+        )
+        # Simulate pending missed reroll (clues stayed 30, cards unchanged) -> reroll_cost stays 4!
+        bot_rr._in_shop = True
+        bot_rr._pending_reroll = True
+        bot_rr._pending_reroll_clues_before = 30
+        bot_rr.step_once()
+        self.assertEqual(bot_rr.rerolls_used, 0)
+        self.assertEqual(bot_rr.reroll_cost, 4)
+
+        # Simulate confirmed reroll (clues dropped 30 -> 26) -> reroll_cost increments 4 -> 5!
+        bot_rr._in_shop = True
+        bot_rr._pending_reroll = True
+        bot_rr._pending_reroll_clues_before = 30
+        bot_rr.step_once()
+        self.assertEqual(bot_rr.rerolls_used, 1)
+        self.assertEqual(bot_rr.reroll_cost, 5)
+
+        # Unreadable sell (HUD count missing & clues unchanged) must NOT blindly pop!
+        shop_no_count = [
+            {"text": "桌边服务", "words": []},
+            {"text": "20", "words": [{"text": "20", "x": 380, "y": 55, "w": 30, "h": 24}]},
+            {"text": "下一回合", "words": [{"text": "下一回合", "x": 1160, "y": 960, "w": 90, "h": 24}]},
+        ]
+        bot_sell = ScarletGambitAssistant(
+            RunnerConfig(auto_shop=False, save_unknown_cards=False),
+            ScriptedFrameSource([FrameObservation(frame_rgb=None, ocr_lines=shop_no_count)]),
+            FakeInputSink(),
+            card_db=self.db,
+            rules=self.rules,
+            locales=self.locales,
+            logger=lambda _: None,
+        )
+        bot_sell.informants = [OwnedInformant("inf_bandit", buy_price=6)]
+        bot_sell._in_shop = True
+        bot_sell._last_sell_idx = 0
+        bot_sell._last_sell_owned_before = 1
+        bot_sell._last_sell_clues_before = 20
+        bot_sell.step_once()
+        self.assertEqual(len(bot_sell.informants), 1)  # Conservatively kept!
+
+        # 3. Active score-roll after a play returns 'waiting_scoring_animation' instead of starting a premature 2nd play
+        bot_anim = ScarletGambitAssistant(
+            RunnerConfig(save_unknown_cards=False),
+            ScriptedFrameSource([
+                FrameObservation(
+                    frame_rgb=np.zeros((1080, 1920, 3), dtype=np.uint8),
+                    ocr_lines=[
+                        {"text": "我方：850", "words": []},
+                        {"text": "对方：2000", "words": []},
+                        {"text": "出牌(3)", "words": []},
+                        {"text": "弃牌(4)", "words": []},
+                    ],
+                )
+            ]),
+            FakeInputSink(),
+            card_db=self.db,
+            rules=self.rules,
+            locales=self.locales,
+            logger=lambda _: None,
+        )
+        bot_anim._last_play_ts = 1.0  # Simulate play just occurred in this round
+        bot_anim._round_score_max = 400
+        self.assertEqual(bot_anim.step_once(), "waiting_scoring_animation")
+
 
 if __name__ == "__main__":
     unittest.main()

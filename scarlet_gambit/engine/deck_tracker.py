@@ -44,6 +44,7 @@ class DeckTracker:
         self.full_deck: list[PlayingCard] = list(full_deck)
         self.remaining: list[PlayingCard] = list(full_deck)
         self.seen_this_round: list[PlayingCard] = []
+        self._last_observed_counts: Counter[tuple[str, str]] = Counter()
 
     @classmethod
     def for_opponent(cls, opponent: OpponentConfig) -> "DeckTracker":
@@ -52,6 +53,7 @@ class DeckTracker:
     def start_round(self, rng: random.Random | None = None) -> None:
         self.remaining = list(self.full_deck)
         self.seen_this_round = []
+        self._last_observed_counts = Counter()
         if rng is not None:
             rng.shuffle(self.remaining)
 
@@ -63,15 +65,31 @@ class DeckTracker:
         return drawn
 
     def mark_observed_hand(self, hand: list[PlayingCard]) -> None:
-        """Synchronize unseen deck pool against live observed hand cards (vision runner)."""
-        # Remove matching (rank, suit) pairs from remaining if not already marked
-        rem = list(self.remaining)
+        """Synchronize unseen deck pool incrementally against live observed hand cards.
+
+        Uses multiset diff against the previous observed hand so polling the same hand
+        multiple times (e.g. dry-run hint mode or Gratia's 2-copy deck) never double-drains cards.
+        """
+        curr_counts: Counter[tuple[str, str]] = Counter()
         for hc in hand:
-            for i, dc in enumerate(rem):
-                if dc.rank == hc.rank and (hc.suit == "unknown" or dc.suit == hc.suit):
-                    rem.pop(i)
-                    break
-        self.remaining = rem
+            if hc.suit != "unknown":
+                curr_counts[(hc.rank, hc.suit)] += 1
+        if not curr_counts:
+            return
+        delta = curr_counts - self._last_observed_counts
+        if delta:
+            rem = list(self.remaining)
+            for (rank, suit), cnt in delta.items():
+                left_to_pop = cnt
+                i = 0
+                while i < len(rem) and left_to_pop > 0:
+                    if rem[i].rank == rank and rem[i].suit == suit:
+                        rem.pop(i)
+                        left_to_pop -= 1
+                    else:
+                        i += 1
+            self.remaining = rem
+        self._last_observed_counts = curr_counts
 
     def suit_counts_remaining(self) -> Counter[str]:
         return Counter(c.suit for c in self.remaining if not c.is_chaos)
