@@ -27,6 +27,10 @@ from scarlet_gambit.runner.assistant import (
     _enable_dpi_awareness,
 )
 from scarlet_gambit.runner.input_driver import Win32InputDriver
+from scarlet_gambit.vision.coordinates import (
+    normalize_opponent_difficulty,
+    resolve_effective_difficulty_tier,
+)
 
 REPO_ROOT = app_root()
 ICONS_DIR = resource_path("data", "card_icons")
@@ -393,11 +397,15 @@ class GuiController:
                 opp_id = str(patch["opponent_id"])
                 self._config["opponent_id"] = opp_id
                 avail = self.rules["opponents"][opp_id].get("available_difficulties", [])
-                if avail and self._config["difficulty"] not in avail:
+                cur_norm = normalize_opponent_difficulty(opp_id, self._config["difficulty"])
+                if avail and cur_norm not in avail:
                     self._config["difficulty"] = avail[0]
+                elif cur_norm in avail:
+                    self._config["difficulty"] = cur_norm
             if "difficulty" in patch and patch["difficulty"] in valid_diffs:
-                diff = str(patch["difficulty"])
-                avail = self.rules["opponents"][self._config["opponent_id"]].get("available_difficulties", [])
+                opp_id = self._config["opponent_id"]
+                diff = normalize_opponent_difficulty(opp_id, str(patch["difficulty"]))
+                avail = self.rules["opponents"][opp_id].get("available_difficulties", [])
                 if not avail or diff in avail:
                     self._config["difficulty"] = diff
             if "locale" in patch and patch["locale"] in ("auto", "zh_CN", "en_US"):
@@ -499,8 +507,9 @@ class GuiController:
             self._runner_started_at = time.time()
             self._last_focus_paused_logged = False
             self._telemetry = self._empty_telemetry()
+            eff_tier = resolve_effective_difficulty_tier(rcfg.opponent_id, rcfg.difficulty, self.rules)
             self._telemetry["total_rounds"] = int(
-                self.rules["difficulties"].get(rcfg.difficulty, {}).get("regular_rounds", 8)
+                self.rules["difficulties"].get(eff_tier, {}).get("regular_rounds", 8)
             )
             self._runner_status = "running" if gw.get("focused") else "standby"
             self._bump()
@@ -597,6 +606,7 @@ class GuiController:
                     "plays_per_round": raw.get("plays_per_round", 4),
                     "discards_per_round": raw.get("discards_per_round", 4),
                     "available_difficulties": raw.get("available_difficulties", ["I", "II", "III", "IV"]),
+                    "difficulty_tier_map": raw.get("difficulty_tier_map", {}),
                 }
             )
         opponents.sort(key=lambda o: o["index"])
@@ -606,6 +616,7 @@ class GuiController:
             difficulties.append(
                 {
                     "id": diff_id,
+                    "lounge": raw.get("lounge", {}),
                     "regular_rounds": raw.get("regular_rounds", 8),
                     "thresholds": raw.get("thresholds", []),
                     "fated_chance": raw.get("fated_chance", 0.0),

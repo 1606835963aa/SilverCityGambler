@@ -6,6 +6,7 @@ import random
 from typing import Any
 
 from scarlet_gambit.data_loader import CardDatabase, load_rules
+from scarlet_gambit.vision.coordinates import resolve_effective_difficulty_tier
 from .deck_tracker import build_initial_deck
 from .models import (
     OwnedInformant,
@@ -51,10 +52,12 @@ class ShopPlanner:
         hand_levels: dict[str, int],
         informants: list[OwnedInformant],
         discards_left: int = 2,
+        deck_insignia_types: int = 0,
     ) -> float:
         """Evaluate the best playable hand out of a probe hand using fast candidate generation."""
         mods = self.scoring.active_rules(informants)
         needed_fs = 4 if mods["four_card_flush_straight"] else 5
+        shortcut_st = bool(mods["shortcut_straight"])
         want_pad = mods["all_played_cards_score"] or any(
             inf.card_id in ("inf_solitary_crown", "inf_discarded_crown", "inf_high_stability")
             for inf in informants
@@ -102,11 +105,23 @@ class ShopPlanner:
                 candidates.append(m[:5])
 
         val_map = {c.rank_value: i for i, c in enumerate(hand) if not c.is_chaos}
-        for top in range(14, needed_fs - 1, -1):
-            run = list(range(top, top - needed_fs, -1))
-            if all(r in val_map for r in run):
-                candidates.append([val_map[r] for r in run])
-                break
+        if not shortcut_st:
+            for top in range(14, needed_fs - 1, -1):
+                run = list(range(top, top - needed_fs, -1))
+                if all(r in val_map for r in run):
+                    candidates.append([val_map[r] for r in run])
+                    break
+        else:
+            ordered = sorted(val_map.keys(), reverse=True)
+            chain: list[int] = []
+            for r in ordered:
+                if not chain or 1 <= (chain[-1] - r) <= 2:
+                    chain.append(r)
+                    if len(chain) >= needed_fs:
+                        candidates.append([val_map[x] for x in chain[:needed_fs]])
+                        break
+                else:
+                    chain = [r]
 
         best = 0.0
         for idxs in candidates:
@@ -120,6 +135,7 @@ class ShopPlanner:
                 informants=informants,
                 plays_left=2,
                 discards_left=discards_left,
+                deck_insignia_types=deck_insignia_types,
             )
             if br.total_score > best:
                 best = float(br.total_score)
@@ -171,6 +187,7 @@ class ShopPlanner:
         plays_per_round: int,
         discards_per_round: int,
         project_scaling: bool = False,
+        deck_insignia_types: int = 0,
     ) -> float:
         """Estimate expected average round score of a build (in optimal Informant order)."""
         if not probes:
@@ -187,7 +204,13 @@ class ShopPlanner:
         has_last_stand = any(i.card_id == "inf_last_stand" for i in ordered)
         disc_for_probe = min(2, discards_per_round)
         scores = [
-            self._best_hand_score_on_probe(h, hand_levels, ordered, discards_left=disc_for_probe)
+            self._best_hand_score_on_probe(
+                h,
+                hand_levels,
+                ordered,
+                discards_left=disc_for_probe,
+                deck_insignia_types=deck_insignia_types,
+            )
             for h in probes
         ]
         avg_hand = sum(scores) / len(scores)
@@ -199,7 +222,8 @@ class ShopPlanner:
         else:
             round_score = avg_hand * effective_plays
 
-        # Add passive economy/utility value for pure economy/upgrade Informants
+        # Add passive economy/utility value for pure economy/upgrade/discard Informants
+        owned_set = {i.card_id for i in ordered}
         for inst in ordered:
             if inst.card_id == "inf_favor_crown":
                 round_score += 180.0 * min(remaining_rounds, 5)
@@ -211,6 +235,11 @@ class ShopPlanner:
                 round_score += 75.0 * min(remaining_rounds, 4)
             elif inst.card_id == "inf_the_deal":
                 round_score += 140.0
+            elif inst.card_id == "inf_picky":
+                if owned_set & {"inf_asceticism", "inf_cornered_crown"} or discards_per_round <= 3:
+                    round_score += 110.0 * min(remaining_rounds, 4)
+                else:
+                    round_score += 45.0 * min(remaining_rounds, 3)
         return round_score
 
     def _effective_interest_floor(self, state: ShopState, safety_ratio: float) -> int:
@@ -256,12 +285,14 @@ class ShopPlanner:
                     )
 
         deck = state.deck_cards or build_initial_deck(state.opponent)
+        deck_insignia_types = len({c.insignia for c in deck if c.insignia is not None})
         mods = self.scoring.active_rules(state.informants)
         hand_size = max(5, state.opponent.hand_size + mods["hand_size_delta"])
+        eff_tier = resolve_effective_difficulty_tier(state.opponent.id, state.difficulty, self.rules)
         discards_cap = max(
             1,
             state.opponent.discards_per_round
-            + self.rules["difficulties"].get(state.difficulty, {}).get("discard_delta", 0)
+            + self.rules["difficulties"].get(eff_tier, {}).get("discard_delta", 0)
             + mods["discards_delta"],
         )
         remaining_rounds = max(1, state.total_rounds - state.round_completed)
@@ -275,6 +306,7 @@ class ShopPlanner:
             plays_per_round=state.opponent.plays_per_round,
             discards_per_round=discards_cap,
             project_scaling=False,
+            deck_insignia_types=deck_insignia_types,
         )
         base_power_proj = self.evaluate_build_power(
             probes,
@@ -284,18 +316,22 @@ class ShopPlanner:
             plays_per_round=state.opponent.plays_per_round,
             discards_per_round=discards_cap,
             project_scaling=True,
+            deck_insignia_types=deck_insignia_types,
         )
         safety_ratio = base_power_actual / max(1.0, float(state.next_round_target))
         interest_floor = self._effective_interest_floor(state, safety_ratio)
-        slots_full = len(state.informants) >= state.opponent.informant_slots
+        ecstatic_owned = sum(1 for i in state.informants if i.edition == "ecstatic")
+        effective_slots = max(state.opponent.informant_slots + ecstatic_owned, state.max_informant_slots or 0)
+        slots_full = len(state.informants) >= effective_slots
 
         # Evaluate weakest sellable Informant if slots are full
+        # (Neither Fated nor Ecstatic can free a slot: Fated is unsellable, Ecstatic also removes its +1 slot!)
         weakest_idx = -1
         weakest_loss = float("inf")
         weakest_refund = 0
         if slots_full:
             for idx, inst in enumerate(state.informants):
-                if inst.fated:
+                if inst.fated or inst.edition == "ecstatic":
                     continue
                 without = [x for i, x in enumerate(state.informants) if i != idx]
                 p_without = self.evaluate_build_power(
@@ -306,6 +342,7 @@ class ShopPlanner:
                     plays_per_round=state.opponent.plays_per_round,
                     discards_per_round=discards_cap,
                     project_scaling=True,
+                    deck_insignia_types=deck_insignia_types,
                 )
                 loss = base_power_proj - p_without
                 if loss < weakest_loss:
@@ -337,6 +374,7 @@ class ShopPlanner:
                     plays_per_round=state.opponent.plays_per_round,
                     discards_per_round=discards_cap,
                     project_scaling=True,
+                    deck_insignia_types=deck_insignia_types,
                 )
                 gain = new_power - base_power_proj
                 rel_gain = gain / max(200.0, base_power_proj)
@@ -353,8 +391,8 @@ class ShopPlanner:
                     best_buy = (score, offer, f"lager {ht} (+{gain:.0f} power, +{rel_gain:.0%})", False)
 
             elif offer.category == "informant":
-                # Avoid duplicate passive rule Informants (e.g. two Radiations)
-                if offer.card_id in ("inf_radiation", "inf_clemency") and any(
+                # Avoid duplicate passive rule Informants (e.g. two Radiations / Ensembles / Leaps)
+                if offer.card_id in ("inf_radiation", "inf_clemency", "inf_ensemble", "inf_leap") and any(
                     i.card_id == offer.card_id for i in state.informants
                 ):
                     continue
@@ -365,8 +403,9 @@ class ShopPlanner:
                     fated=offer.fated,
                     buy_price=offer.price,
                 )
+                offer_is_ecstatic = offer.edition == "ecstatic"
 
-                if not slots_full:
+                if (not slots_full) or offer_is_ecstatic:
                     if offer.price > state.clues:
                         continue
                     new_infs = state.informants + [cand_inst]
@@ -378,20 +417,34 @@ class ShopPlanner:
                         plays_per_round=state.opponent.plays_per_round,
                         discards_per_round=discards_cap,
                         project_scaling=True,
+                        deck_insignia_types=deck_insignia_types,
                     )
                     gain = new_power - base_power_proj
                     rel_gain = gain / max(200.0, base_power_proj)
                     value_per_clue = gain / max(1, offer.price)
 
                     # Fated guard on Diff VI+: demand higher quality before permanently locking a slot!
-                    min_rel = 0.22 if offer.fated else (0.06 if len(state.informants) < 3 else 0.10)
-                    if offer.fated and cdef.rarity == "common" and offer.edition != "delight" and rel_gain < 0.35:
-                        continue
+                    # Ecstatic (+1 slot) pays for its own slot, so it does NOT lock regular slot capacity.
+                    if offer_is_ecstatic:
+                        min_rel = 0.08
+                    else:
+                        min_rel = 0.22 if offer.fated else (0.06 if len(state.informants) < 3 else 0.10)
+                        if offer.fated and cdef.rarity == "common" and offer.edition != "delight" and rel_gain < 0.35:
+                            continue
                     if rel_gain < min_rel and gain < 180.0:
                         continue
                     # Protect interest line unless high-impact upgrade or safety is tight
-                    is_t0 = rel_gain >= 0.28 or offer.edition == "delight" or offer.card_id in (
-                        "inf_asceticism", "inf_last_stand", "inf_complete_set", "inf_bijection_crown", "inf_radiation"
+                    is_t0 = (
+                        rel_gain >= 0.28
+                        or offer.edition == "delight"
+                        or (offer_is_ecstatic and rel_gain >= 0.15)
+                        or offer.card_id in (
+                            "inf_asceticism",
+                            "inf_last_stand",
+                            "inf_complete_set",
+                            "inf_bijection_crown",
+                            "inf_radiation",
+                        )
                     )
                     if state.clues - offer.price < interest_floor and not is_t0 and safety_ratio >= 1.25:
                         continue
@@ -419,6 +472,7 @@ class ShopPlanner:
                         plays_per_round=state.opponent.plays_per_round,
                         discards_per_round=discards_cap,
                         project_scaling=True,
+                        deck_insignia_types=deck_insignia_types,
                     )
                     net_gain = new_power - base_power_proj
                     rel_gain = net_gain / max(250.0, base_power_proj)

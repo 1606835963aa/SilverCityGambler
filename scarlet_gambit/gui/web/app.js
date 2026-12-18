@@ -135,7 +135,7 @@ const I18N = {
       finale_choice: "终幕选择", paused_unfocused: "失焦待命", failsafe: "已急停",
       round_banner: "回合过场", clear_summary: "通关结算", clear_rewards: "奖励结算",
       clear_first_reward: "首通/道具", modal_confirm: "玩法弹窗", stamina_popup: "体力弹窗",
-      stamina_done: "体力完成", all_stages_cleared: "全部通关",
+      stamina_done: "体力完成", all_stages_cleared: "全部通关", paused_menu: "游戏已暂停",
       failure: "挑战失败", level_select: "难度选择", opponent_select: "对手选择",
     },
     win_badge: "胜利",
@@ -293,7 +293,7 @@ const I18N = {
       finale_choice: "Finale", paused_unfocused: "Standby", failsafe: "Failsafe",
       round_banner: "Round Intro", clear_summary: "Summary", clear_rewards: "Rewards",
       clear_first_reward: "Items", modal_confirm: "Modal", stamina_popup: "Stamina Guard",
-      stamina_done: "Stamina Done", all_stages_cleared: "All Cleared",
+      stamina_done: "Stamina Done", all_stages_cleared: "All Cleared", paused_menu: "Paused",
       failure: "Defeat", level_select: "Difficulty", opponent_select: "Opponent",
     },
     win_badge: "Win",
@@ -443,8 +443,9 @@ function populateMetaSelects() {
     const keep = currentVal || sel.value || "red_rose";
     sel.innerHTML = opps
       .map((o) => {
+        const num = String(o.index || "").padStart(2, "0");
         const label = state.lang === "zh" ? o.name.zh : o.name.en;
-        return `<option value="${o.id}">${escapeHtml(label)}</option>`;
+        return `<option value="${o.id}">${escapeHtml(num ? `${num} ${label}` : label)}</option>`;
       })
       .join("");
     sel.value = opps.some((o) => o.id === keep) ? keep : "red_rose";
@@ -461,14 +462,19 @@ function syncDifficultyOptions(oppSelId, diffSelId, preferred) {
   const oppId = $(oppSelId).value;
   const opp = (state.meta?.opponents || []).find((o) => o.id === oppId);
   const avail = opp?.available_difficulties || ["I", "II", "III", "IV", "V", "VI", "VII", "VIII"];
-  const diffs = (state.meta?.difficulties || []).filter((d) => avail.includes(d.id));
+  const tierMap = opp?.difficulty_tier_map || {};
+  const diffById = new Map((state.meta?.difficulties || []).map((d) => [d.id, d]));
   const sel = $(diffSelId);
   const cur = preferred || sel.value;
-  sel.innerHTML = diffs
-    .map((d) => {
+  sel.innerHTML = avail
+    .map((stageId) => {
+      const tierId = tierMap[stageId] || stageId;
+      const d = diffById.get(tierId) || diffById.get(stageId) || { id: stageId, regular_rounds: 12 };
+      const lounge = d.lounge ? (state.lang === "zh" ? d.lounge.zh : d.lounge.en) : "";
       const tag = d.thresholds_verified === false ? (state.lang === "zh" ? " · 推算" : " · est.") : "";
       const roundsTxt = state.lang === "zh" ? `${d.regular_rounds}回合` : `${d.regular_rounds}R`;
-      return `<option value="${d.id}">${d.id} (${roundsTxt}${tag})</option>`;
+      const tierBit = tierId !== stageId && lounge ? ` · ${lounge}` : "";
+      return `<option value="${stageId}">${escapeHtml(stageId)}${escapeHtml(tierBit)} (${roundsTxt}${tag})</option>`;
     })
     .join("");
   sel.value = avail.includes(cur) ? cur : avail[0];
@@ -488,7 +494,7 @@ function renderSnapshot(snap) {
   const counts = snap.counts || {};
 
   // Badges
-  $("#badge-cards").textContent = counts.cards_total ?? 73;
+  $("#badge-cards").textContent = counts.cards_total ?? 77;
   const pCount = counts.pending_total ?? 0;
   const pBadge = $("#badge-pending");
   pBadge.textContent = pCount;

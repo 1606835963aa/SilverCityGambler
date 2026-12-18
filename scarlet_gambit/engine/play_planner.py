@@ -75,6 +75,7 @@ class PlayPlanner:
         hand: list[PlayingCard],
         four_card_fs: bool,
         want_padding: bool,
+        shortcut_straight: bool = False,
     ) -> list[tuple[int, ...]]:
         """Generate ~10-18 highest-potential 1..5 card subsets for fast Monte Carlo inner loops."""
         n = len(hand)
@@ -136,7 +137,7 @@ class PlayPlanner:
                 if needed_fs == 4 and len(matched) == 4 and want_padding:
                     add(pad_to_five(matched[:4]))
 
-        # 3. Straights (top run)
+        # 3. Straights (top run, supporting Leap/Shortcut gaps of 1)
         val_best: dict[int, int] = {}
         for i, c in enumerate(hand):
             if c.is_chaos:
@@ -145,17 +146,44 @@ class PlayPlanner:
             if v not in val_best or hand[i].insignia is not None:
                 val_best[v] = i
         vals = set(val_best.keys())
-        for top in range(14, needed_fs - 1, -1):
-            run = list(range(top, top - needed_fs, -1))
-            if all(r in vals for r in run):
-                idxs = [val_best[r] for r in run]
-                add(idxs)
-                if len(idxs) < 5 and want_padding:
-                    add(pad_to_five(idxs))
-                break
-        low_run = [14] + list(range(2, needed_fs + 1))
-        if all(r in vals for r in low_run):
-            add([val_best[r] for r in low_run])
+        if not shortcut_straight:
+            for top in range(14, needed_fs - 1, -1):
+                run = list(range(top, top - needed_fs, -1))
+                if all(r in vals for r in run):
+                    idxs = [val_best[r] for r in run]
+                    add(idxs)
+                    if len(idxs) < 5 and want_padding:
+                        add(pad_to_five(idxs))
+                    break
+            low_run = [14] + list(range(2, needed_fs + 1))
+            if all(r in vals for r in low_run):
+                add([val_best[r] for r in low_run])
+        else:
+            ordered = sorted(vals, reverse=True)
+            chain: list[int] = []
+            for r in ordered:
+                if not chain or 1 <= (chain[-1] - r) <= 2:
+                    chain.append(r)
+                    if len(chain) >= needed_fs:
+                        idxs = [val_best[x] for x in chain[:needed_fs]]
+                        add(idxs)
+                        if len(idxs) < 5 and want_padding:
+                            add(pad_to_five(idxs))
+                        break
+                else:
+                    chain = [r]
+            if 14 in vals:
+                low_ordered = sorted((vals - {14}) | {1}, reverse=True)
+                lchain: list[int] = []
+                for r in low_ordered:
+                    if not lchain or 1 <= (lchain[-1] - r) <= 2:
+                        lchain.append(r)
+                        if len(lchain) >= needed_fs:
+                            idxs = [val_best[14 if x == 1 else x] for x in lchain[:needed_fs]]
+                            add(idxs)
+                            break
+                    else:
+                        lchain = [r]
 
         # 4. Chaos cards combo
         chaos = [i for i, c in enumerate(hand) if c.is_chaos]
@@ -197,6 +225,7 @@ class PlayPlanner:
                     discards_left=discards_left,
                     consecutive_high_card=state.consecutive_high_card,
                     deck_chaos_count=state.deck_chaos_count,
+                    deck_insignia_types=state.deck_insignia_types,
                 )
                 all_results.append((combo, br))
                 sec = self._subset_priority_score(br, played, held, state, owned_ids)
@@ -224,9 +253,15 @@ class PlayPlanner:
         four_card_fs: bool,
         want_padding: bool,
         discards_left: int,
+        shortcut_straight: bool = False,
     ) -> tuple[int, float]:
         """Fast best playable score (and secondary bonus) for MC rollouts."""
-        subsets = self._fast_candidate_subsets(hand, four_card_fs=four_card_fs, want_padding=want_padding)
+        subsets = self._fast_candidate_subsets(
+            hand,
+            four_card_fs=four_card_fs,
+            want_padding=want_padding,
+            shortcut_straight=shortcut_straight,
+        )
         best_score = -1
         best_val = -1.0
         n = len(hand)
@@ -243,6 +278,7 @@ class PlayPlanner:
                 discards_left=discards_left,
                 consecutive_high_card=state.consecutive_high_card,
                 deck_chaos_count=state.deck_chaos_count,
+                deck_insignia_types=state.deck_insignia_types,
             )
             val = br.total_score + br.scaling_mult_gained * 35.0 + br.scaling_chips_gained * 10.0
             if val > best_val:
@@ -312,7 +348,8 @@ class PlayPlanner:
             add_keep(best_win_keep | protected)
 
         # 4. Synergy card keepers (Face / Odd / Even)
-        if owned_ids & {"inf_debut", "inf_high_society", "inf_encore"}:
+        mods = self.scoring.active_rules(state.informants)
+        if (not mods["all_cards_are_face"]) and (owned_ids & {"inf_debut", "inf_high_society", "inf_encore"}):
             faces = {i for i, c in enumerate(hand) if c.is_face}
             if 1 <= len(faces) < n:
                 add_keep(faces | protected)
@@ -405,8 +442,14 @@ class PlayPlanner:
                 and state.discards_left <= 3
                 and best_br.total_score * state.plays_left >= deficit * 1.15
             )
+            # Check Cornered Crown (穷途之冠) protection: keep discards_left >= 2 (+15 mult across remaining plays!)
+            protect_cornered = (
+                "inf_cornered_crown" in owned_ids
+                and state.discards_left == 2
+                and best_br.total_score * state.plays_left >= deficit * 0.95
+            )
             # Also don't waste discards if our current play easily beats per-play pace (unless we can chase 1-shot!)
-            should_evaluate_discard = (not protect_asceticism) and (
+            should_evaluate_discard = (not protect_asceticism) and (not protect_cornered) and (
                 best_br.total_score < deficit
                 and (
                     best_br.total_score < needed_per_play * 1.10
@@ -431,6 +474,16 @@ class PlayPlanner:
                 # Heavy hurdle if breaking Asceticism's 3-discard threshold
                 if "inf_asceticism" in owned_ids and state.discards_left == 3:
                     hurdle += max(200.0, deficit * 0.30)
+                # Multi-play penalty if breaking Cornered Crown's >=2 discard threshold (+15 mult lost across remaining plays!)
+                if "inf_cornered_crown" in owned_ids and state.discards_left == 2 and state.plays_left > 1:
+                    x_factor = 1.0
+                    for inf in state.informants:
+                        if inf.edition == "delight":
+                            x_factor *= 1.5
+                        if inf.scaled_mul_mult > 1.0:
+                            x_factor *= inf.scaled_mul_mult
+                    lost_per_play = max(best_br.chips, 80.0) * 15.0 * x_factor
+                    hurdle += lost_per_play * (state.plays_left - 1)
 
                 best_disc_ev = -1.0
                 best_disc: tuple[int, ...] | None = None
@@ -444,10 +497,15 @@ class PlayPlanner:
                     if draw_k <= 0:
                         continue
 
-                    # Betrayer bonus for discarding face cards
+                    # Betrayer bonus for discarding face cards (all non-chaos cards count when Ensemble is owned)
                     betrayer_bonus = 0.0
                     if "inf_betrayer" in owned_ids:
-                        face_disc = sum(1 for i in disc if state.hand[i].is_face)
+                        face_disc = sum(
+                            1
+                            for i in disc
+                            if (not state.hand[i].is_chaos)
+                            and (mods["all_cards_are_face"] or state.hand[i].is_face)
+                        )
                         betrayer_bonus = face_disc * 5.0 * 4.0
 
                     # Commoner's Chronicle bonus
@@ -468,6 +526,7 @@ class PlayPlanner:
                             four_card_fs=mods["four_card_flush_straight"],
                             want_padding=want_padding,
                             discards_left=next_discards,
+                            shortcut_straight=mods["shortcut_straight"],
                         )
                         if sc >= deficit:
                             wins += 1

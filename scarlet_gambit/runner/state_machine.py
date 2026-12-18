@@ -25,6 +25,10 @@ class HudSnapshot:
     seals_owned: int | None = None
     seals_max: int | None = None
     clues: int | None = None
+    hand_count: int | None = None
+    hand_max: int | None = None
+    deck_left: int | None = None
+    deck_total: int | None = None
 
 
 def _extract_lines(ocr_or_lines: Any) -> list[dict[str, Any]]:
@@ -122,12 +126,16 @@ def classify_screen_state(
     ):
         return "stamina_popup"
 
+    # 0.75 Pause menu (user pressed ESC / pause icon) -> NEVER click anything!
+    if has_ui("pause_markers") and not has_ui("play"):
+        return "paused_menu"
+
     # 1. Diff IV+ 12/12 dual-button Finale Choice (MUST precede victory!)
     if has_ui("tally") and has_ui("scarlet_finale"):
         return "finale_choice"
 
-    # 2. Failure / Defeat settlement
-    if has_ui("failure_markers"):
+    # 2. Failure / Defeat settlement (including 3-button defeat rewards screen: Exit | Rechallenge | Claim)
+    if has_ui("failure_markers") or (has_ui("rechallenge") and has_ui("claim_rewards") and has_ui("exit")):
         return "failure"
 
     # 3. Clear rewards (Free Time Contention page — never auto-spend!)
@@ -247,7 +255,7 @@ def parse_reward_claim_info(ocr_or_lines: Any) -> dict[str, int | None]:
     raw_cost: int | None = None
 
     rx_chests = re.compile(r"^\s*(\d{1,2})\s*/\s*(\d{1,2})\s*$")
-    rx_cost = re.compile(r"(?:消耗|Cost)\s*[:：]?\s*\D*0?(\d{1,2})(?!\d)", re.IGNORECASE)
+    rx_cost = re.compile(r"(?:消耗|Cost)\s*[:：]?\s*\D*0?\s*(\d{1,3})(?!\d)", re.IGNORECASE)
 
     for ln in lines:
         txt = _compact_cjk(ln.get("text") or "")
@@ -258,7 +266,7 @@ def parse_reward_claim_info(ocr_or_lines: Any) -> dict[str, int | None]:
         m_cost = rx_cost.search(txt)
         if m_cost:
             val = int(m_cost.group(1))
-            if 5 <= val <= 80 and val % 5 == 0:
+            if 5 <= val <= 100 and val % 5 == 0:
                 raw_cost = val
             continue
 
@@ -299,6 +307,101 @@ def parse_opponent_clear_progress(ocr_or_lines: Any) -> tuple[int, int] | None:
             c, tot = int(m.group(1)), int(m.group(2))
             if 0 <= c <= tot <= 12 and tot > 0:
                 return (c, tot)
+    return None
+
+
+_OPPONENT_ZH_NAME_PATTERNS: list[tuple[str, tuple[str, ...]]] = [
+    ("red_rose", ("红蔷薇", "红蔷")),
+    ("alf", ("阿芙", "阿尔夫")),
+    ("lorin", ("洛林",)),
+    ("bentham", ("边沁",)),
+    ("argos", ("阿戈斯",)),
+    ("gratia", ("格拉蒂娅", "格拉蒂")),
+]
+
+_OPPONENT_EN_NAME_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
+    ("red_rose", re.compile(r"\bred\s*rose\b", re.IGNORECASE)),
+    ("alf", re.compile(r"\balf\b", re.IGNORECASE)),
+    ("lorin", re.compile(r"\blorin\b", re.IGNORECASE)),
+    ("bentham", re.compile(r"\bbentham\b", re.IGNORECASE)),
+    ("argos", re.compile(r"\bargos\b", re.IGNORECASE)),
+    ("gratia", re.compile(r"\bgratia\b", re.IGNORECASE)),
+]
+
+_OPPONENT_ABILITY_PATTERNS: list[tuple[str, tuple[str, ...]]] = [
+    ("red_rose", ("额外获得10则秘密线", "10则秘密线", "extra10insider", "10insiderinfo")),
+    ("alf", ("可收买知情者的数量上限", "知情者的数量上限", "知情者数量上限+1", "每回合出牌次数-1", "informantslots+1")),
+    ("lorin", ("无人物传闻", "不含人物传闻", "没有人物传闻", "nofacecard", "withoutfacecard")),
+    ("bentham", ("无法获得利息", "不获得利息", "无利息奖励", "不获得额外线索", "nointerest")),
+    ("argos", ("手牌上限+2", "手牌数量上限+2", "手牌上限变为10", "handsize+2")),
+    ("gratia", ("仅包含月牙", "月牙和羽毛", "月牙与羽毛", "onlymoon", "moonandfeather")),
+]
+
+_LOUNGE_TIER_KEYWORDS: list[tuple[str, tuple[str, ...]]] = [
+    ("I", ("外客大厅", "门外人大厅", "outsidershall", "outsiderhall")),
+    ("II", ("公共休息室", "publicparlour", "publicparlor")),
+    ("III", ("静谧长廊", "silentcorridor")),
+    ("IV", ("竞逐休息室", "contenderlounge")),
+    ("V", ("圆桌小厅", "roundtablehall")),
+    ("VI", ("丝绒耳室", "velvetchamber")),
+    ("VII", ("烛光高台", "candlelitdais")),
+    ("VIII", ("绯红深渊", "scarletdepths")),
+]
+
+
+def detect_opponent_from_ocr(ocr_or_lines: Any, *, left_only: bool = False) -> str | None:
+    """Detect the currently active/highlighted opponent from OCR names or unique ability text.
+
+    When `left_only=True` (on `opponent_select`), ignores right-side card slots (x > 1050)
+    except the bottom-right '已通关 X/8' counter (which uniquely identifies Red Rose).
+    """
+    lines = _extract_lines(ocr_or_lines)
+    raw_texts: list[str] = []
+    norm_texts: list[str] = []
+    for ln in lines:
+        txt = ln.get("text") or ""
+        if not txt.strip():
+            continue
+        x0, y0, x1, y1 = _line_bbox(ln)
+        cx = (x0 + x1) / 2.0
+        if left_only and x1 > 0 and cx > 1050:
+            continue
+        raw_texts.append(txt)
+        norm_texts.append(normalize_text(txt))
+
+    joined_raw = " ".join(raw_texts)
+    joined_norm = " ".join(norm_texts)
+
+    # 1. Exact ZH name match
+    for opp_id, kws in _OPPONENT_ZH_NAME_PATTERNS:
+        if any(normalize_text(kw) in joined_norm for kw in kws):
+            return opp_id
+
+    # 2. Word-boundary EN name match
+    for opp_id, rx in _OPPONENT_EN_NAME_PATTERNS:
+        if rx.search(joined_raw):
+            return opp_id
+
+    # 3. Unique opponent ability text match (critical when stylized title font drops in WinRT!)
+    for opp_id, kws in _OPPONENT_ABILITY_PATTERNS:
+        if any(normalize_text(kw) in joined_norm for kw in kws):
+            return opp_id
+
+    # 4. On opponent_select, '已通关 X/8' uniquely identifies Red Rose (only opponent with 8 difficulties)
+    prog = parse_opponent_clear_progress(lines)
+    if prog is not None and prog[1] == 8:
+        return "red_rose"
+
+    return None
+
+
+def detect_lounge_tier_from_ocr(ocr_or_lines: Any) -> str | None:
+    """Detect the canonical difficulty tier ('I'..'VIII') from lounge name on level_select or round_banner."""
+    lines = _extract_lines(ocr_or_lines)
+    joined_norm = " ".join(normalize_text(ln.get("text") or "") for ln in lines)
+    for tier, kws in _LOUNGE_TIER_KEYWORDS:
+        if any(normalize_text(kw) in joined_norm for kw in kws):
+            return tier
     return None
 
 
@@ -417,11 +520,19 @@ def parse_hud_snapshot(
     inf_max: int | None = None
     seal_owned: int | None = None
     seal_max: int | None = None
+    hand_count: int | None = None
+    hand_max: int | None = None
+    deck_left: int | None = None
+    deck_total: int | None = None
+
+    rx_ratio = re.compile(r"^\s*(\d{1,3})\s*/\s*(\d{1,3})\s*$")
 
     for ln in lines:
         txt = _compact_cjk(ln.get("text") or "")
         if not txt:
             continue
+        x0, y0, x1, y1 = _line_bbox(ln)
+        cx, cy = (x0 + x1) / 2.0, (y0 + y1) / 2.0
 
         # Our score & opponent target score (tolerate OCR spaces inside thousands like '5 250')
         m_me = re.search(r"(?:我方|Your\s*Score|Player)\s*[:：]?\s*(\d[\d,\s]*)", txt, re.IGNORECASE)
@@ -460,6 +571,18 @@ def parse_hud_snapshot(
         if m_seal:
             seal_owned, seal_max = int(m_seal.group(1)), int(m_seal.group(2))
 
+        # Bottom-center hand counter (X/Y near x=860..1060, y=965..1045) & bottom-right deck counter (D/T near x=1480..1820, y=955..1055)
+        m_rat = rx_ratio.match(txt)
+        if m_rat:
+            a, b = int(m_rat.group(1)), int(m_rat.group(2))
+            if x1 > 0:
+                if 860 <= cx <= 1060 and 965 <= cy <= 1045 and 0 <= a <= b <= 15 and b >= 1:
+                    hand_count, hand_max = a, b
+                elif 1480 <= cx <= 1820 and 955 <= cy <= 1055 and 0 <= a <= b <= 120 and b >= 20:
+                    deck_left, deck_total = a, b
+            elif 0 <= a <= b <= 120 and b >= 30 and b != 300:
+                deck_left, deck_total = a, b
+
     clues = parse_clue_balance(lines, screen_state=screen_state)
     return HudSnapshot(
         round_num=round_num,
@@ -473,6 +596,10 @@ def parse_hud_snapshot(
         seals_owned=seal_owned,
         seals_max=seal_max,
         clues=clues,
+        hand_count=hand_count,
+        hand_max=hand_max,
+        deck_left=deck_left,
+        deck_total=deck_total,
     )
 
 

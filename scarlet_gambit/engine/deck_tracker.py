@@ -100,3 +100,7 @@ class DeckTracker:
     @property
     def chaos_count(self) -> int:
         return sum(1 for c in self.full_deck if c.is_chaos)
+
+    @property
+    def insignia_type_count(self) -> int:
+        return len({c.insignia for c in self.full_deck if c.insignia is not None})

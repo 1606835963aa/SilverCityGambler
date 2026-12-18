@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Any
 
 LOGICAL_W = 1920
 LOGICAL_H = 1080
@@ -74,6 +75,7 @@ BTN_PLAY = (1228, 692)
 BTN_DISCARD = (690, 683)
 BTN_RESET_HAND = (330, 816)
 BTN_SPEED_TOGGLE = (205, 56)
+NEUTRAL_CURSOR_POS = (960, 620)    # Safe empty table spot above hand to clear card hover-zoom
 
 # Shop buttons & regions
 BTN_SHOP_REROLL = (714, 968)
@@ -91,17 +93,19 @@ BTN_REWARD_PLUS = (1128, 524)      # [+] increment chest count button on reward 
 BTN_FIRST_CLEAR_EXIT = (705, 989)
 BTN_RECHALLENGE = (1216, 989)      # Right-side Rechallenge button on Obtained Items / First Clear screen
 BTN_MODAL_CANCEL = (706, 700)      # Fallback Cancel button on stamina refill / confirmation popups
-BTN_RETRY = (1220, 968)
+BTN_RETRY = (1220, 968)            # 2-button defeat screen right-side Rechallenge fallback
+BTN_FAILURE_RETRY_3BTN = (960, 988)  # 3-button defeat screen middle Rechallenge (strictly left of Claim Rewards!)
 BTN_CHALLENGE = (1680, 947)
 BTN_START_STAGE = (1668, 989)
 
-# Opponent selection cards & pagination arrows (for 05 Argos / 06 Gratia)
-OPPONENT_CARD_CENTERS = [(1251, 460), (1476, 460), (1700, 460)]
-BTN_OPPONENT_PAGE_PREV = (1130, 460)
-BTN_OPPONENT_PAGE_NEXT = (1825, 460)
+# Opponent selection right-side cards (next 3 opponents) & Q/E circular navigation arrows
+# Calibrated from live 1080p opponent_select capture
+OPPONENT_CARD_CENTERS = [(1245, 460), (1471, 460), (1698, 460)]
+BTN_OPPONENT_PAGE_PREV = (65, 531)
+BTN_OPPONENT_PAGE_NEXT = (1853, 531)
 
 # Stage difficulty rows:
-# Red Rose has 8 rows (I..VIII); Opponents 02-06 only have 3 rows (VI..VIII)
+# Red Rose has 8 rows (I..VIII); Opponents 02-06 have 3 rows labeled I..III (mapping to tiers VI..VIII)
 RED_ROSE_DIFFICULTY_ROWS: dict[str, tuple[int, int]] = {
     "I": (180, 185),
     "II": (180, 294),
@@ -114,10 +118,57 @@ RED_ROSE_DIFFICULTY_ROWS: dict[str, tuple[int, int]] = {
 }
 
 HIGH_OPPONENT_DIFFICULTY_ROWS: dict[str, tuple[int, int]] = {
-    "VI": (180, 185),
-    "VII": (180, 294),
-    "VIII": (180, 403),
+    "I": (180, 185),
+    "II": (180, 294),
+    "III": (180, 403),
 }
+
+LEGACY_HIGH_DIFF_TO_STAGE: dict[str, str] = {
+    "VI": "I",
+    "VII": "II",
+    "VIII": "III",
+}
+
+DEFAULT_HIGH_STAGE_TO_TIER: dict[str, str] = {
+    "I": "VI",
+    "II": "VII",
+    "III": "VIII",
+}
+
+
+def normalize_opponent_difficulty(opponent_id: str, difficulty: str) -> str:
+    """Normalize opponent-local stage difficulty (maps legacy VI..VIII -> I..III for opponents 02-06)."""
+    diff = str(difficulty or "").strip().upper()
+    if opponent_id == "red_rose":
+        return diff
+    return LEGACY_HIGH_DIFF_TO_STAGE.get(diff, diff)
+
+
+def resolve_effective_difficulty_tier(
+    opponent_id: str,
+    difficulty: str,
+    rules: dict[str, Any] | None = None,
+) -> str:
+    """Map an opponent's selected stage difficulty (e.g. Alf 'I') to its rules.difficulties tier (e.g. 'VI')."""
+    diff = str(difficulty or "").strip().upper()
+    if opponent_id == "red_rose":
+        return diff
+    tier_map: dict[str, str] = DEFAULT_HIGH_STAGE_TO_TIER
+    if rules and opponent_id in rules.get("opponents", {}):
+        raw_map = rules["opponents"][opponent_id].get("difficulty_tier_map")
+        if isinstance(raw_map, dict) and raw_map:
+            tier_map = {str(k).upper(): str(v).upper() for k, v in raw_map.items()}
+    if diff in tier_map:
+        return tier_map[diff]
+    return diff
+
+
+def get_difficulty_row_center(opponent_id: str, difficulty: str) -> tuple[int, int] | None:
+    """Return logical (x, y) center of the left-side difficulty row for any opponent (accepts legacy VI..VIII)."""
+    if opponent_id == "red_rose":
+        return RED_ROSE_DIFFICULTY_ROWS.get(str(difficulty).upper())
+    norm = normalize_opponent_difficulty(opponent_id, difficulty)
+    return HIGH_OPPONENT_DIFFICULTY_ROWS.get(norm)
 
 # Shop 2x2 slot boxes: (x0, y0, x1, y1) in logical 1920x1080 (exact 1px aligned to portrait borders)
 SHOP_SLOT_BOXES: list[tuple[int, int, int, int]] = [
@@ -141,13 +192,31 @@ ROI_CLUE_BALANCE = (335, 36, 465, 86)
 ROI_HUD_ROUND_SCORE = (1500, 40, 1900, 210)
 
 # Owned Informant vertical stack on left side (for drag-reordering & selling)
-# Calibrated from live 1080p shop capture (65px vertical pitch; up to 6 slots for Alf)
+# Calibrated from live 1080p shop captures:
+# - For 1..5 owned informants: ~65px vertical pitch starting at y=278
+# - For 6..8 owned informants (Alf + Ecstatic): tiles compress smoothly inside y=278..548 (54px pitch at 6 slots)
 INFORMANT_SLOT_CENTERS: list[tuple[int, int]] = [
     (340, 278),
     (340, 343),
     (340, 408),
     (340, 473),
     (340, 538),
-    (340, 603),
+    (340, 592),
+    (340, 646),
+    (340, 700),
 ]
+
+
+def get_informant_slot_center(slot_idx: int, total_owned: int) -> tuple[int, int] | None:
+    """Return exact logical (x, y) center for owned Informant `slot_idx` in the shop left panel."""
+    if slot_idx < 0 or slot_idx >= len(INFORMANT_SLOT_CENTERS):
+        return None
+    if total_owned <= 5:
+        return INFORMANT_SLOT_CENTERS[slot_idx]
+    # Compressed layout verified from 6/7 live shop capture (slot 0 center y=278, last slot center y=548)
+    span = max(1, min(total_owned, len(INFORMANT_SLOT_CENTERS)) - 1)
+    y = int(round(278 + (270.0 * min(slot_idx, span)) / span))
+    return (340, y)
+
+
 BTN_INFORMANT_SELL_OFFSET = (132, 0)  # Click Informant -> wait 0.32s -> 'N | 出售' pill button at x=472

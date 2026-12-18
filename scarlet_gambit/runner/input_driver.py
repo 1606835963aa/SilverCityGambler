@@ -27,7 +27,7 @@ class InputSink(Protocol):
 
 @dataclass
 class RecordedAction:
-    kind: str  # click | drag | sleep
+    kind: str  # click | drag | sleep | move
     coords: tuple[float, ...]
     reason: str = ""
 
@@ -58,6 +58,10 @@ class FakeInputSink:
     def drag(self, lx0: float, ly0: float, lx1: float, ly1: float, reason: str = "") -> None:
         self.check_failsafe()
         self.actions.append(RecordedAction("drag", (lx0, ly0, lx1, ly1), reason))
+
+    def move_to(self, lx: float, ly: float, reason: str = "") -> None:
+        self.check_failsafe()
+        self.actions.append(RecordedAction("move", (lx, ly), reason))
 
     def sleep(self, seconds: float) -> None:
         self.check_failsafe()
@@ -161,6 +165,15 @@ class Win32InputDriver:
         time.sleep(self._rng.uniform(0.03, 0.06))
         self._send_mouse_flag(MOUSEEVENTF_LEFTUP)
         time.sleep(self._rng.uniform(0.04, 0.08))
+
+    def move_to(self, lx: float, ly: float, reason: str = "") -> None:
+        """Move cursor to a neutral safe position without clicking (drops hovered card zoom)."""
+        self.check_failsafe()
+        if self.dry_run:
+            return
+        vp = self.get_viewport()
+        px, py = vp.to_physical(lx, ly)
+        self._user32.SetCursorPos(px, py)
 
     def drag(self, lx0: float, ly0: float, lx1: float, ly1: float, reason: str = "") -> None:
         """Smoothly drag an Informant slot vertically to reorder top-to-bottom resolution."""

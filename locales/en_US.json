@@ -26,6 +26,7 @@
     "fear": ["Fear"],
     "cunning": ["Cunning"],
     "delight": ["Delight"],
+    "ecstatic": ["Ecstatic", "Negative", "Fanatic"],
     "fated": ["Fated"]
   },
   "hand_types": {
@@ -70,7 +71,7 @@
       "Refill Stamina"
     ],
     "exit": ["Exit"],
-    "retry": ["Try Again", "Retry"],
+    "retry": ["Try Again", "Retry", "Challenge Again", "Rechallenge"],
     "first_clear": ["First-Clear Rewards", "First Clear"],
     "obtained_items": ["Items Obtained", "Obtained Items"],
     "contention_rewards": ["Contention Rewards", "Contention", "Free Time"],
@@ -80,7 +81,8 @@
     "remaining_discards": ["Remaining Discards"],
     "victory_reward": ["Victory Rewards"],
     "bonus_info": ["Bonus Info"],
-    "failure_markers": ["Defeat", "Try Again", "Failed"],
+    "failure_markers": ["Defeat", "Try Again", "Failed", "Contention Failed", "Challenge Failed"],
+    "pause_markers": ["Paused", "Leave Temporarily", "End & Tally"],
     "summary_markers": ["Highest Chip Value", "Most Played Hand", "Informant Combination"],
     "opponent_markers": ["Scarlet Sojourn", "Opponent", "Challenge"],
     "locked_markers": ["Locked", "Not Unlocked", "Clear previous"],

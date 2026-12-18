@@ -258,6 +258,145 @@ class TestEngineSeam(unittest.TestCase):
         rep_gratia = sim.benchmark("VI", "gratia", games=3, base_seed=500)
         self.assertGreaterEqual(rep_gratia.win_rate, 0.66)
 
+    def test_batch1_new_cards_ecstatic_slots_and_cornered_crown_guard(self) -> None:
+        """Batch-1 engine tests: Ensemble, Leap, Completionist, Picky, Ecstatic +1 slot, Cornered Crown guard."""
+        # 1. Ensemble (群像): non-face cards trigger Debut (+6 mult) & Encore (retrigger)!
+        two_pair_low = [
+            PlayingCard("4", "moon"),
+            PlayingCard("4", "rose"),
+            PlayingCard("2", "feather"),
+            PlayingCard("2", "snowflake"),
+        ]
+        br_no_ens = self.scoring.score_play(two_pair_low, informants=[OwnedInformant("inf_debut")])
+        br_with_ens = self.scoring.score_play(
+            two_pair_low,
+            informants=[OwnedInformant("inf_ensemble"), OwnedInformant("inf_debut")],
+        )
+        # Without Ensemble: 0 face cards -> base mult 2. With Ensemble: 4 face cards -> 2 + 24 = 26 mult!
+        self.assertEqual(br_no_ens.mult, 2.0)
+        self.assertEqual(br_with_ens.mult, 26.0)
+        self.assertGreater(br_with_ens.total_score, br_no_ens.total_score * 10)
+
+        # ShopPlanner buys Ensemble + Ecstatic + Fated (price 10) when owning Debut!
+        alf = OpponentConfig.from_rules(self.rules, "alf")
+        ens_offer = ShopOffer(
+            slot_index=0,
+            card_id="inf_ensemble",
+            category="informant",
+            price=10,
+            edition="ecstatic",
+            fated=True,
+            raw_name="群像",
+        )
+        s_ens = ShopState(
+            offers=[ens_offer],
+            clues=31,
+            informants=[
+                OwnedInformant("inf_debut"),
+                OwnedInformant("inf_twin_crown"),
+                OwnedInformant("inf_cornered_crown"),
+            ],
+            hand_levels=default_hand_levels(),
+            round_completed=6,
+            total_rounds=12,
+            next_round_target=3500,
+            opponent=alf,
+            difficulty="I",
+            fated_chance=0.2,
+        )
+        dec_ens = self.shop_planner.choose_action(s_ens)
+        self.assertEqual(dec_ens.action, "buy")
+        self.assertEqual(dec_ens.slot_index, 0)
+
+        # Ecstatic offer can ALSO be bought when regular slots are completely full (6/6 on Alf)!
+        full_infs = [OwnedInformant("inf_debut", fated=True)] + [
+            OwnedInformant("inf_twin_crown", fated=True) for _ in range(5)
+        ]
+        s_full_ecstatic = ShopState(
+            offers=[ens_offer],
+            clues=20,
+            informants=full_infs,
+            hand_levels=default_hand_levels(),
+            round_completed=6,
+            total_rounds=12,
+            next_round_target=5000,
+            opponent=alf,
+            difficulty="I",
+            max_informant_slots=6,
+        )
+        dec_full_ec = self.shop_planner.choose_action(s_full_ecstatic)
+        self.assertEqual(dec_full_ec.action, "buy")
+        self.assertEqual(dec_full_ec.slot_index, 0)
+
+        # 2. Leap (跳跃): gap-of-1 straight A-Q-10-8-6 and Ace-low A-3-4-6-7
+        gapped = [
+            PlayingCard("A", "moon"),
+            PlayingCard("Q", "rose"),
+            PlayingCard("10", "feather"),
+            PlayingCard("8", "snowflake"),
+            PlayingCard("6", "moon"),
+        ]
+        self.assertEqual(self.scoring.score_play(gapped, informants=[]).hand_type, "high_card")
+        self.assertEqual(
+            self.scoring.score_play(gapped, informants=[OwnedInformant("inf_leap")]).hand_type,
+            "straight",
+        )
+        gapped_low = [
+            PlayingCard("A", "moon"),
+            PlayingCard("3", "rose"),
+            PlayingCard("4", "feather"),
+            PlayingCard("6", "snowflake"),
+            PlayingCard("7", "moon"),
+        ]
+        self.assertEqual(
+            self.scoring.score_play(gapped_low, informants=[OwnedInformant("inf_leap")]).hand_type,
+            "straight",
+        )
+
+        # 3. Completionist (全成就者): x(1 + 0.3 * distinct insignia types) and sorted to bottom (Tier 3)
+        comp = OwnedInformant("inf_completionist")
+        br_c0 = self.scoring.score_play(two_pair_low, informants=[comp], deck_insignia_types=0)
+        br_c3 = self.scoring.score_play(two_pair_low, informants=[comp], deck_insignia_types=3)
+        self.assertAlmostEqual(br_c0.mult, 2.0)
+        self.assertAlmostEqual(br_c3.mult, 2.0 * 1.9, places=4)
+        self.assertEqual(
+            self.scoring.optimal_informant_order([comp, OwnedInformant("inf_mirror_crown")]),
+            [1, 0],
+        )
+
+        # 4. Cornered Crown (穷途之冠): protects discards_left == 2 when on pace (+15 mult across remaining plays!)
+        hand_cc = [
+            PlayingCard("K", "moon"),
+            PlayingCard("K", "rose"),
+            PlayingCard("9", "moon"),
+            PlayingCard("6", "moon"),
+            PlayingCard("3", "moon"),
+            PlayingCard("2", "feather"),
+            PlayingCard("4", "snowflake"),
+            PlayingCard("5", "rose"),
+        ]
+        deck_cc = [
+            c
+            for c in build_initial_deck(alf)
+            if (c.rank, c.suit) not in {(h.rank, h.suit) for h in hand_cc}
+        ]
+        # Pair of Ks with Cornered Crown (+15 mult) scores ~ (30+20) * (2+15) = 850 per play;
+        # across 3 plays = 2550 >= 2200 * 0.95 -> MUST play and keep discards_left == 2!
+        st_cc = RoundState(
+            hand=hand_cc,
+            deck_remaining=deck_cc,
+            hand_levels=default_hand_levels(),
+            informants=[OwnedInformant("inf_cornered_crown")],
+            score_current=0,
+            score_target=2200,
+            plays_left=3,
+            discards_left=2,
+            opponent=alf,
+            difficulty="VI",
+        )
+        dec_cc = self.play_planner.choose_action(st_cc, rng=random.Random(99))
+        self.assertEqual(dec_cc.action, "play")
+
 
 if __name__ == "__main__":
     unittest.main()

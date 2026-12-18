@@ -38,10 +38,11 @@
     "high_card":      { "rank": 1, "base_chips": 10,  "base_mult": 1,  "level_chips": 10, "level_mult": 2 }
   },
   "editions": {
-    "fear":    { "op": "add_chips", "value": 50,  "price_markup": 2 },
-    "cunning": { "op": "add_mult",  "value": 10,  "price_markup": 3 },
-    "delight": { "op": "mul_mult",  "value": 1.5, "price_markup": 5 },
-    "fated":   { "op": "tag",       "unsellable": true, "price_markup": 0 }
+    "fear":     { "op": "add_chips",   "value": 50,  "price_markup": 2 },
+    "cunning":  { "op": "add_mult",    "value": 10,  "price_markup": 3 },
+    "delight":  { "op": "mul_mult",    "value": 1.5, "price_markup": 5 },
+    "ecstatic": { "op": "modify_rule", "rule": "informant_slots_delta", "value": 1, "price_markup": 5 },
+    "fated":    { "op": "tag",         "unsellable": true, "price_markup": 0 }
   },
   "insignias": {
     "seize":       { "trigger": "on_card_scored", "op": "add_chips", "value": 30 },
@@ -72,7 +73,7 @@
     },
     "alf": {
       "index": 2,
-      "name": { "en": "Alf", "zh": "阿尔夫" },
+      "name": { "en": "Alf", "zh": "阿芙" },
       "ability": "unsated_curiosity",
       "starting_clues_bonus": 0,
       "hand_size": 8,
@@ -81,7 +82,8 @@
       "plays_per_round": 3,
       "discards_per_round": 4,
       "deck_preset": "standard_52",
-      "available_difficulties": ["VI", "VII", "VIII"]
+      "available_difficulties": ["I", "II", "III"],
+      "difficulty_tier_map": { "I": "VI", "II": "VII", "III": "VIII" }
     },
     "lorin": {
       "index": 3,
@@ -94,7 +96,8 @@
       "plays_per_round": 4,
       "discards_per_round": 4,
       "deck_preset": "no_face_cards",
-      "available_difficulties": ["VI", "VII", "VIII"]
+      "available_difficulties": ["I", "II", "III"],
+      "difficulty_tier_map": { "I": "VI", "II": "VII", "III": "VIII" }
     },
     "bentham": {
       "index": 4,
@@ -109,7 +112,8 @@
       "deck_preset": "standard_52",
       "no_interest_bonus": true,
       "remaining_discards_clue_bonus": 1,
-      "available_difficulties": ["VI", "VII", "VIII"]
+      "available_difficulties": ["I", "II", "III"],
+      "difficulty_tier_map": { "I": "VI", "II": "VII", "III": "VIII" }
     },
     "argos": {
       "index": 5,
@@ -122,7 +126,8 @@
       "plays_per_round": 4,
       "discards_per_round": 4,
       "deck_preset": "standard_52",
-      "available_difficulties": ["VI", "VII", "VIII"]
+      "available_difficulties": ["I", "II", "III"],
+      "difficulty_tier_map": { "I": "VI", "II": "VII", "III": "VIII" }
     },
     "gratia": {
       "index": 6,
@@ -135,7 +140,8 @@
       "plays_per_round": 4,
       "discards_per_round": 4,
       "deck_preset": "moon_feather_52",
-      "available_difficulties": ["VI", "VII", "VIII"]
+      "available_difficulties": ["I", "II", "III"],
+      "difficulty_tier_map": { "I": "VI", "II": "VII", "III": "VIII" }
     }
   },
   "difficulties": {
@@ -202,8 +208,8 @@
       "discard_delta": 0,
       "fated_chance": 0.2,
       "has_finale": true,
-      "thresholds_verified": false,
-      "thresholds": [150, 225, 300, 1100, 1650, 2200, 3500, 5250, 7000, 8000, 14000, 20000]
+      "thresholds_verified": true,
+      "thresholds": [150, 225, 300, 1100, 1650, 2200, 3500, 5250, 7000, 8000, 12000, 20000]
     },
     "VII": {
       "roman": "VII",

@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from scarlet_gambit.data_loader import CardDatabase, load_rules
+from scarlet_gambit.vision.coordinates import resolve_effective_difficulty_tier
 from .deck_tracker import DeckTracker
 from .models import (
     OpponentConfig,
@@ -156,7 +157,8 @@ class HeadlessSimulator:
     ) -> RunResult:
         rng = random.Random(seed)
         opp = OpponentConfig.from_rules(self.rules, opponent_id)
-        diff = self.rules["difficulties"][difficulty]
+        eff_tier = resolve_effective_difficulty_tier(opponent_id, difficulty, self.rules)
+        diff = self.rules["difficulties"][eff_tier]
         econ = self.rules["economy"]
 
         total_rounds = int(diff["regular_rounds"])
@@ -207,6 +209,7 @@ class HeadlessSimulator:
                     lagers_used=lagers_used,
                     seals_used=seals_used,
                     deck_chaos_count=tracker.chaos_count,
+                    deck_insignia_types=tracker.insignia_type_count,
                 )
                 decision = self.play_planner.choose_action(rstate, rng=rng)
                 idxs = sorted(decision.indices)
@@ -214,7 +217,9 @@ class HeadlessSimulator:
                 if decision.action == "discard" and discards_left > 0 and idxs:
                     discarded = [hand[i] for i in idxs]
                     # Apply on_discard Informants (Betrayer, Commoner's Chronicle)
-                    face_disc = sum(1 for c in discarded if c.is_face)
+                    face_disc = sum(
+                        1 for c in discarded if (not c.is_chaos) and (mods["all_cards_are_face"] or c.is_face)
+                    )
                     ins_disc = sum(1 for c in discarded if c.insignia is not None)
                     for inf in informants:
                         if inf.card_id == "inf_betrayer" and face_disc:
@@ -242,6 +247,7 @@ class HeadlessSimulator:
                     discards_left=discards_left,
                     consecutive_high_card=consec_hc,
                     deck_chaos_count=tracker.chaos_count,
+                    deck_insignia_types=tracker.insignia_type_count,
                     mutate_informants=True,
                     expected_value_mode=True,
                 )
@@ -354,15 +360,18 @@ class HeadlessSimulator:
                             ht = cdef.upgrade_hand_type
                             hand_levels[ht] = hand_levels.get(ht, 1) + 1
                             lagers_used += 1
-                    elif off.category == "informant" and off.card_id and len(informants) < opp.informant_slots:
-                        informants.append(
-                            OwnedInformant(
-                                card_id=off.card_id,
-                                edition=off.edition,
-                                fated=off.fated,
-                                buy_price=off.price,
+                    elif off.category == "informant" and off.card_id:
+                        ecstatic_cnt = sum(1 for i in informants if i.edition == "ecstatic")
+                        cap = opp.informant_slots + ecstatic_cnt + (1 if off.edition == "ecstatic" else 0)
+                        if len(informants) < cap:
+                            informants.append(
+                                OwnedInformant(
+                                    card_id=off.card_id,
+                                    edition=off.edition,
+                                    fated=off.fated,
+                                    buy_price=off.price,
+                                )
                             )
-                        )
                     elif off.category == "seal" and off.card_id == "seal_data_leak":
                         clues += min(20, clues)
                         seals_used += 1

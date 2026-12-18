@@ -763,7 +763,7 @@
       "category": "informant",
       "rarity": "common",
       "base_price": 4,
-      "name": { "en": "Mirror Crown", "zh": "" },
+      "name": { "en": "Mirror Crown", "zh": "镜中之冠" },
       "ocr_aliases": { "zh": [], "en": [] },
       "effect_text": {
         "en": "+10 Integrity if played hand contains a Two Pair",
@@ -771,8 +771,8 @@
       },
       "upgrade_hand_type": null,
       "effects": [{ "trigger": "on_hand_played", "condition": { "contains_hand": "two_pair" }, "op": "add_mult", "value": 10 }],
-      "confirmed": { "en": true, "zh": false },
-      "notes": "Verified from SilverPalaceMeta."
+      "confirmed": { "en": true, "zh": true },
+      "notes": "Verified from SilverPalaceMeta and live Alf run."
     },
     {
       "id": "inf_favor_crown",
@@ -1124,7 +1124,7 @@
       "category": "informant",
       "rarity": "rare",
       "base_price": 6,
-      "name": { "en": "The Deal", "zh": "" },
+      "name": { "en": "The Deal", "zh": "交易" },
       "ocr_aliases": { "zh": [], "en": [] },
       "effect_text": {
         "en": "Maximum hand size -1, Discards per round +3",
@@ -1135,8 +1135,8 @@
         { "trigger": "passive_rule", "op": "modify_rule", "rule": "hand_size_delta", "value": -1 },
         { "trigger": "passive_rule", "op": "modify_rule", "rule": "discards_delta", "value": 3 }
       ],
-      "confirmed": { "en": true, "zh": false },
-      "notes": "Verified from Kaiden.gg & SilverPalaceMeta Scarlet Invitation list."
+      "confirmed": { "en": true, "zh": true },
+      "notes": "Verified from Kaiden.gg, SilverPalaceMeta, and live Alf run."
     },
     {
       "id": "inf_the_benevolent",
@@ -1194,16 +1194,80 @@
       "category": "informant",
       "rarity": "common",
       "base_price": 5,
-      "name": { "en": "Steadfast Crown", "zh": "" },
+      "name": { "en": "Steadfast Crown", "zh": "初衷之冠" },
       "ocr_aliases": { "zh": [], "en": [] },
       "effect_text": {
-        "en": "Grants 5 Insider Info when playing High Card consecutively",
-        "zh": "连续打出散证时获得5则秘密线索"
+        "en": "Grants 7 Insider Info when playing High Card consecutively",
+        "zh": "连续打出散证时获得7则秘密线索"
       },
       "upgrade_hand_type": null,
-      "effects": [{ "trigger": "on_hand_played", "condition": { "consecutive_hand": "high_card" }, "op": "grant_clues", "value": 5 }],
-      "confirmed": { "en": true, "zh": false },
-      "notes": "Verified from SilverPalaceMeta."
+      "effects": [{ "trigger": "on_hand_played", "condition": { "consecutive_hand": "high_card" }, "op": "grant_clues", "value": 7 }],
+      "confirmed": { "en": true, "zh": true },
+      "notes": "Verified from SilverPalaceMeta and live Alf run."
+    },
+    {
+      "id": "inf_ensemble",
+      "category": "informant",
+      "rarity": "rare",
+      "base_price": 5,
+      "name": { "en": "Ensemble", "zh": "群像" },
+      "ocr_aliases": { "zh": [], "en": ["Pareidolia"] },
+      "effect_text": {
+        "en": "All cards are considered face cards",
+        "zh": "所有传闻均视为人物传闻"
+      },
+      "upgrade_hand_type": null,
+      "effects": [{ "trigger": "passive_rule", "op": "modify_rule", "rule": "all_cards_are_face" }],
+      "confirmed": { "en": false, "zh": true },
+      "notes": "Verified from live Alf run (base price 5; 10 with Ecstatic +5 edition)."
+    },
+    {
+      "id": "inf_picky",
+      "category": "informant",
+      "rarity": "common",
+      "base_price": 4,
+      "name": { "en": "Picky", "zh": "挑剔" },
+      "ocr_aliases": { "zh": [], "en": [] },
+      "effect_text": {
+        "en": "Discards per round +1",
+        "zh": "弃牌次数+1"
+      },
+      "upgrade_hand_type": null,
+      "effects": [{ "trigger": "passive_rule", "op": "modify_rule", "rule": "discards_delta", "value": 1 }],
+      "confirmed": { "en": false, "zh": true },
+      "notes": "Verified from live Alf run (common, base price 4)."
+    },
+    {
+      "id": "inf_leap",
+      "category": "informant",
+      "rarity": "uncommon",
+      "base_price": 7,
+      "name": { "en": "Leap", "zh": "跳跃" },
+      "ocr_aliases": { "zh": [], "en": ["Shortcut"] },
+      "effect_text": {
+        "en": "Straights can be made with gaps of 1 rank",
+        "zh": "连环可以跳过1个点数"
+      },
+      "upgrade_hand_type": null,
+      "effects": [{ "trigger": "passive_rule", "op": "modify_rule", "rule": "shortcut_straight" }],
+      "confirmed": { "en": false, "zh": true },
+      "notes": "Verified from live Alf run (uncommon, base price 7)."
+    },
+    {
+      "id": "inf_completionist",
+      "category": "informant",
+      "rarity": "rare",
+      "base_price": 8,
+      "name": { "en": "Completionist", "zh": "全成就者" },
+      "ocr_aliases": { "zh": [], "en": [] },
+      "effect_text": {
+        "en": "Gains x0.3 Integrity for each distinct Insignia type in your deck",
+        "zh": "牌组中每有1种不同的印记，×0.3可信度"
+      },
+      "upgrade_hand_type": null,
+      "effects": [{ "trigger": "on_hand_played", "op": "mul_mult_per_deck_insignia_type", "value": 0.3 }],
+      "confirmed": { "en": false, "zh": true },
+      "notes": "Verified from live Alf run (rare, base price 8)."
     }
   ]
 }

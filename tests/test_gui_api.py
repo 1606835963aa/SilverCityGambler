@@ -101,16 +101,36 @@ class TestGuiServerAndController(unittest.TestCase):
         self.assertEqual(code, 403)
         self.assertEqual(body.get("error"), "invalid_session_token")
 
+        code_v, body_v = _http_json(
+            f"{self.base_url}/api/runner/config",
+            method="POST",
+            payload={"difficulty": "V"},
+            headers=self.auth_headers,
+        )
+        self.assertEqual(code_v, 200)
+        self.assertEqual(body_v["config"]["difficulty"], "V")
+
         code2, body2 = _http_json(
             f"{self.base_url}/api/runner/config",
             method="POST",
-            payload={"opponent_id": "lorin", "difficulty": "II"},
+            payload={"opponent_id": "lorin"},
             headers=self.auth_headers,
         )
         self.assertEqual(code2, 200)
-        # Lorin only supports VI..VIII, so difficulty auto-reconciles cleanly
+        # Lorin only supports I..III (tiers VI..VIII), so previous V auto-reconciles cleanly to I
         self.assertEqual(body2["config"]["opponent_id"], "lorin")
-        self.assertEqual(body2["config"]["difficulty"], "VI")
+        self.assertEqual(body2["config"]["difficulty"], "I")
+
+        # Legacy tier input 'VII' maps gracefully to opponent-local 'II'
+        code3, body3 = _http_json(
+            f"{self.base_url}/api/runner/config",
+            method="POST",
+            payload={"opponent_id": "alf", "difficulty": "VII"},
+            headers=self.auth_headers,
+        )
+        self.assertEqual(code3, 200)
+        self.assertEqual(body3["config"]["opponent_id"], "alf")
+        self.assertEqual(body3["config"]["difficulty"], "II")
 
     def test_state_meta_cards_and_icons(self) -> None:
         code, state = _http_json(f"{self.base_url}/api/state")
@@ -121,6 +141,10 @@ class TestGuiServerAndController(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertEqual(len(meta["opponents"]), 6)
         self.assertEqual(len(meta["difficulties"]), 8)
+        alf_meta = next(o for o in meta["opponents"] if o["id"] == "alf")
+        self.assertEqual(alf_meta["name"]["zh"], "阿芙")
+        self.assertEqual(alf_meta["available_difficulties"], ["I", "II", "III"])
+        self.assertEqual(alf_meta["difficulty_tier_map"], {"I": "VI", "II": "VII", "III": "VIII"})
 
         code, catalog = _http_json(f"{self.base_url}/api/cards")
         self.assertEqual(code, 200)

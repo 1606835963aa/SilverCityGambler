@@ -1,6 +1,6 @@
 """Pure visual stage progression scanner for the Scarlet Gambit Level Selection screen.
 
-Distinguishes each difficulty row (I..VIII for Red Rose, VI..VIII for higher opponents)
+Distinguishes each difficulty row (I..VIII for Red Rose, I..III for opponents 02-06)
 purely from its left-side badge pixels in logical 1920x1080 space (language-agnostic):
   - 'cleared'  : bright green circular checkmark icon (green_ratio >= 0.04)
   - 'locked'   : neutral grey-white padlock ring icon (lock_ratio >= 0.025)

@@ -31,23 +31,33 @@ class ScoringEngine:
         self.insignias_table: dict[str, dict[str, Any]] = self.rules["insignias"]
 
     def active_rules(self, informants: list[OwnedInformant]) -> dict[str, Any]:
-        """Extract passive rule modifications granted by owned Informants."""
+        """Extract passive rule modifications granted by owned Informants and editions."""
         mods: dict[str, Any] = {
             "all_played_cards_score": False,
             "four_card_flush_straight": False,
+            "all_cards_are_face": False,
+            "shortcut_straight": False,
             "hand_size_delta": 0,
             "discards_delta": 0,
+            "informant_slots_delta": 0,
         }
         for inst in informants:
+            if inst.edition == "ecstatic":
+                mods["informant_slots_delta"] += 1
             cdef = self.card_db.get(inst.card_id)
             if not cdef:
                 continue
             for eff in cdef.effects:
                 if eff.get("trigger") == "passive_rule" and eff.get("op") == "modify_rule":
                     rname = eff.get("rule")
-                    if rname in ("all_played_cards_score", "four_card_flush_straight"):
+                    if rname in (
+                        "all_played_cards_score",
+                        "four_card_flush_straight",
+                        "all_cards_are_face",
+                        "shortcut_straight",
+                    ):
                         mods[rname] = True
-                    elif rname in ("hand_size_delta", "discards_delta"):
+                    elif rname in ("hand_size_delta", "discards_delta", "informant_slots_delta"):
                         mods[rname] += int(eff.get("value", 0))
         return mods
 
@@ -59,9 +69,12 @@ class ScoringEngine:
         return chips, mult
 
     def _find_straight_indices(
-        self, cards: list[PlayingCard], needed: int = 5
+        self,
+        cards: list[PlayingCard],
+        needed: int = 5,
+        shortcut: bool = False,
     ) -> list[int] | None:
-        """Return indices forming a straight of length >= needed (supports Ace-low)."""
+        """Return indices forming a straight of length >= needed (supports Ace-low & Leap/Shortcut gaps of 1)."""
         val_to_idx: dict[int, int] = {}
         for idx, c in enumerate(cards):
             if c.is_chaos:
@@ -73,15 +86,38 @@ class ScoringEngine:
             return None
 
         vals = set(val_to_idx.keys())
-        # Check high-to-low runs (14 down to 2, plus Ace-low where A=1)
-        for top in range(14, needed - 1, -1):
-            run = list(range(top, top - needed, -1))
-            if all(r in vals for r in run):
-                return [val_to_idx[r] for r in run]
-        # Ace-low straight (A-2-3-4-5 or A-2-3-4 with Clemency)
-        low_run = [14] + list(range(2, needed + 1))
-        if all(r in vals for r in low_run):
-            return [val_to_idx[r] for r in low_run]
+        if not shortcut:
+            # Check high-to-low runs (14 down to 2, plus Ace-low where A=1)
+            for top in range(14, needed - 1, -1):
+                run = list(range(top, top - needed, -1))
+                if all(r in vals for r in run):
+                    return [val_to_idx[r] for r in run]
+            # Ace-low straight (A-2-3-4-5 or A-2-3-4 with Clemency)
+            low_run = [14] + list(range(2, needed + 1))
+            if all(r in vals for r in low_run):
+                return [val_to_idx[r] for r in low_run]
+            return None
+
+        # Shortcut straight (Leap / 跳跃): adjacent ranks in sorted order may differ by 1 or 2
+        def _longest_gap_run(ordered_desc: list[int]) -> list[int] | None:
+            chain: list[int] = []
+            for r in ordered_desc:
+                if not chain or 1 <= (chain[-1] - r) <= 2:
+                    chain.append(r)
+                    if len(chain) >= needed:
+                        return chain[:needed]
+                else:
+                    chain = [r]
+            return None
+
+        hi_chain = _longest_gap_run(sorted(vals, reverse=True))
+        if hi_chain is not None:
+            return [val_to_idx[r] for r in hi_chain]
+        if 14 in vals:
+            low_vals = sorted((vals - {14}) | {1}, reverse=True)
+            low_chain = _longest_gap_run(low_vals)
+            if low_chain is not None:
+                return [val_to_idx[14 if r == 1 else r] for r in low_chain]
         return None
 
     def _find_flush_indices(
@@ -108,6 +144,7 @@ class ScoringEngine:
         played: list[PlayingCard],
         four_card_flush_straight: bool = False,
         all_played_cards_score: bool = False,
+        shortcut_straight: bool = False,
     ) -> tuple[str, frozenset[str], tuple[int, ...]]:
         """Evaluate best hand type, exact contained sub-hand set, and scoring card indices."""
         if not played:
@@ -124,7 +161,7 @@ class ScoringEngine:
         counts = [len(idxs) for _, idxs in sorted_groups]
 
         flush_idxs = self._find_flush_indices(played, needed=needed_fs)
-        straight_idxs = self._find_straight_indices(played, needed=needed_fs)
+        straight_idxs = self._find_straight_indices(played, needed=needed_fs, shortcut=shortcut_straight)
 
         contained: set[str] = {"high_card"}
         if counts and counts[0] >= 2:
@@ -187,11 +224,19 @@ class ScoringEngine:
 
         return best, frozenset(contained), final_scoring
 
-    def _matches_card_condition(self, card: PlayingCard, cond: dict[str, Any] | None) -> bool:
+    def _matches_card_condition(
+        self,
+        card: PlayingCard,
+        cond: dict[str, Any] | None,
+        *,
+        all_cards_are_face: bool = False,
+    ) -> bool:
         if not cond:
             return True
-        if cond.get("is_face_card") and not card.is_face:
-            return False
+        if cond.get("is_face_card"):
+            is_face = (not card.is_chaos) if all_cards_are_face else card.is_face
+            if not is_face:
+                return False
         if cond.get("is_unenhanced") and not card.is_unenhanced:
             return False
         if cond.get("is_odd_rank") and (card.is_chaos or card.rank not in ODD_RANKS):
@@ -251,6 +296,7 @@ class ScoringEngine:
         discards_left: int = 4,
         consecutive_high_card: int = 0,
         deck_chaos_count: int = 0,
+        deck_insignia_types: int = 0,
         mutate_informants: bool = False,
         expected_value_mode: bool = True,
     ) -> ScoreBreakdown:
@@ -267,6 +313,7 @@ class ScoringEngine:
             played,
             four_card_flush_straight=mods["four_card_flush_straight"],
             all_played_cards_score=mods["all_played_cards_score"],
+            shortcut_straight=mods["shortcut_straight"],
         )
         played_count = len(played)
         scoring_count = len(scoring_indices)
@@ -294,7 +341,9 @@ class ScoringEngine:
                     if (
                         eff.get("trigger") == "on_card_scored"
                         and eff.get("op") == "retrigger"
-                        and self._matches_card_condition(card, eff.get("condition"))
+                        and self._matches_card_condition(
+                            card, eff.get("condition"), all_cards_are_face=mods["all_cards_are_face"]
+                        )
                     ):
                         triggers += int(eff.get("value", 1))
 
@@ -325,7 +374,9 @@ class ScoringEngine:
                         op = eff.get("op")
                         if op == "retrigger":
                             continue
-                        if not self._matches_card_condition(card, eff.get("condition")):
+                        if not self._matches_card_condition(
+                            card, eff.get("condition"), all_cards_are_face=mods["all_cards_are_face"]
+                        ):
                             continue
                         if op == "add_chips":
                             chips += float(eff["value"])
@@ -406,6 +457,9 @@ class ScoringEngine:
                         mult += float(eff["value"]) * total_upgrades
                     elif op == "add_chips_per_deck_insignia":
                         chips += float(eff["value"]) * deck_chaos_count
+                    elif op == "mul_mult_per_deck_insignia_type":
+                        if deck_insignia_types > 0:
+                            mult *= 1.0 + float(eff["value"]) * deck_insignia_types
                     elif op == "add_chips_per_unscored_played":
                         chips += float(eff["value"]) * unscored_count
                     elif op == "add_mult_per_owned_informant":
@@ -465,7 +519,7 @@ class ScoringEngine:
             if cdef:
                 for eff in cdef.effects:
                     op = eff.get("op", "")
-                    if op in ("mul_mult", "mul_scaled_mult"):
+                    if op in ("mul_mult", "mul_scaled_mult", "mul_mult_per_deck_insignia_type"):
                         has_mul = True
                     elif op in (
                         "add_mult",

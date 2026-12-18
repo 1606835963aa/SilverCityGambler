@@ -468,16 +468,7 @@ def parse_shop_offers(
         full_body = " ".join(body_texts)
         full_slot_text = " ".join([raw_title, full_body])
 
-        # Detect editions & Fated tag across all locales
-        editions: list[str] = []
-        for loc in locales:
-            for ed in loc.detect_editions(full_slot_text):
-                if ed not in editions:
-                    editions.append(ed)
-        fated = "fated" in editions
-        scoring_edition = next((e for e in editions if e in ("delight", "cunning", "fear")), None)
-
-        # Resolve card identity:
+        # Resolve card identity BEFORE edition description fallbacks so Wax Seals don't false-trigger edition tags
         # 1. Exact/alias/fuzzy lookup on title + effect text
         card_def = card_db.lookup(
             raw_title,
@@ -498,9 +489,70 @@ def parse_shop_offers(
             elif any(k in full_slot_text for k in ("之冠", "知情者", "Crown", "Informant")):
                 category = "informant"
 
+        # Detect editions & Fated tag across all locales (+ description fallbacks when WinRT drops colored keywords)
+        editions: list[str] = []
+        for loc in locales:
+            for ed in loc.detect_editions(full_slot_text):
+                if ed not in editions:
+                    editions.append(ed)
+
+        slot_norm = normalize_text(full_slot_text)
+        body_compact = re.sub(r"\s+", "", full_body)
+        fated = "fated" in editions
+        if not fated and (
+            any(
+                k in slot_norm
+                for k in (
+                    "无法卖出或摧毁",
+                    "无法卖出",
+                    "无氵去卖出",
+                    "卖出或摧毁",
+                    "卖出或港毁",
+                    "cannotbesold",
+                    "cannotbedestroyed",
+                )
+            )
+            or ("卖出" in slot_norm and ("摧毁" in slot_norm or "港毁" in slot_norm or "无" in slot_norm))
+        ):
+            fated = True
+
+        if "ecstatic" not in editions and (
+            any(
+                k in slot_norm
+                for k in ("知情者上限+1", "知情者数量上限+1", "informantslot", "+1informantslot")
+            )
+            or bool(re.search(r"知情者(?:数量)?上限[+十]\s*1", body_compact))
+        ):
+            editions.append("ecstatic")
+
+        if category != "seal":
+            if "delight" not in editions and (
+                "愉悦" in slot_norm
+                or bool(re.search(r"[:：]\s*[×xX]\s*1\.5\s*可信度", body_compact))
+            ):
+                editions.append("delight")
+            if "cunning" not in editions and (
+                "狡猾" in slot_norm
+                or bool(re.search(r"[:：]\s*[+十]\s*10\s*可信度", body_compact))
+            ):
+                editions.append("cunning")
+            if "fear" not in editions and (
+                "恐惧" in slot_norm
+                or bool(re.search(r"[:：]\s*(?:传[闻闾园][+十]\s*50|[+十]\s*50\s*传[闻闾园])", body_compact))
+            ):
+                editions.append("fear")
+
+        scoring_edition = next(
+            (e for e in ("ecstatic", "delight", "cunning", "fear") if e in editions),
+            None,
+        )
+        if category == "seal":
+            # Wax Seals cannot carry Informant editions (e.g. Pretense's own effect mentions '狡猾')
+            scoring_edition = None
+
         # Price sanity validation against known base_price + edition markup
         if card_def is not None and card_def.base_price is not None:
-            markup = {"fear": 2, "cunning": 3, "delight": 5}.get(scoring_edition or "", 0)
+            markup = {"fear": 2, "cunning": 3, "delight": 5, "ecstatic": 5}.get(scoring_edition or "", 0)
             expected_price = card_def.base_price + markup
             if price is None:
                 price = expected_price

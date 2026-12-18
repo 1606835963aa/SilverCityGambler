@@ -72,7 +72,7 @@ class PlayingCard:
 @dataclass
 class OwnedInformant:
     card_id: str
-    edition: str | None = None  # fear | cunning | delight | None
+    edition: str | None = None  # fear | cunning | delight | ecstatic | None
     fated: bool = False
     scaled_chips: float = 0.0
     scaled_mult: float = 0.0
@@ -150,6 +150,7 @@ class RoundState:
     lagers_used: int = 0
     seals_used: int = 0
     deck_chaos_count: int = 0
+    deck_insignia_types: int = 0
 
     @property
     def deficit(self) -> int:
@@ -210,6 +211,7 @@ class ShopState:
     lagers_used: int = 0
     seals_used: int = 0
     fated_chance: float = 0.0
+    max_informant_slots: int | None = None
 
 
 @dataclass(frozen=True)
