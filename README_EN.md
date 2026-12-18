@@ -44,7 +44,7 @@
     <td width="50%" align="center">
       <img src="docs/images/preview_catalog_dark.webp" alt="Silver City Gambler Dark Mode Card Catalog" />
       <br />
-      <sub><b>Dark Mode · Bilingual Card Catalog</b> (73 cards · 44 UID-free artworks)</sub>
+      <sub><b>Dark Mode · Bilingual Card Catalog</b> (77 cards · 44 UID-free artworks)</sub>
     </td>
     <td width="50%" align="center">
       <img src="docs/images/preview_console_light.webp" alt="Silver City Gambler Light Mode Console" />
@@ -56,7 +56,7 @@
 
 > [!IMPORTANT]
 > - **Pure Vision · Zero Intrusion**: Built strictly on screen capture, local Windows WinRT OCR, and OS-level mouse input (`SendInput`). **No memory reading, DLL injection, packet interception, or anti-cheat bypass.**
-> - **Zero Stamina / Free Time Spend**: Hard-coded safety guard ensures the assistant **never clicks the stamina-consuming "Claim Reward" (Free Time) button** on settlement screens.
+> - **Opt-In Free Time Claiming & Anti-Crystal Guard**: Stamina / Free Time reward claiming is **disabled by default**. When explicitly enabled (by run count or drain mode), it works across both victory and defeat settlement screens, automatically steps down batch size via `[-]` when Free Time is lower than batch cost, and **never confirms Reactor Crystal refill popups**.
 > - **Unofficial & Risk Notice**: Licensed under [GNU AGPL-3.0](LICENSE) for computer vision & deckbuilder AI research. Not affiliated with *Silver Palace* or its developers. Automated input may violate online game terms of service — use at your own risk.
 
 ---
@@ -67,7 +67,7 @@
 
 No Python installation required — download the standalone Windows desktop app:
 
-1. Download `SilverCityGambler-v1.0.0-win64.zip` from **[GitHub Releases](https://github.com/1606835963aa/SilverCityGambler/releases/latest)**.
+1. Download `SilverCityGambler-v1.0.1-win64.zip` from **[GitHub Releases](https://github.com/1606835963aa/SilverCityGambler/releases/latest)**.
 2. **Extract the entire ZIP** to any folder (both ASCII and CJK paths supported), then double-click **`SilverCityGambler.exe`** to open the native desktop app (no browser tab, no console window).
 3. Launch *Silver Palace* in any **16:9** window or fullscreen, open *Scarlet Gambit*, and press **`F9`** (or click **Start**) to begin.
 
@@ -86,8 +86,8 @@ No Python installation required — download the standalone Windows desktop app:
 | :--- | :--- |
 | 🎯 **Auto Progression (I → VIII)** | Pixel-scans green clear checks `✓`, playable stages `○`, and lock icons `×`; automatically skips cleared difficulties and pushes sequentially until `8/8` clear, with retry-cap circuit breaking. |
 | 🧠 **Zero-UI Strategy Engine** | Exact top-to-bottom scoring simulator modeling Informant triggers, enchantments (Fear / Cunning / Joy / Fated), seals, and rule overrides; pairs a live deck tracker with Monte Carlo draw-EV discard search, 5-clue interest management, Fated-card unsellable protection, and drag-to-reorder positioning. |
-| 👁️ **Hybrid Vision & Bilingual OCR** | Pure-vision rank & 4-suit hand recognition (works natively across EN & ZH), backed by card artwork template matching and a persistent WinRT OCR worker (with 3D `TextAngle` correction) scaling seamlessly across 720p / 1080p / 2K / 4K (16:9). |
-| 🍎 **Apple-Inspired Native Desktop App** | Zero-build Edge WebView2 desktop shell with instant Light/Dark themes & EN/ZH UI switching; includes a live console, 73-card bilingual catalog, UID-free unknown-card review queue, offline benchmark sandbox, and an always-on-top Mini Pill. |
+| 👁️ **Hybrid Vision & Selection Self-Check** | Pure-vision rank & 4-suit hand recognition (works natively across EN & ZH) with mid-deal stability waits and post-click visual selection verification + auto-repair; backed by card artwork matching and a persistent WinRT OCR worker scaling seamlessly across 720p / 1080p / 2K / 4K (16:9). |
+| 🍎 **Apple-Inspired Native Desktop App** | Zero-build Edge WebView2 desktop shell with instant Light/Dark themes & EN/ZH UI switching; includes a live console, 77-card bilingual catalog, UID-free unknown-card review queue, offline benchmark sandbox, always-on-top Mini Pill, **SHA-256 verified in-app auto-updater**, and **opt-in UID-redacted anomaly feedback**. |
 
 ---
 
@@ -109,7 +109,7 @@ Verified end-to-end on live *Silver Palace* (`1920×1080`) with **Auto Sequentia
 
 <br />
 
-> **Data Honesty Note**: Per-round score thresholds in `data/rules.json` are fully verified for Difficulties I–V (`thresholds_verified: true`). A few intermediate rounds in VI (R11–12), VII (R11–12), and VIII (R10–11) remain flagged `thresholds_verified: false` (live runs always prioritize real-time OCR targets). Opponents 02–06 (Alf through Gratia) are verified in the offline engine with pagination logic ready; community live feedback is welcome.
+> **Data Honesty Note**: Per-round score thresholds in `data/rules.json` are fully verified for Difficulties I–V and VI R11 (`12000`). A few intermediate rounds in VI (R12), VII (R11–12), and VIII (R10–11) remain flagged `thresholds_verified: false` (live runs always prioritize real-time OCR targets). Opponents 02–06 (Alf through Gratia) support `I/II/III` lounge mapping and pagination in the engine; community live feedback is welcome.
 
 Deterministic seeded benchmark across randomized decks and shops (`python -X utf8 tools/benchmark_sim.py`):
 
@@ -119,7 +119,7 @@ Deterministic seeded benchmark across randomized decks and shops (`python -X utf
 | 01 Red Rose (红蔷薇) | IV (12 Rounds) | **100%** (10/10) | 21,505 | 45.3 |
 | 01 Red Rose (红蔷薇) | VI (Fated) | **100%** (10/10) | 23,711 | 44.4 |
 | 01 Red Rose (红蔷薇) | VIII (`-1` Discard, 45% Fated) | **100%** (10/10) | 30,861 | 35.7 |
-| 02 Alf (6 Slots, 3 Plays) | VI | **90%** (9/10) | 23,851 | 23.0 |
+| 02 Alf (6 Slots, 3 Plays) | I (Velvet Alcove) | **90%** (9/10) | 23,851 | 23.0 |
 | 03 Lorraine (No Face Cards) | VI | **100%** (10/10) | 21,967 | 45.2 |
 | 04 Bentham (No Interest) | VI | **100%** (10/10) | 35,022 | 18.1 |
 | 05 Argos (10 Hand, 4 Slots) | VI | **100%** (10/10) | 25,386 | 42.5 |
@@ -153,8 +153,8 @@ python -X utf8 -m scarlet_gambit.gui.app
 python -X utf8 -m scarlet_gambit.runner.assistant --locale auto --opponent red_rose --auto-shop --auto-progress
 python -X utf8 -m scarlet_gambit.runner.assistant --dry-run
 
-# 4. Build portable standalone Windows ZIP (outputs to dist/SilverCityGambler-v1.0.0-win64.zip)
-python -X utf8 tools/build_release.py --version v1.0.0
+# 4. Build portable standalone Windows ZIP (outputs to dist/SilverCityGambler-v1.0.1-win64.zip)
+python -X utf8 tools/build_release.py --version v1.0.1
 ```
 
 </details>
@@ -167,7 +167,7 @@ python -X utf8 tools/build_release.py --version v1.0.0
 Before opening a Pull Request, run all three checks:
 
 ```powershell
-# 1. Deterministic offline test suite (engine + vision/FSM + GUI API + data/privacy contracts, 29 tests)
+# 1. Deterministic offline test suite (engine + vision/FSM + updater/feedback security + GUI API + privacy contracts, 118 tests)
 python -X utf8 -m unittest discover -s tests -v
 
 # 2. Offline strategy win-rate benchmark
@@ -192,13 +192,16 @@ python -X utf8 tools/check_hygiene.py --check-history
 ├── docs/images/               # UID-free Light & Dark desktop preview images
 ├── launch_gui.bat             # One-click Windows desktop launcher
 ├── launch_admin.bat           # Elevated CLI auto-progression launcher
-├── data/                      # V2 bilingual card DB (73 cards), rules, 44 card icons, vision templates
+├── data/                      # V2 bilingual card DB (77 cards), rules, 44 card icons, vision templates
 ├── locales/                   # Chinese (zh_CN.json) & English (en_US.json) UI lexicons
 ├── packaging/                 # PyInstaller standalone desktop entrypoint
 ├── scarlet_gambit/
 │   ├── engine/                # Zero-UI strategy engine (scorer, deck tracker, Monte Carlo, shop AI)
 │   ├── vision/                # 16:9 scaling, suit/rank CV, stage check scanner, icon matching, WinRT OCR
 │   ├── runner/                # Bilingual FSM, clue ledger, failsafe input driver, sequential runner
+│   ├── feedback/              # Opt-in UID-redacted anomaly detector & Scheme-C GitHub feedback collector
+│   ├── settings_store.py      # Atomic settings store shared across standard & elevated launches
+│   ├── updater.py             # Safe GitHub Releases auto-updater (SHA-256 + Zip Slip + rollback)
 │   └── gui/                   # Modern Apple-style desktop GUI (local HTTP/SSE + Edge WebView2 shell)
 ├── tools/                     # Hygiene gate, card ingestion CLI, simulator benchmark, release builder
 └── tests/                     # Windowless deterministic unit tests with redacted OCR fixtures
@@ -220,10 +223,10 @@ python -X utf8 tools/card_ingest.py template
 python -X utf8 tools/card_ingest.py apply pending_cards/review.json
 ```
 
-**Contributions Welcome**:
+**Contributions Welcome (Two-Branch Workflow: validate on `beta` first, then promote cleanly to `main`)**:
 - Missing English/Chinese card translations and verified effect primitives;
 - Exact live round thresholds for Difficulties VI–VIII and live validation for Opponents 02–06 (Alf–Gratia);
-- Always pass `unittest discover` and `tools/check_hygiene.py --check-history`, and **never commit full-screen game screenshots containing personal UIDs**.
+- Target `beta` for PRs, always pass `unittest discover` and `tools/check_hygiene.py --check-history`, and **never commit full-screen game screenshots containing personal UIDs**.
 
 </details>
 

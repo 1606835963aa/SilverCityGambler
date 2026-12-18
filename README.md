@@ -49,14 +49,14 @@
     <td width="50%" align="center">
       <img src="docs/images/preview_catalog_dark.webp" alt="Silver City Gambler Dark Mode Card Catalog" />
       <br />
-      <sub><b>深色外观 · 双语卡牌图鉴</b>（73 张双语卡牌 · 44 张无 UID 局部立绘）</sub>
+      <sub><b>深色外观 · 双语卡牌图鉴</b>（77 张双语卡牌 · 44 张无 UID 局部立绘）</sub>
     </td>
   </tr>
 </table>
 
 > [!IMPORTANT]
 > - **纯视觉 · 零侵入**：仅通过屏幕截图、Windows 本地 OCR（光学字符识别）与系统鼠标输入（`SendInput`）运行，**绝不含内存读写、DLL 注入或反作弊绕过**。
-> - **零体力消耗硬保护**：通关结算时**永不自动点击消耗「空闲行程（Free Time）」的领取奖励按钮**，始终安全跳过。
+> - **体力消耗默认关闭 & 防误点保护**：默认**不自动领取**消耗「空闲行程（Free Time）」的奖励；手动开启「消耗体力领奖」后支持按指定轮数或打到空自动领奖（胜负结算页均适用），并在体力不足时自动点 `[-]` 下调份数，内置硬保护**绝不消耗「反应堆结晶」补体力**。
 > - **开源合规与风控提示**：本项目采用 [GNU AGPL-3.0](LICENSE) 协议，仅供算法与计算机视觉研究，与《白银之城》官方无隶属关系；自动化输入可能触发在线游戏风控，请自行评估并承担使用后果。
 
 ---
@@ -67,7 +67,7 @@
 
 无需安装 Python，直接下载独立桌面软件即可使用：
 
-1. 前往 **[GitHub Releases 最新版本](https://github.com/1606835963aa/SilverCityGambler/releases/latest)** 下载 `SilverCityGambler-v1.0.0-win64.zip`。
+1. 前往 **[GitHub Releases 最新版本](https://github.com/1606835963aa/SilverCityGambler/releases/latest)** 下载 `SilverCityGambler-v1.0.1-win64.zip`。
 2. **完整解压**到任意目录（支持中文路径，请勿在压缩包内直接双击），双击 **`SilverCityGambler.exe`** 启动独立桌面窗口（不弹浏览器、不弹黑框）。
 3. 打开《白银之城》任意 **16:9** 窗口或全屏并进入「红藤秘弈」，点击 **开始运行** 或按 **`F9`** 即可自动推关。
 
@@ -86,8 +86,8 @@
 | :--- | :--- |
 | 🎯 **一键顺序推关（I → VIII）** | 纯像素扫描绿色已通对勾 `✓`、未通挑战项 `○` 与未解锁锁标 `×`；自动跳过已通关卡，一路连推至 `已通关 8/8` 自动停机，内置连败熔断与全流程结算托管。 |
 | 🧠 **零 UI 策略引擎** | 精确建模知情者结算顺序、附魔（恐惧/狡猾/愉悦/宿命）、印记与规则改写；结合记牌器与蒙特卡洛（概率抽样）弃牌评估，商店自动吃满 5 线索利息、防宿命卡卖出死循环并自动拖拽重排站位。 |
-| 👁️ **双语视觉混合识别** | 手牌点数与 4 种花色（月牙/蔷薇/雪花/羽毛）纯视觉跨中英识别；立绘特征匹配 + 常驻 WinRT OCR（支持 3D 倾斜文本反算）双保险，自适应 720p / 1080p / 2K / 4K 任意 16:9 画面。 |
-| 🍎 **现代苹果风独立桌面端** | 原生 Edge WebView2 桌面壳，支持浅/深双主题与中英双语实时切换；内置控制台、73 张双语卡牌图鉴、无 UID 未知新卡入队审核、离线压测沙盒与迷你置顶胶囊。 |
+| 👁️ **双语视觉混合识别 & 防漏点自检** | 手牌点数与 4 种花色（月牙/蔷薇/雪花/羽毛）纯视觉跨中英识别；内置发牌稳定等待、选牌后视觉校验与自动补点纠错，搭配立绘特征匹配 + 常驻 WinRT OCR 双保险，自适应 720p / 1080p / 2K / 4K 任意 16:9 画面。 |
+| 🍎 **现代苹果风独立桌面端** | 原生 Edge WebView2 桌面壳，支持浅/深双主题与中英双语实时切换；内置控制台、77 张双语卡牌图鉴、无 UID 未知新卡入队审核、离线压测沙盒、迷你置顶胶囊，以及 **SHA-256 安全自动更新**与**默认关闭的隐私脱敏异常反馈队列**。 |
 
 ---
 
@@ -109,7 +109,7 @@
 
 <br />
 
-> **诚实说明**：`data/rules.json` 中难度 I–V 每回合目标分均已核验（`thresholds_verified: true`）；难度 VI（R11–12）、VII（R11–12）、VIII（R10–11）仍有少数中间回合暂标 `thresholds_verified: false`（实机运行时会优先采用实时 OCR 读到的真实门槛）。对手 02–06（阿尔夫～格拉蒂娅）已完成离线引擎验证与翻页适配，欢迎社区补充实机反馈。
+> **诚实说明**：`data/rules.json` 中难度 I–V 每回合目标分与难度 VI R11（`12000`）已实机核验；难度 VI（R12）、VII（R11–12）、VIII（R10–11）仍有少数中间回合暂标 `thresholds_verified: false`（实机运行时会优先采用实时 OCR 读到的真实门槛）。对手 02–06（阿芙～格拉蒂娅）已完成 `I/II/III` 难度映射、离线引擎验证与翻页适配，欢迎社区补充实机反馈。
 
 固定随机种子、全随机发牌与商店下离线基准（`python -X utf8 tools/benchmark_sim.py`）：
 
@@ -119,7 +119,7 @@
 | 01 红蔷薇（Red Rose） | IV（12 回合） | **100%** (10/10) | 21,505 | 45.3 |
 | 01 红蔷薇（Red Rose） | VI（宿命） | **100%** (10/10) | 23,711 | 44.4 |
 | 01 红蔷薇（Red Rose） | VIII（弃牌 -1，45% 宿命） | **100%** (10/10) | 30,861 | 35.7 |
-| 02 阿尔夫（6 槽 3 出牌） | VI | **90%** (9/10) | 23,851 | 23.0 |
+| 02 阿芙（6 槽 3 出牌） | I（丝绒耳室） | **90%** (9/10) | 23,851 | 23.0 |
 | 03 洛林（无人物牌） | VI | **100%** (10/10) | 21,967 | 45.2 |
 | 04 边沁（无利息） | VI | **100%** (10/10) | 35,022 | 18.1 |
 | 05 阿戈斯（10 手牌 4 槽） | VI | **100%** (10/10) | 25,386 | 42.5 |
@@ -153,8 +153,8 @@ python -X utf8 -m scarlet_gambit.gui.app
 python -X utf8 -m scarlet_gambit.runner.assistant --locale auto --opponent red_rose --auto-shop --auto-progress
 python -X utf8 -m scarlet_gambit.runner.assistant --dry-run
 
-# 4. 自行打包免安装 Windows 独立桌面版（输出至 dist/SilverCityGambler-v1.0.0-win64.zip）
-python -X utf8 tools/build_release.py --version v1.0.0
+# 4. 自行打包免安装 Windows 独立桌面版（输出至 dist/SilverCityGambler-v1.0.1-win64.zip）
+python -X utf8 tools/build_release.py --version v1.0.1
 ```
 
 </details>
@@ -167,7 +167,7 @@ python -X utf8 tools/build_release.py --version v1.0.0
 提交代码或卡牌数据前，请确保以下 3 项检查全部通过：
 
 ```powershell
-# 1. 全量离线单元测试（策略引擎 + 视觉状态机 + 桌面 GUI API + 隐私契约，共 29 项）
+# 1. 全量离线单元测试（策略引擎 + 视觉状态机 + 自动更新/反馈安全 + 桌面 GUI API + 隐私契约，共 118 项）
 python -X utf8 -m unittest discover -s tests -v
 
 # 2. 离线胜率压测
@@ -192,13 +192,16 @@ python -X utf8 tools/check_hygiene.py --check-history
 ├── docs/images/               # 无 UID 浅/深双主题桌面端预览图
 ├── launch_gui.bat             # Windows 桌面端一键启动器
 ├── launch_admin.bat           # Windows 管理员命令行一键推关启动器
-├── data/                      # V2 双语卡库 (73 张)、对手与难度规则、44 张立绘小图、视觉模板
+├── data/                      # V2 双语卡库 (77 张)、对手与难度规则、44 张立绘小图、视觉模板
 ├── locales/                   # 简体中文 (zh_CN.json) 与英文 (en_US.json) 词表
 ├── packaging/                 # PyInstaller 独立桌面软件入口
 ├── scarlet_gambit/
 │   ├── engine/                # 零 UI 策略引擎（计分模拟、记牌器、蒙特卡洛弃牌、商店大脑）
 │   ├── vision/                # 16:9 缩放、纯视觉手牌识别、关卡绿勾扫描、立绘匹配、常驻 WinRT OCR
 │   ├── runner/                # 双语状态机、线索账本、急停输入驱动、自动顺序推关主控
+│   ├── feedback/              # 默认关闭的隐私脱敏识别异常自检与 Scheme-C GitHub 反馈收集器
+│   ├── settings_store.py      # 普通/管理员双身份共享的原子配置存储
+│   ├── updater.py             # GitHub Releases + SHA-256 + Zip Slip 防护安全自动更新器
 │   └── gui/                   # 现代苹果风独立桌面控制中心（本地 API/SSE + WebView2 壳）
 ├── tools/                     # 隐私门禁、新卡合入、离线压测、模板重建、独立软件打包脚本
 └── tests/                     # 零窗口确定性离线测试套件（含已脱敏夹具）
@@ -220,10 +223,10 @@ python -X utf8 tools/card_ingest.py template
 python -X utf8 tools/card_ingest.py apply pending_cards/review.json
 ```
 
-**欢迎社区贡献**：
+**欢迎社区贡献（双分支规范：`beta` 测试版优先验证，通过后统一合入 `main` 正式版）**：
 - 补全缺失的中文/英文卡牌译名与实测效果原子；
-- 补充难度 VI–VIII 缺失回合真实门槛分，以及对手 02–06（阿尔夫～格拉蒂娅）实机适配；
-- 提交 PR 前请务必通过 `unittest discover` 与 `tools/check_hygiene.py --check-history`，**切勿提交包含个人 UID 的整屏游戏截图**。
+- 补充难度 VI–VIII 缺失回合真实门槛分，以及对手 02–06（阿芙～格拉蒂娅）实机适配；
+- 提交 PR（请优先提向 `beta` 分支）前请务必通过 `unittest discover` 与 `tools/check_hygiene.py --check-history`，**切勿提交包含个人 UID 的整屏游戏截图**。
 
 </details>
 
