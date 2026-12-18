@@ -57,8 +57,8 @@ ANOMALY_KINDS: tuple[str, ...] = (
     "ui_stuck_unknown",
 )
 
-_SAFE_ITEM_ID_RE = re.compile(r"^[A-Za-z0-9_-]{4,64}$")
-_UID_TAG_RE = re.compile(r"UID[:：\s]*\d{5,}", re.IGNORECASE)
+_SAFE_ITEM_ID_RE = re.compile(r"^[A-Za-z0-9_-]{4,64}\Z")
+_UID_TAG_RE = re.compile(r"U\s*[I丨l|1]\s*D\s*[:：._\-\s]*\d(?:[\s\-]*\d){4,}", re.IGNORECASE)
 _UID_10DIGIT_RE = re.compile(r"(?<!\d)100\d{7}(?!\d)")
 
 
@@ -177,10 +177,41 @@ def _extract_slot_ocr_parts(
     return raw_title, " ".join(body_parts), " ".join(all_parts)
 
 
+def _line_overlaps_uid_region(ln: dict[str, Any]) -> bool:
+    """Return True when an OCR line's bounding box overlaps the logical bottom-left UID region."""
+    words = ln.get("words") or []
+    x0: float | None = None
+    y1: float | None = None
+    if words:
+        try:
+            x0 = float(min(w["x"] for w in words))
+            y1 = float(max(w["y"] + w["h"] for w in words))
+        except (KeyError, TypeError, ValueError):
+            x0 = y1 = None
+    elif "x" in ln and "y" in ln:
+        try:
+            x0 = float(ln["x"])
+            y1 = float(ln["y"]) + float(ln.get("h", 0))
+        except (TypeError, ValueError):
+            x0 = y1 = None
+    if x0 is None or y1 is None:
+        return False
+    ux0, uy0, ux1, uy1 = UID_REDACT_BOX_1080P
+    return x0 < ux1 and y1 >= uy0 and x0 >= ux0 and y1 <= uy1 + 60
+
+
 def _summarize_ocr_lines(ocr_lines: list[dict[str, Any]] | None, max_chars: int = 240) -> str:
     if not ocr_lines:
         return ""
-    texts = [(ln.get("text") or "").strip() for ln in ocr_lines if (ln.get("text") or "").strip()]
+    texts: list[str] = []
+    for ln in ocr_lines:
+        if not isinstance(ln, dict):
+            continue
+        if _line_overlaps_uid_region(ln):
+            continue
+        txt = (ln.get("text") or "").strip()
+        if txt:
+            texts.append(scrub_uid_text(txt))
     joined = scrub_uid_text(" | ".join(texts))
     if len(joined) > max_chars:
         return joined[: max_chars - 1] + "…"
@@ -272,8 +303,23 @@ class AnomalyCollector:
             with os.fdopen(fd, "w", encoding="utf-8") as fh:
                 fh.write(payload)
                 fh.flush()
-            os.replace(str(tmp_path), str(self._index_path))
-            tmp_path = None
+                try:
+                    os.fsync(fh.fileno())
+                except OSError:
+                    pass
+            last_exc: OSError | None = None
+            for attempt in range(4):
+                try:
+                    os.replace(str(tmp_path), str(self._index_path))
+                    tmp_path = None
+                    last_exc = None
+                    break
+                except PermissionError as exc:
+                    last_exc = exc
+                    if attempt < 3:
+                        time.sleep(0.02 * (attempt + 1))
+            if last_exc is not None:
+                raise last_exc
         finally:
             if tmp_path is not None:
                 try:
@@ -311,7 +357,8 @@ class AnomalyCollector:
     ) -> dict[str, Any] | None:
         if not self._enabled:
             return None
-        if self._is_duplicate_locked(kind, dedup_key, phash=phash, fuzzy_phash=fuzzy_phash):
+        clean_dedup_key = scrub_uid_text(dedup_key)
+        if self._is_duplicate_locked(kind, clean_dedup_key, phash=phash, fuzzy_phash=fuzzy_phash):
             return None
 
         item_id = f"anm_{int(time.time() * 1000)}_{secrets.token_hex(3)}"
@@ -333,7 +380,7 @@ class AnomalyCollector:
             {
                 "id": item_id,
                 "kind": kind,
-                "dedup_key": dedup_key,
+                "dedup_key": clean_dedup_key,
                 "phash": phash,
                 "created_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                 "app_version": self.app_version,
@@ -398,7 +445,9 @@ class AnomalyCollector:
                 if por.size > 0:
                     phash = compute_color_phash(por)
 
-            norm_name = normalize_text(offer.raw_name)
+            clean_raw_name = scrub_uid_text(offer.raw_name)
+            clean_ocr = scrub_uid_text(ocr_text)
+            norm_name = normalize_text(clean_raw_name)
             if norm_name:
                 dedup_key = f"unknown_shop_card:name:{norm_name}"
                 fuzzy = False
@@ -406,11 +455,11 @@ class AnomalyCollector:
                 dedup_key = f"unknown_shop_card:phash:{phash[:8]}"
                 fuzzy = True
             else:
-                norm_ocr = normalize_text(ocr_text)[:32]
+                norm_ocr = normalize_text(clean_ocr)[:32]
                 dedup_key = f"unknown_shop_card:ocr:{norm_ocr or f'cat_{eff_cat}_p{offer.price}'}"
                 fuzzy = False
 
-            display_name = offer.raw_name or "(未识别名称)"
+            display_name = clean_raw_name or "(未识别名称)"
             return self._enqueue_locked(
                 kind="unknown_shop_card",
                 dedup_key=dedup_key,
@@ -422,8 +471,8 @@ class AnomalyCollector:
                 round_num=round_num,
                 slot_index=offer.slot_index,
                 card_id=None,
-                raw_name=offer.raw_name,
-                ocr_text=ocr_text,
+                raw_name=clean_raw_name,
+                ocr_text=clean_ocr,
                 details={
                     "category": eff_cat,
                     "price": offer.price,

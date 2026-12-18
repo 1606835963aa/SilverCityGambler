@@ -1663,6 +1663,7 @@ body.mini-mode .mini-pill-bar {
   max-width: 1180px;
   margin: 0 auto var(--space-6);
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-4);

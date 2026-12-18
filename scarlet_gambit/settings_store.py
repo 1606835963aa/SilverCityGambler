@@ -40,43 +40,44 @@ def default_settings_path() -> Path:
     return default_app_data_dir() / SETTINGS_FILENAME
 
 
+def _validate_https_url(
+    raw: Any,
+    *,
+    field_name: str,
+    disallow_query_fragment: bool = False,
+) -> str:
+    if raw is None:
+        return ""
+    if not isinstance(raw, str):
+        raise ValueError(f"{field_name} must be a string")
+    cleaned = raw.strip()
+    if not cleaned:
+        return ""
+    if any(ch.isspace() or ord(ch) < 32 for ch in cleaned):
+        raise ValueError(f"{field_name} must not contain whitespace or control characters")
+    if "\\" in cleaned:
+        raise ValueError(f"{field_name} must not contain backslashes")
+    parsed = urllib.parse.urlsplit(cleaned)
+    if parsed.scheme.lower() != "https" or not parsed.hostname:
+        raise ValueError(f"{field_name} must start with https:// and include a valid hostname")
+    if "@" in parsed.netloc or parsed.username is not None or parsed.password is not None:
+        raise ValueError(f"{field_name} must not contain credentials or '@'")
+    if disallow_query_fragment and (parsed.query or parsed.fragment):
+        raise ValueError(f"{field_name} must not contain query or fragment")
+    return cleaned
+
+
 def validate_mirror_prefix(prefix: Any) -> str:
     """Validate an optional HTTPS update mirror prefix.
 
     Empty string disables mirroring. Non-empty strings MUST be valid `https://` URLs
-    without whitespace or control characters.
+    with a real hostname and no credentials, whitespace, backslashes, query, or fragment.
     """
-    if prefix is None:
-        return ""
-    if not isinstance(prefix, str):
-        raise ValueError("update_mirror_prefix must be a string")
-    cleaned = prefix.strip()
-    if not cleaned:
-        return ""
-    if any(ch.isspace() or ord(ch) < 32 for ch in cleaned):
-        raise ValueError("update_mirror_prefix must not contain whitespace or control characters")
-    parsed = urllib.parse.urlsplit(cleaned)
-    if parsed.scheme.lower() != "https" or not parsed.netloc:
-        raise ValueError("update_mirror_prefix must start with https:// and include a valid host")
-    if parsed.username or parsed.password:
-        raise ValueError("update_mirror_prefix must not contain credentials")
-    return cleaned
+    return _validate_https_url(prefix, field_name="update_mirror_prefix", disallow_query_fragment=True)
 
 
 def _validate_upload_endpoint(endpoint: Any) -> str:
-    if endpoint is None:
-        return ""
-    if not isinstance(endpoint, str):
-        raise ValueError("feedback_upload_endpoint must be a string")
-    cleaned = endpoint.strip()
-    if not cleaned:
-        return ""
-    if any(ch.isspace() or ord(ch) < 32 for ch in cleaned):
-        raise ValueError("feedback_upload_endpoint must not contain whitespace or control characters")
-    parsed = urllib.parse.urlsplit(cleaned)
-    if parsed.scheme.lower() != "https" or not parsed.netloc:
-        raise ValueError("feedback_upload_endpoint must be an https:// URL")
-    return cleaned
+    return _validate_https_url(endpoint, field_name="feedback_upload_endpoint", disallow_query_fragment=False)
 
 
 def _normalize_loaded_settings(raw: Any) -> dict[str, Any]:

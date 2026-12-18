@@ -5,6 +5,7 @@ from __future__ import annotations
 import collections
 import ctypes
 import json
+import posixpath
 import sys
 import threading
 import time
@@ -45,19 +46,44 @@ def is_allowed_external_url(url: Any) -> bool:
     if not isinstance(url, str):
         return False
     cleaned = url.strip()
-    if not cleaned or any(ch in ("\r", "\n", "\t") or ord(ch) < 32 for ch in cleaned):
+    if not cleaned:
         return False
-    if not cleaned.startswith(ALLOWED_GITHUB_URL_PREFIX):
+    if any(ch.isspace() or ord(ch) < 32 for ch in cleaned):
         return False
-    tail = cleaned[len(ALLOWED_GITHUB_URL_PREFIX) :]
-    if tail and tail[0] not in ("/", "?", "#"):
+    if "\\" in cleaned:
         return False
     parsed = urllib.parse.urlsplit(cleaned)
     if parsed.scheme.lower() != "https" or parsed.netloc.lower() != "github.com":
         return False
-    if parsed.username or parsed.password:
+    if "@" in parsed.netloc or parsed.username is not None or parsed.password is not None:
         return False
-    if any(seg == ".." for seg in parsed.path.split("/")):
+
+    # Iteratively unquote path (catches %2e%2e, double-encoded %252e%252e, %2f, %5c, etc.)
+    raw_path = parsed.path
+    if not raw_path:
+        return False
+    for seg in raw_path.split("/"):
+        decoded_seg = seg
+        for _ in range(5):
+            nxt = urllib.parse.unquote(decoded_seg)
+            if nxt == decoded_seg:
+                break
+            decoded_seg = nxt
+        if decoded_seg in (".", "..") or "/" in decoded_seg or "\\" in decoded_seg:
+            return False
+
+    unquoted_path = raw_path
+    for _ in range(5):
+        nxt = urllib.parse.unquote(unquoted_path)
+        if nxt == unquoted_path:
+            break
+        unquoted_path = nxt
+    if "\\" in unquoted_path or any(ch.isspace() or ord(ch) < 32 for ch in unquoted_path):
+        return False
+
+    norm_path = posixpath.normpath(unquoted_path)
+    repo_root = f"/{GITHUB_REPO}"
+    if norm_path != repo_root and not norm_path.startswith(f"{repo_root}/"):
         return False
     return True
 
@@ -1061,7 +1087,10 @@ class GuiController:
         }
 
     def dismiss_welcome(self) -> dict[str, Any]:
-        settings = self.settings_store.update({"welcome_star_shown": True})
+        try:
+            settings = self.settings_store.update({"welcome_star_shown": True})
+        except OSError as exc:
+            return {"ok": False, "error": "settings_write_failed", "message": str(exc)}
         self._bump_safe()
         return {"ok": True, "settings": settings}
 
@@ -1117,6 +1146,8 @@ class GuiController:
             settings = self.settings_store.update(filtered)
         except ValueError as exc:
             return {"ok": False, "error": "invalid_settings", "message": str(exc)}
+        except OSError as exc:
+            return {"ok": False, "error": "settings_write_failed", "message": str(exc)}
         self._bump_safe()
         return {"ok": True, "settings": settings}
 
@@ -1136,7 +1167,10 @@ class GuiController:
 
     def toggle_feedback_collect(self, enabled: bool) -> dict[str, Any]:
         want = bool(enabled)
-        settings = self.settings_store.update({"feedback_collect_enabled": want})
+        try:
+            settings = self.settings_store.update({"feedback_collect_enabled": want})
+        except OSError as exc:
+            return {"ok": False, "error": "settings_write_failed", "message": str(exc)}
         self.anomaly_collector.set_enabled(want)
         self._bump_safe()
         self._append_log(

@@ -17,6 +17,7 @@ const I18N = {
     theme_dark: "深色",
     pref_lang: "语言",
     btn_check_update: "检查更新",
+    title_update_settings: "更新与镜像设置",
     btn_star_pill: "Star",
     btn_update_now: "立即更新",
     btn_update_install: "立即安装并重启",
@@ -212,6 +213,7 @@ const I18N = {
     theme_dark: "Dark",
     pref_lang: "Language",
     btn_check_update: "Updates",
+    title_update_settings: "Update & Mirror Settings",
     btn_star_pill: "Star",
     btn_update_now: "Update Now",
     btn_update_install: "Install & Restart",
@@ -482,6 +484,8 @@ function applyLang(lang) {
     if (typeof val === "string") el.textContent = val;
   });
   $("#catalog-search").placeholder = t("search_ph");
+  const updSettingsBtn = $("#btn-update-settings");
+  if (updSettingsBtn) updSettingsBtn.title = t("title_update_settings");
   updateTopbarTitle();
   if (state.meta) populateMetaSelects();
   if (state.snapshot) {
@@ -1128,6 +1132,7 @@ function renderAppMeta(appMeta) {
     const wm = $("#welcome-modal");
     if (wm && !wm.classList.contains("open")) {
       wm.classList.add("open");
+      $("#btn-welcome-star")?.focus();
     }
   }
 
@@ -1514,42 +1519,72 @@ function bindEvents() {
   const getRepoUrl = () => state.snapshot?.app?.repo_url || "https://github.com/1606835963aa/SilverCityGambler";
   const getReleasesUrl = () => state.snapshot?.app?.update?.html_url || state.snapshot?.app?.releases_url || `${getRepoUrl()}/releases`;
 
+  const openExternalSafe = async (url) => {
+    try {
+      const res = await apiPost("/api/open-url", { url });
+      if (!res.ok) showToast(res.message || res.error || (state.lang === "zh" ? "无法打开外部链接" : "Failed to open URL"));
+      return res;
+    } catch (err) {
+      showToast(String(err.message || err));
+      return { ok: false };
+    }
+  };
+
   const dismissWelcomeModal = async () => {
     state.welcomeDismissedLocally = true;
     $("#welcome-modal")?.classList.remove("open");
-    await apiPost("/api/welcome/dismiss");
+    try {
+      const res = await apiPost("/api/welcome/dismiss");
+      if (!res.ok && res.message) showToast(res.message);
+    } catch (err) {
+      showToast(String(err.message || err));
+    }
   };
   $("#btn-welcome-star")?.addEventListener("click", async () => {
     await dismissWelcomeModal();
-    await apiPost("/api/open-url", { url: getRepoUrl() });
+    await openExternalSafe(getRepoUrl());
   });
   $("#btn-welcome-start")?.addEventListener("click", dismissWelcomeModal);
   $("#welcome-modal")?.addEventListener("click", (e) => {
     if (e.target.id === "welcome-modal") dismissWelcomeModal();
   });
-  $("#btn-topbar-star")?.addEventListener("click", async () => {
-    const res = await apiPost("/api/open-url", { url: getRepoUrl() });
-    if (!res.ok && res.message) showToast(res.message);
-  });
+  $("#btn-topbar-star")?.addEventListener("click", () => openExternalSafe(getRepoUrl()));
 
   // Auto-Updater Controls & Update Settings Modal
   const triggerManualCheck = async () => {
+    const checkBtn = $("#btn-check-update");
+    const modalCheckBtn = $("#btn-upd-modal-check");
+    if (checkBtn) checkBtn.disabled = true;
+    if (modalCheckBtn) modalCheckBtn.disabled = true;
     state.userInitiatedUpdate = true;
     state.updateBannerDismissedFor = "";
     showToast(state.lang === "zh" ? "正在检查最新版本…" : "Checking for updates…");
-    const res = await apiPost("/api/update/check");
-    const upd = res.update || {};
-    if (upd.status === "up_to_date") {
-      showToast(state.lang === "zh" ? `当前已是最新版本 (v${upd.current_version})` : `Already up to date (v${upd.current_version})`);
-    } else if (upd.status === "update_available") {
-      showToast(state.lang === "zh" ? `发现新版本 ${upd.latest_version}` : `Update available: ${upd.latest_version}`);
-    } else if (upd.error_message) {
-      showToast(upd.error_message);
+    try {
+      const res = await apiPost("/api/update/check");
+      const upd = res.update || {};
+      if (upd.status === "up_to_date") {
+        showToast(state.lang === "zh" ? `当前已是最新版本 (v${upd.current_version})` : `Already up to date (v${upd.current_version})`);
+      } else if (upd.status === "update_available") {
+        showToast(state.lang === "zh" ? `发现新版本 ${upd.latest_version}` : `Update available: ${upd.latest_version}`);
+      } else if (upd.error_message) {
+        showToast(upd.error_message);
+      }
+    } catch (err) {
+      showToast(state.lang === "zh" ? `检查更新失败：${err.message || err}` : `Update check failed: ${err.message || err}`);
+    } finally {
+      if (checkBtn) checkBtn.disabled = false;
+      if (modalCheckBtn) modalCheckBtn.disabled = false;
     }
   };
   $("#btn-check-update")?.addEventListener("click", triggerManualCheck);
   $("#btn-update-settings")?.addEventListener("click", () => {
+    const settings = state.snapshot?.app?.settings || {};
+    const autoCheckEl = $("#upd-auto-check");
+    const mirrorEl = $("#upd-mirror-prefix");
+    if (autoCheckEl) autoCheckEl.checked = settings.auto_check_updates !== false;
+    if (mirrorEl) mirrorEl.value = settings.update_mirror_prefix || "";
     $("#update-settings-modal")?.classList.add("open");
+    $("#btn-close-update-modal")?.focus();
   });
   $("#btn-close-update-modal")?.addEventListener("click", () => {
     $("#update-settings-modal")?.classList.remove("open");
@@ -1558,42 +1593,62 @@ function bindEvents() {
     if (e.target.id === "update-settings-modal") $("#update-settings-modal").classList.remove("open");
   });
   $("#btn-upd-modal-save")?.addEventListener("click", async () => {
-    const res = await apiPost("/api/update/settings", {
-      auto_check_updates: Boolean($("#upd-auto-check")?.checked),
-      update_mirror_prefix: ($("#upd-mirror-prefix")?.value || "").trim(),
-    });
-    if (!res.ok) {
-      showToast(res.message || (state.lang === "zh" ? "镜像前缀必须以 https:// 开头" : "Mirror prefix must start with https://"));
-      return;
+    const saveBtn = $("#btn-upd-modal-save");
+    if (saveBtn) saveBtn.disabled = true;
+    try {
+      const res = await apiPost("/api/update/settings", {
+        auto_check_updates: Boolean($("#upd-auto-check")?.checked),
+        update_mirror_prefix: ($("#upd-mirror-prefix")?.value || "").trim(),
+      });
+      if (!res.ok) {
+        showToast(res.message || (state.lang === "zh" ? "镜像前缀必须以 https:// 开头" : "Mirror prefix must start with https://"));
+        return;
+      }
+      showToast(state.lang === "zh" ? "更新设置已保存" : "Update settings saved");
+      $("#update-settings-modal")?.classList.remove("open");
+    } catch (err) {
+      showToast(String(err.message || err));
+    } finally {
+      if (saveBtn) saveBtn.disabled = false;
     }
-    showToast(state.lang === "zh" ? "更新设置已保存" : "Update settings saved");
-    $("#update-settings-modal")?.classList.remove("open");
   });
   $("#btn-upd-modal-check")?.addEventListener("click", async () => {
     $("#update-settings-modal")?.classList.remove("open");
     await triggerManualCheck();
   });
-  $("#btn-upd-modal-releases")?.addEventListener("click", () => {
-    apiPost("/api/open-url", { url: getReleasesUrl() });
-  });
+  $("#btn-upd-modal-releases")?.addEventListener("click", () => openExternalSafe(getReleasesUrl()));
   $("#btn-update-primary")?.addEventListener("click", async () => {
+    const btn = $("#btn-update-primary");
+    if (btn?.disabled) return;
+    if (btn) btn.disabled = true;
     state.userInitiatedUpdate = true;
     const st = state.snapshot?.app?.update?.state || "";
-    if (st === "ready_to_install") {
-      const res = await apiPost("/api/update/install");
-      if (res.message) showToast(res.message);
-      return;
+    try {
+      if (st === "ready_to_install") {
+        const res = await apiPost("/api/update/install");
+        if (res.message) showToast(res.message);
+        if (!res.ok && btn) btn.disabled = false;
+        return;
+      }
+      const res = await apiPost("/api/update/download");
+      if (!res.ok) {
+        if (res.message) showToast(res.message);
+        if (btn) btn.disabled = false;
+      }
+    } catch (err) {
+      showToast(String(err.message || err));
+      if (btn) btn.disabled = false;
     }
-    const res = await apiPost("/api/update/download");
-    if (!res.ok && res.message) showToast(res.message);
   });
   $("#btn-update-cancel")?.addEventListener("click", async () => {
-    await apiPost("/api/update/cancel");
-    showToast(state.lang === "zh" ? "已取消下载" : "Download cancelled");
+    try {
+      await apiPost("/api/update/cancel");
+      showToast(state.lang === "zh" ? "已取消下载" : "Download cancelled");
+    } catch (err) {
+      showToast(String(err.message || err));
+    }
   });
-  $("#btn-update-manual")?.addEventListener("click", () => {
-    apiPost("/api/open-url", { url: getReleasesUrl() });
-  });
+  $("#btn-update-manual")?.addEventListener("click", () => openExternalSafe(getReleasesUrl()));
   $("#btn-update-banner-close")?.addEventListener("click", () => {
     const latest = state.snapshot?.app?.update?.latest_version || "";
     state.updateBannerDismissedFor = latest;
@@ -1603,10 +1658,16 @@ function bindEvents() {
 
   // Anomaly Feedback View
   $("#cfg-feedback-collect")?.addEventListener("change", async (e) => {
-    const res = await apiPost("/api/feedback/toggle", { enabled: e.target.checked });
-    if (res.ok) {
+    const want = e.target.checked;
+    try {
+      const res = await apiPost("/api/feedback/toggle", { enabled: want });
+      if (!res.ok) {
+        e.target.checked = !want;
+        showToast(res.message || res.error || (state.lang === "zh" ? "切换失败" : "Toggle failed"));
+        return;
+      }
       showToast(
-        e.target.checked
+        want
           ? state.lang === "zh"
             ? "已开启异常收集（自动去 UID，仅本地保存）"
             : "Redacted local anomaly collection enabled"
@@ -1615,28 +1676,55 @@ function bindEvents() {
           : "Anomaly collection disabled"
       );
       await loadFeedback();
+    } catch (err) {
+      e.target.checked = !want;
+      showToast(String(err.message || err));
     }
   });
   $("#btn-feedback-open-folder")?.addEventListener("click", async () => {
-    const res = await apiPost("/api/feedback/open-folder");
-    showToast(res.ok ? (state.lang === "zh" ? "已打开本地脱敏目录" : "Opened local redacted folder") : (res.path || "Error"));
+    try {
+      const res = await apiPost("/api/feedback/open-folder");
+      showToast(res.ok ? (state.lang === "zh" ? "已打开本地脱敏目录" : "Opened local redacted folder") : (res.path || "Error"));
+    } catch (err) {
+      showToast(String(err.message || err));
+    }
   });
   $("#btn-feedback-clear")?.addEventListener("click", async () => {
-    await apiPost("/api/feedback/clear");
-    showToast(state.lang === "zh" ? "已清空所有异常记录" : "Cleared all anomaly items");
-    await loadFeedback();
+    try {
+      const res = await apiPost("/api/feedback/clear");
+      if (!res.ok) {
+        showToast(res.message || res.error || "Clear failed");
+        return;
+      }
+      showToast(state.lang === "zh" ? "已清空所有异常记录" : "Cleared all anomaly items");
+      await loadFeedback();
+    } catch (err) {
+      showToast(String(err.message || err));
+    }
   });
   $("#btn-feedback-submit")?.addEventListener("click", async () => {
-    const res = await apiPost("/api/feedback/issue-url", {
-      locale: state.lang === "en" ? "en_US" : "zh_CN",
-      open: true,
-    });
-    if (res.ok) {
-      showToast(
-        state.lang === "zh"
-          ? "已打开预填 GitHub 反馈页，可将脱敏目录中的 PNG 拖入附图"
-          : "Opened pre-filled GitHub Issue; drag PNGs from the redacted folder to attach"
-      );
+    try {
+      const res = await apiPost("/api/feedback/issue-url", {
+        locale: state.lang === "en" ? "en_US" : "zh_CN",
+        open: true,
+      });
+      if (res.ok && res.opened) {
+        showToast(
+          state.lang === "zh"
+            ? "已打开预填 GitHub 反馈页，可将脱敏目录中的 PNG 拖入附图"
+            : "Opened pre-filled GitHub Issue; drag PNGs from the redacted folder to attach"
+        );
+      } else if (res.ok && !res.opened) {
+        showToast(
+          state.lang === "zh"
+            ? "已生成反馈链接但未能自动打开浏览器，请手动访问 GitHub Issues 提交"
+            : "Issue URL generated, but browser could not be opened automatically"
+        );
+      } else {
+        showToast(res.message || res.error || (state.lang === "zh" ? "生成反馈链接失败" : "Failed to build issue URL"));
+      }
+    } catch (err) {
+      showToast(String(err.message || err));
     }
   });
   $("#feedback-grid")?.addEventListener("click", async (e) => {
@@ -1644,9 +1732,17 @@ function bindEvents() {
     if (!delBtn) return;
     const itemId = delBtn.dataset.fbDelete;
     if (!itemId) return;
-    await apiPost("/api/feedback/delete", { item_id: itemId });
-    showToast(state.lang === "zh" ? "已删除该条异常记录" : "Deleted anomaly item");
-    await loadFeedback();
+    try {
+      const res = await apiPost("/api/feedback/delete", { item_id: itemId });
+      if (!res.ok) {
+        showToast(state.lang === "zh" ? "删除失败" : "Delete failed");
+        return;
+      }
+      showToast(state.lang === "zh" ? "已删除该条异常记录" : "Deleted anomaly item");
+      await loadFeedback();
+    } catch (err) {
+      showToast(String(err.message || err));
+    }
   });
 
   // Pending review actions

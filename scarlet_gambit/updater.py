@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import hmac
 import json
@@ -27,15 +28,18 @@ from scarlet_gambit.settings_store import validate_mirror_prefix
 GITHUB_REPO = "1606835963aa/SilverCityGambler"
 DEFAULT_RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 RELEASES_PAGE_URL = f"https://github.com/{GITHUB_REPO}/releases"
+TRUSTED_DOWNLOAD_PREFIX = f"https://github.com/{GITHUB_REPO}/releases/download/"
 APP_NAME = "SilverCityGambler"
 CHECK_TIMEOUT_S = 4.0
 DOWNLOAD_TIMEOUT_S = 30.0
+MAX_HTTP_GET_BYTES = 2 * 1024 * 1024       # 2 MiB cap for API / SHA256SUMS.txt
+MAX_DOWNLOAD_ZIP_BYTES = 512 * 1024 * 1024  # 512 MiB cap for portable ZIP
 
-ZIP_ASSET_RE = re.compile(r"^SilverCityGambler-[A-Za-z0-9._-]+-win64\.zip$", re.IGNORECASE)
+ZIP_ASSET_RE = re.compile(r"^SilverCityGambler-[A-Za-z0-9._-]+-win64\.zip\Z", re.IGNORECASE)
 CHECKSUM_ASSET_NAME = "SHA256SUMS.txt"
-_SHA256_HEX_RE = re.compile(r"^[0-9a-fA-F]{64}$")
+_SHA256_HEX_RE = re.compile(r"^[0-9a-fA-F]{64}\Z")
 _SEMVER_RE = re.compile(
-    r"^\s*[vV]?(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?\s*$"
+    r"^\s*[vV]?(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?\s*\Z"
 )
 
 # Windows detached process flags
@@ -43,9 +47,41 @@ _WIN_CREATE_NO_WINDOW = 0x08000000
 _WIN_DETACHED_PROCESS = 0x00000008
 
 
+class HttpsOnlyRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Reject any HTTP redirect that attempts to downgrade from HTTPS to a non-HTTPS scheme."""
+
+    def redirect_request(self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str) -> Any:
+        parsed = urllib.parse.urlsplit(str(newurl or ""))
+        if parsed.scheme.lower() != "https" or not parsed.hostname:
+            raise urllib.error.URLError(f"Insecure non-HTTPS redirect blocked: {newurl!r}")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_HTTPS_OPENER = urllib.request.build_opener(HttpsOnlyRedirectHandler())
+
+
 def default_update_root() -> Path:
     """Return `%TEMP%\\SilverCityGambler_update`."""
     return Path(tempfile.gettempdir()) / f"{APP_NAME}_update"
+
+
+def is_trusted_release_download_url(url: Any) -> bool:
+    """Validate that a release asset/checksum URL belongs strictly to the official GitHub Releases path."""
+    if not isinstance(url, str):
+        return False
+    cleaned = url.strip()
+    if not cleaned or any(ch.isspace() or ord(ch) < 32 for ch in cleaned) or "\\" in cleaned:
+        return False
+    if not cleaned.startswith(TRUSTED_DOWNLOAD_PREFIX):
+        return False
+    parsed = urllib.parse.urlsplit(cleaned)
+    if parsed.scheme.lower() != "https" or parsed.netloc.lower() != "github.com":
+        return False
+    if "@" in parsed.netloc or parsed.username is not None or parsed.password is not None:
+        return False
+    if any(seg in (".", "..") for seg in parsed.path.split("/")):
+        return False
+    return True
 
 
 def parse_semver(version_str: str) -> tuple[int, int, int, int, tuple[tuple[int, Any], ...]] | None:
@@ -108,11 +144,23 @@ def parse_sha256sums(content: str, expected_filename: str) -> str | None:
             continue
         if fname_raw.startswith("*"):
             fname_raw = fname_raw[1:].strip()
-        # Accept exact filename match or clean `./<filename>` match
-        norm_name = fname_raw.lstrip("./").replace("\\", "/")
+        norm_name = fname_raw.replace("\\", "/")
+        if norm_name.startswith("./"):
+            norm_name = norm_name[2:]
         if norm_name == target_name:
             return digest.lower()
     return None
+
+
+def _parse_api_sha256_digest(raw_digest: Any) -> str:
+    if not isinstance(raw_digest, str):
+        return ""
+    cleaned = raw_digest.strip()
+    if cleaned.lower().startswith("sha256:"):
+        cand = cleaned.split(":", 1)[1].strip()
+        if _SHA256_HEX_RE.match(cand):
+            return cand.lower()
+    return ""
 
 
 def compute_sha256(path: Path) -> str:
@@ -165,8 +213,10 @@ def _safe_version_dirname(version: str) -> str:
     return cleaned or "release"
 
 
-def _ps_single_quote(value: str) -> str:
-    return "'" + value.replace("'", "''") + "'"
+def _ps_b64_expr(value: str) -> str:
+    """Encode an arbitrary path as UTF-8 Base64 so PS 5.1 quotes/smart-quotes/brackets can NEVER inject."""
+    b64 = base64.b64encode(value.encode("utf-8")).decode("ascii")
+    return f"[System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('{b64}'))"
 
 
 def build_apply_powershell_script(
@@ -177,45 +227,97 @@ def build_apply_powershell_script(
     stage_root: Path,
     exe_name: str = f"{APP_NAME}.exe",
 ) -> str:
-    """Generate the self-deleting external PowerShell update handoff script."""
+    """Generate the self-deleting external PowerShell update handoff script.
+
+    Hardened for Windows PowerShell 5.1:
+      - All paths decoded from UTF-8 Base64 (immune to ASCII/Unicode smart-quote injection & Chinese paths)
+      - Verifies target PID actually exited before touching files (exits code 2 if still running)
+      - Explicit .NET recursive file copy (immune to [] wildcard & Copy-Item directory nesting bugs)
+      - Automatic backup & rollback if copying fails mid-way
+      - Uses -LiteralPath for Unblock-File & cleanup
+    """
+    exe_path = target_dir / exe_name
     return (
         "$ErrorActionPreference = 'Stop'\n"
         f"$TargetPid = {int(pid)}\n"
-        f"$SourceDir = {_ps_single_quote(str(source_dir))}\n"
-        f"$TargetDir = {_ps_single_quote(str(target_dir))}\n"
-        f"$StageRoot = {_ps_single_quote(str(stage_root))}\n"
-        f"$ExePath = Join-Path $TargetDir {_ps_single_quote(exe_name)}\n"
+        f"$SourceDir = {_ps_b64_expr(str(source_dir))}\n"
+        f"$TargetDir = {_ps_b64_expr(str(target_dir))}\n"
+        f"$StageRoot = {_ps_b64_expr(str(stage_root))}\n"
+        f"$ExePath = {_ps_b64_expr(str(exe_path))}\n"
+        "$BackupDir = [System.IO.Path]::Combine($StageRoot, 'backup')\n"
         "\n"
-        "# 1. Wait for current process to exit cleanly (up to 15 seconds)\n"
+        "# 1. Wait for current process to exit cleanly (up to 15 seconds); abort if still running\n"
         "$deadline = (Get-Date).AddSeconds(15)\n"
         "while ((Get-Date) -lt $deadline) {\n"
         "    if (-not (Get-Process -Id $TargetPid -ErrorAction SilentlyContinue)) { break }\n"
         "    Start-Sleep -Milliseconds 300\n"
         "}\n"
+        "if (Get-Process -Id $TargetPid -ErrorAction SilentlyContinue) { exit 2 }\n"
         "Start-Sleep -Milliseconds 400\n"
         "\n"
-        "# 2. Copy extracted update files into application directory (with brief retry for DLL handle release)\n"
+        "# 2. Back up existing target files before overwriting so mid-copy failure rolls back cleanly\n"
+        "$srcRoot = $SourceDir.TrimEnd('\\', '/')\n"
+        "$srcFiles = [System.IO.Directory]::GetFiles($SourceDir, '*', [System.IO.SearchOption]::AllDirectories)\n"
+        "if (-not $srcFiles -or $srcFiles.Length -eq 0) { exit 1 }\n"
+        "[System.IO.Directory]::CreateDirectory($BackupDir) | Out-Null\n"
+        "$backedUp = New-Object 'System.Collections.Generic.List[string]'\n"
+        "foreach ($srcFile in $srcFiles) {\n"
+        "    $rel = $srcFile.Substring($srcRoot.Length).TrimStart('\\', '/')\n"
+        "    $dstFile = [System.IO.Path]::Combine($TargetDir, $rel)\n"
+        "    if ([System.IO.File]::Exists($dstFile)) {\n"
+        "        $bakFile = [System.IO.Path]::Combine($BackupDir, $rel)\n"
+        "        $bakParent = [System.IO.Path]::GetDirectoryName($bakFile)\n"
+        "        if ($bakParent) { [System.IO.Directory]::CreateDirectory($bakParent) | Out-Null }\n"
+        "        [System.IO.File]::Copy($dstFile, $bakFile, $true)\n"
+        "        $backedUp.Add($rel)\n"
+        "    }\n"
+        "}\n"
+        "\n"
+        "# 3. Explicit .NET recursive file copy (immune to PowerShell [] wildcard & folder nesting bugs)\n"
         "$copied = $false\n"
         "for ($attempt = 1; $attempt -le 5; $attempt++) {\n"
         "    try {\n"
-        "        Copy-Item -Path (Join-Path $SourceDir '*') -Destination $TargetDir -Recurse -Force\n"
+        "        foreach ($srcFile in $srcFiles) {\n"
+        "            $rel = $srcFile.Substring($srcRoot.Length).TrimStart('\\', '/')\n"
+        "            $dstFile = [System.IO.Path]::Combine($TargetDir, $rel)\n"
+        "            $dstParent = [System.IO.Path]::GetDirectoryName($dstFile)\n"
+        "            if ($dstParent) { [System.IO.Directory]::CreateDirectory($dstParent) | Out-Null }\n"
+        "            [System.IO.File]::Copy($srcFile, $dstFile, $true)\n"
+        "        }\n"
         "        $copied = $true\n"
         "        break\n"
         "    } catch {\n"
         "        Start-Sleep -Milliseconds (500 * $attempt)\n"
         "    }\n"
         "}\n"
-        "if (-not $copied) { exit 1 }\n"
         "\n"
-        "# 3. Clear Mark-of-the-Web on all updated files so WebView2 / .NET loads cleanly\n"
-        "Get-ChildItem -Path $TargetDir -Recurse -File -ErrorAction SilentlyContinue | Unblock-File -ErrorAction SilentlyContinue\n"
+        "if (-not $copied) {\n"
+        "    foreach ($rel in $backedUp) {\n"
+        "        try {\n"
+        "            $bakFile = [System.IO.Path]::Combine($BackupDir, $rel)\n"
+        "            $dstFile = [System.IO.Path]::Combine($TargetDir, $rel)\n"
+        "            $dstParent = [System.IO.Path]::GetDirectoryName($dstFile)\n"
+        "            if ($dstParent) { [System.IO.Directory]::CreateDirectory($dstParent) | Out-Null }\n"
+        "            if ([System.IO.File]::Exists($bakFile)) {\n"
+        "                [System.IO.File]::Copy($bakFile, $dstFile, $true)\n"
+        "            }\n"
+        "        } catch { }\n"
+        "    }\n"
+        "    if ([System.IO.File]::Exists($ExePath)) {\n"
+        "        Start-Process -FilePath $ExePath -WorkingDirectory $TargetDir\n"
+        "    }\n"
+        "    exit 1\n"
+        "}\n"
         "\n"
-        "# 4. Relaunch updated application\n"
-        "if (Test-Path -LiteralPath $ExePath) {\n"
+        "# 4. Clear Mark-of-the-Web safely using -LiteralPath\n"
+        "Get-ChildItem -LiteralPath $TargetDir -Recurse -File -ErrorAction SilentlyContinue | Unblock-File -ErrorAction SilentlyContinue\n"
+        "\n"
+        "# 5. Relaunch updated application\n"
+        "if ([System.IO.File]::Exists($ExePath)) {\n"
         "    Start-Process -FilePath $ExePath -WorkingDirectory $TargetDir\n"
         "}\n"
         "\n"
-        "# 5. Clean up staging files and delete this script\n"
+        "# 6. Clean up staging files and delete this script\n"
         "Remove-Item -LiteralPath $StageRoot -Recurse -Force -ErrorAction SilentlyContinue\n"
         "$self = $MyInvocation.MyCommand.Path\n"
         "if ($self) { Remove-Item -LiteralPath $self -Force -ErrorAction SilentlyContinue }\n"
@@ -223,14 +325,23 @@ def build_apply_powershell_script(
 
 
 def _default_http_get(url: str, timeout_s: float, headers: dict[str, str]) -> bytes:
+    parsed = urllib.parse.urlsplit(url)
+    if parsed.scheme.lower() != "https":
+        raise ValueError(f"Only https:// URLs are permitted: {url!r}")
     req = urllib.request.Request(url, headers=headers, method="GET")
-    with urllib.request.urlopen(req, timeout=timeout_s) as resp:
-        return resp.read()
+    with _HTTPS_OPENER.open(req, timeout=timeout_s) as resp:
+        data = resp.read(MAX_HTTP_GET_BYTES + 1)
+        if len(data) > MAX_HTTP_GET_BYTES:
+            raise ValueError("HTTP response exceeded 2 MiB safety cap")
+        return data
 
 
 def _default_http_stream(url: str, timeout_s: float, headers: dict[str, str]) -> Any:
+    parsed = urllib.parse.urlsplit(url)
+    if parsed.scheme.lower() != "https":
+        raise ValueError(f"Only https:// URLs are permitted: {url!r}")
     req = urllib.request.Request(url, headers=headers, method="GET")
-    return urllib.request.urlopen(req, timeout=timeout_s)
+    return _HTTPS_OPENER.open(req, timeout=timeout_s)
 
 
 class AppUpdater:
@@ -264,6 +375,7 @@ class AppUpdater:
         self._cancel_event: threading.Event = threading.Event()
         self._verified_zip_path: Path | None = None
         self._verified_sha256: str = ""
+        self._expected_api_digest: str = ""
 
         self._state: dict[str, Any] = {
             "state": "idle",
@@ -360,12 +472,13 @@ class AppUpdater:
         newer = is_newer_version(tag_name, self.current_version)
         status = "update_available" if newer else "up_to_date"
         ui_state = "available" if newer else "up_to_date"
+        api_digest = _parse_api_sha256_digest(zip_asset.get("digest")) if zip_asset else ""
 
         with self._lock:
-            # Clear stale verified artifact if a newer tag appeared
             if tag_name != self._state.get("latest_version"):
                 self._verified_zip_path = None
                 self._verified_sha256 = ""
+            self._expected_api_digest = api_digest
             self._state.update(
                 {
                     "state": ui_state,
@@ -411,6 +524,13 @@ class AppUpdater:
             return {"ok": False, "error": "invalid_mirror_prefix", "message": str(exc), "update": self.get_status()}
 
         with self._lock:
+            if self._state["state"] == "installing":
+                return {
+                    "ok": False,
+                    "error": "installing",
+                    "message": "正在应用更新并重启，无法开始新的下载。",
+                    "update": self.get_status(),
+                }
             if self._download_thread is not None and self._download_thread.is_alive():
                 return {"ok": True, "already_running": True, "update": self.get_status()}
 
@@ -419,6 +539,7 @@ class AppUpdater:
             checksum_url = str(self._state.get("checksum_url") or "").strip()
             latest_ver = str(self._state.get("latest_version") or "").strip()
             expected_size = int(self._state.get("asset_size") or 0)
+            expected_api_digest = self._expected_api_digest
 
             if not asset_url or not asset_name or not ZIP_ASSET_RE.match(asset_name):
                 self._state["state"] = "error"
@@ -428,12 +549,18 @@ class AppUpdater:
                 return {"ok": False, "error": "missing_asset", "message": snap["error_message"], "update": snap}
 
             if not checksum_url:
-                # Fail-closed: NEVER download or install without SHA256SUMS.txt
                 self._state["state"] = "error"
                 self._state["error_message"] = "发布页面缺少 SHA256SUMS.txt 校验文件，已拒绝未校验下载"
                 snap = self.get_status()
                 self._emit_state()
                 return {"ok": False, "error": "missing_checksum", "message": snap["error_message"], "update": snap}
+
+            if not is_trusted_release_download_url(asset_url) or not is_trusted_release_download_url(checksum_url):
+                self._state["state"] = "error"
+                self._state["error_message"] = "更新包或校验文件下载地址不在官方 GitHub Releases 路径下，已拒绝下载"
+                snap = self.get_status()
+                self._emit_state()
+                return {"ok": False, "error": "untrusted_asset_url", "message": snap["error_message"], "update": snap}
 
             self._cancel_event = threading.Event()
             self._verified_zip_path = None
@@ -453,7 +580,16 @@ class AppUpdater:
 
             th = threading.Thread(
                 target=self._download_and_verify_worker,
-                args=(latest_ver, asset_name, asset_url, checksum_url, expected_size, norm_mirror, cancel_ev),
+                args=(
+                    latest_ver,
+                    asset_name,
+                    asset_url,
+                    checksum_url,
+                    expected_size,
+                    expected_api_digest,
+                    norm_mirror,
+                    cancel_ev,
+                ),
                 name="sg-update-download",
                 daemon=True,
             )
@@ -478,6 +614,18 @@ class AppUpdater:
         self._emit_state()
         return {"ok": True, "update": self.get_status()}
 
+    def _fetch_checksum_text(self, checksum_url: str, mirror_prefix: str) -> str:
+        """Fetch SHA256SUMS.txt direct from GitHub first; fallback to mirror only if direct fails."""
+        try:
+            sums_bytes = self._http_get(checksum_url, DOWNLOAD_TIMEOUT_S, self._headers())
+            return sums_bytes.decode("utf-8", errors="replace")
+        except Exception:
+            if not mirror_prefix:
+                raise
+            mirrored = build_mirrored_url(checksum_url, mirror_prefix)
+            sums_bytes = self._http_get(mirrored, DOWNLOAD_TIMEOUT_S, self._headers())
+            return sums_bytes.decode("utf-8", errors="replace")
+
     def _download_and_verify_worker(
         self,
         latest_ver: str,
@@ -485,6 +633,7 @@ class AppUpdater:
         asset_url: str,
         checksum_url: str,
         expected_size: int,
+        expected_api_digest: str,
         mirror_prefix: str,
         cancel_ev: threading.Event,
     ) -> None:
@@ -503,10 +652,9 @@ class AppUpdater:
         sums_path = ver_dir / CHECKSUM_ASSET_NAME
 
         dl_zip_url = build_mirrored_url(asset_url, mirror_prefix)
-        dl_sums_url = build_mirrored_url(checksum_url, mirror_prefix)
 
         try:
-            # 1. Stream-download ZIP with live progress and cancellation support
+            # 1. Stream-download ZIP with live progress, 512 MiB cap, and cancellation support
             resp = self._http_stream(dl_zip_url, DOWNLOAD_TIMEOUT_S, self._headers())
             try:
                 content_len = 0
@@ -516,6 +664,8 @@ class AppUpdater:
                         content_len = int(hdrs.get("Content-Length") or 0)
                     except (TypeError, ValueError):
                         content_len = 0
+                if content_len > MAX_DOWNLOAD_ZIP_BYTES:
+                    raise ValueError("Update archive exceeds 512 MiB safety limit")
                 total = content_len or expected_size
                 downloaded = 0
                 last_pct = -1
@@ -533,8 +683,12 @@ class AppUpdater:
                         chunk = resp.read(65536)
                         if not chunk:
                             break
-                        out_fh.write(chunk)
                         downloaded += len(chunk)
+                        if downloaded > MAX_DOWNLOAD_ZIP_BYTES:
+                            out_fh.close()
+                            part_path.unlink(missing_ok=True)
+                            raise ValueError("Update archive exceeded 512 MiB safety limit during download")
+                        out_fh.write(chunk)
                         pct = int(min(100, round((downloaded / total) * 100))) if total > 0 else 0
                         if pct != last_pct or downloaded == total:
                             last_pct = pct
@@ -557,14 +711,27 @@ class AppUpdater:
 
             os.replace(str(part_path), str(zip_path))
 
-            # 2. Mandatory SHA-256 verification
+            # 2. Mandatory SHA-256 verification (direct from GitHub first; cross-checked with API digest)
             with self._lock:
+                if cancel_ev.is_set() or self._state["state"] == "cancelled":
+                    zip_path.unlink(missing_ok=True)
+                    self._state["state"] = "cancelled"
+                    self._emit_state()
+                    return
                 self._state["state"] = "verifying"
                 self._state["percent"] = 100
             self._emit_state()
 
-            sums_bytes = self._http_get(dl_sums_url, DOWNLOAD_TIMEOUT_S, self._headers())
-            sums_text = sums_bytes.decode("utf-8", errors="replace")
+            sums_text = self._fetch_checksum_text(checksum_url, mirror_prefix)
+
+            if cancel_ev.is_set():
+                zip_path.unlink(missing_ok=True)
+                with self._lock:
+                    self._state["state"] = "cancelled"
+                    self._state["error_message"] = ""
+                self._emit_state()
+                return
+
             sums_path.write_text(sums_text, encoding="utf-8")
 
             expected_digest = parse_sha256sums(sums_text, safe_asset_name)
@@ -585,6 +752,14 @@ class AppUpdater:
                 )
                 return
 
+            if expected_api_digest and not hmac.compare_digest(actual_digest, expected_api_digest):
+                zip_path.unlink(missing_ok=True)
+                self._fail_download(
+                    "更新包 SHA-256 与 GitHub Releases 元数据摘要不一致，已删除文件并拒绝安装",
+                    mirror_prefix=mirror_prefix,
+                )
+                return
+
             # 3. Validate ZIP archive integrity & Zip Slip defense BEFORE marking ready
             try:
                 validate_zip_entries(zip_path, ver_dir / "staging")
@@ -594,6 +769,14 @@ class AppUpdater:
                 return
 
             with self._lock:
+                if cancel_ev.is_set() or self._state["state"] == "cancelled":
+                    zip_path.unlink(missing_ok=True)
+                    self._verified_zip_path = None
+                    self._verified_sha256 = ""
+                    self._state["state"] = "cancelled"
+                    self._state["error_message"] = ""
+                    self._emit_state()
+                    return
                 self._verified_zip_path = zip_path
                 self._verified_sha256 = actual_digest
                 self._state["state"] = "ready_to_install"
@@ -603,7 +786,13 @@ class AppUpdater:
         except Exception as exc:
             part_path.unlink(missing_ok=True)
             zip_path.unlink(missing_ok=True)
-            self._fail_download(f"下载或校验更新失败：{exc}", mirror_prefix=mirror_prefix)
+            if cancel_ev.is_set():
+                with self._lock:
+                    self._state["state"] = "cancelled"
+                    self._state["error_message"] = ""
+                self._emit_state()
+            else:
+                self._fail_download(f"下载或校验更新失败：{exc}", mirror_prefix=mirror_prefix)
         finally:
             with self._lock:
                 self._download_thread = None
@@ -635,6 +824,12 @@ class AppUpdater:
         except OSError:
             return False
 
+    def _revert_installing_to_ready(self) -> None:
+        with self._lock:
+            if self._state["state"] == "installing":
+                self._state["state"] = "ready_to_install"
+        self._emit_state()
+
     def apply_downloaded_update(
         self,
         *,
@@ -656,17 +851,26 @@ class AppUpdater:
                 "message": "当前处于源码运行模式：请通过 `git pull` 更新源码，或点击「手动下载」获取 Windows 便携版 ZIP。",
             }
 
+        # Atomically claim the `installing` state under lock so concurrent clicks cannot race
         with self._lock:
+            cur_state = self._state["state"]
+            if cur_state == "installing":
+                return {
+                    "ok": False,
+                    "error": "already_installing",
+                    "message": "更新程序已在启动中，请勿重复点击。",
+                }
             zip_path = self._verified_zip_path
             expected_sha = self._verified_sha256
-            cur_state = self._state["state"]
-
-        if cur_state != "ready_to_install" or zip_path is None or not zip_path.is_file() or not expected_sha:
-            return {
-                "ok": False,
-                "error": "not_ready",
-                "message": "尚未完成更新包下载与 SHA-256 校验，请先下载更新。",
-            }
+            if cur_state != "ready_to_install" or zip_path is None or not zip_path.is_file() or not expected_sha:
+                return {
+                    "ok": False,
+                    "error": "not_ready",
+                    "message": "尚未完成更新包下载与 SHA-256 校验，请先下载更新。",
+                }
+            self._state["state"] = "installing"
+            self._state["error_message"] = ""
+        self._emit_state()
 
         # Defense in depth: re-verify SHA-256 right before extraction
         if not hmac.compare_digest(compute_sha256(zip_path), expected_sha):
@@ -680,6 +884,7 @@ class AppUpdater:
 
         target_dir = self._app_dir_fn().resolve()
         if not self._check_dir_writable(target_dir):
+            self._revert_installing_to_ready()
             return {
                 "ok": False,
                 "error": "dir_not_writable",
@@ -698,6 +903,7 @@ class AppUpdater:
                 zf.extractall(staging_dir)
         except Exception as exc:
             shutil.rmtree(staging_dir, ignore_errors=True)
+            self._revert_installing_to_ready()
             return {
                 "ok": False,
                 "error": "extract_failed",
@@ -708,6 +914,7 @@ class AppUpdater:
         source_dir = nested_app_dir if nested_app_dir.is_dir() else staging_dir
         if not (source_dir / f"{APP_NAME}.exe").is_file():
             shutil.rmtree(staging_dir, ignore_errors=True)
+            self._revert_installing_to_ready()
             return {
                 "ok": False,
                 "error": "invalid_package_layout",
@@ -721,7 +928,7 @@ class AppUpdater:
             target_dir=target_dir,
             stage_root=stage_root,
         )
-        # UTF-8 with BOM ensures Windows PowerShell 5.1 reads Chinese paths accurately!
+        # UTF-8 with BOM ensures Windows PowerShell 5.1 reads the script cleanly
         script_path.write_text(script_content, encoding="utf-8-sig")
 
         cmd = [
@@ -744,16 +951,12 @@ class AppUpdater:
             else:
                 subprocess.Popen(cmd, **spawn_kwargs)
         except Exception as exc:
+            self._revert_installing_to_ready()
             return {
                 "ok": False,
                 "error": "spawn_failed",
                 "message": f"启动外部更新脚本失败：{exc}",
             }
-
-        with self._lock:
-            self._state["state"] = "installing"
-            self._state["error_message"] = ""
-        self._emit_state()
 
         if on_request_exit is not None:
             on_request_exit()

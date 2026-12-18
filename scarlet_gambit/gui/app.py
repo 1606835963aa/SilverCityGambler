@@ -10,6 +10,7 @@ import os
 import shutil
 import sys
 import tempfile
+import threading
 import time
 import webbrowser
 from pathlib import Path
@@ -134,14 +135,22 @@ class WindowBridge:
         return {"mini": self._is_mini, "desktop": self._window is not None}
 
 
-def _serve_in_browser(server: LocalGuiServer, open_browser: bool) -> int:
+def _serve_in_browser(
+    server: LocalGuiServer,
+    open_browser: bool,
+    stop_event: threading.Event | None = None,
+) -> int:
     print(f"GUI_READY_URL={server.url}", flush=True)
     if open_browser:
         webbrowser.open(server.url)
         print(f"Scarlet Gambit GUI running in browser at {server.url} (Press Ctrl+C to quit).", flush=True)
     try:
-        while True:
-            time.sleep(0.5)
+        while stop_event is None or not stop_event.is_set():
+            if stop_event is not None:
+                stop_event.wait(timeout=0.5)
+            else:
+                time.sleep(0.5)
+        return 0
     except KeyboardInterrupt:
         return 0
 
@@ -279,7 +288,10 @@ def main(argv: list[str] | None = None) -> int:
         enable_env_monitor=True,
     )
 
+    exit_event = threading.Event()
+
     def _close_desktop_window() -> None:
+        exit_event.set()
         if bridge._window is not None:
             try:
                 bridge._window.destroy()
@@ -296,9 +308,9 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         if args.no_window:
-            return _serve_in_browser(server, open_browser=False)
+            return _serve_in_browser(server, open_browser=False, stop_event=exit_event)
         if args.web:
-            return _serve_in_browser(server, open_browser=True)
+            return _serve_in_browser(server, open_browser=True, stop_event=exit_event)
 
         try:
             _prepare_clr_ascii_runtime()

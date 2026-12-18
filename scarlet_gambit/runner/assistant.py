@@ -233,6 +233,7 @@ class ScarletGambitAssistant:
         self._stamina_popup_retries: int = 0
         self._expected_post_claim_ft: int | None = None
         self._pending_score_check: dict[str, Any] | None = None
+        self._anomaly_error_logged: bool = False
         self._rng = random.Random(config.mc_seed) if config.mc_seed is not None else random.Random()
 
     def _default_round_discards(self) -> int:
@@ -559,16 +560,21 @@ class ScarletGambitAssistant:
         )
         self._enqueue_unknown_offers(offers, obs.ocr_lines, obs.frame_rgb)
         if self.anomaly_collector is not None and self.anomaly_collector.enabled:
-            self.anomaly_collector.inspect_shop_frame(
-                offers,
-                obs.ocr_lines,
-                obs.frame_rgb,
-                self.card_db,
-                self.locale_list,
-                self.icon_bank,
-                round_num=self.current_round,
-                locale=self.active_locale_key,
-            )
+            try:
+                self.anomaly_collector.inspect_shop_frame(
+                    offers,
+                    obs.ocr_lines,
+                    obs.frame_rgb,
+                    self.card_db,
+                    self.locale_list,
+                    self.icon_bank,
+                    round_num=self.current_round,
+                    locale=self.active_locale_key,
+                )
+            except Exception as exc:
+                if not self._anomaly_error_logged:
+                    self._anomaly_error_logged = True
+                    self.log(f"[feedback] anomaly collector hook skipped: {exc}")
 
         offers_by_slot = {o.slot_index: o for o in offers}
 
@@ -981,17 +987,22 @@ class ScarletGambitAssistant:
             self._pending_score_check = None
             actual_delta = cur - int(chk["score_before"])
             if self.anomaly_collector is not None and self.anomaly_collector.enabled and actual_delta > 0:
-                self.anomaly_collector.record_score_prediction_drift(
-                    expected_score=chk["expected_score"],
-                    actual_delta=actual_delta,
-                    frame_rgb=obs.frame_rgb,
-                    ocr_lines=obs.ocr_lines,
-                    round_num=chk["round_num"],
-                    hand_type=chk["hand_type"],
-                    informant_ids=chk["informants"],
-                    cards_summary=chk["cards"],
-                    locale=self.active_locale_key,
-                )
+                try:
+                    self.anomaly_collector.record_score_prediction_drift(
+                        expected_score=chk["expected_score"],
+                        actual_delta=actual_delta,
+                        frame_rgb=obs.frame_rgb,
+                        ocr_lines=obs.ocr_lines,
+                        round_num=chk["round_num"],
+                        hand_type=chk["hand_type"],
+                        informant_ids=chk["informants"],
+                        cards_summary=chk["cards"],
+                        locale=self.active_locale_key,
+                    )
+                except Exception as exc:
+                    if not self._anomaly_error_logged:
+                        self._anomaly_error_logged = True
+                        self.log(f"[feedback] anomaly collector hook skipped: {exc}")
 
         playing_cards = [PlayingCard(rank=c.rank, suit=c.suit, uid=c.slot) for c in vis_cards]
         self.tracker.mark_observed_hand(playing_cards)
@@ -1196,13 +1207,18 @@ class ScarletGambitAssistant:
 
         state = classify_screen_state(obs.ocr_lines, self.locale_list, has_hand_cards=has_hand)
         if self.anomaly_collector is not None and self.anomaly_collector.enabled:
-            self.anomaly_collector.observe_screen_state(
-                state,
-                obs.frame_rgb,
-                obs.ocr_lines,
-                round_num=self.current_round,
-                locale=self.active_locale_key,
-            )
+            try:
+                self.anomaly_collector.observe_screen_state(
+                    state,
+                    obs.frame_rgb,
+                    obs.ocr_lines,
+                    round_num=self.current_round,
+                    locale=self.active_locale_key,
+                )
+            except Exception as exc:
+                if not self._anomaly_error_logged:
+                    self._anomaly_error_logged = True
+                    self.log(f"[feedback] anomaly collector hook skipped: {exc}")
         hud = parse_hud_snapshot(obs.ocr_lines, screen_state=state)
         ft_pair = parse_free_time(obs.ocr_lines)
         if ft_pair is not None:
