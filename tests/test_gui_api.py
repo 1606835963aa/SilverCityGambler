@@ -74,7 +74,10 @@ class TestGuiServerAndController(unittest.TestCase):
             pending_dir=self.pending_dir,
             enable_hotkeys=False,
             enable_env_monitor=False,
+            enable_auto_update_check=False,
             runner_factory=_fake_factory,
+            settings_path=self._tmpdir / "settings.json",
+            feedback_queue_dir=self._tmpdir / "feedback_queue",
         )
         self.server = LocalGuiServer(self.controller, host="127.0.0.1", port=0)
         self.base_url = self.server.start().rstrip("/")

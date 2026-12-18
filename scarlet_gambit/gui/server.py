@@ -176,11 +176,29 @@ class LocalGuiServer:
                 if path == "/api/meta":
                     self._send_json(ctrl.get_meta())
                     return
+                if path == "/api/app-meta":
+                    self._send_json(ctrl.get_app_meta())
+                    return
                 if path == "/api/cards":
                     self._send_json(ctrl.get_cards())
                     return
                 if path == "/api/pending":
                     self._send_json(ctrl.get_pending_cards())
+                    return
+                if path == "/api/feedback/list":
+                    self._send_json(ctrl.get_feedback_list())
+                    return
+                if path.startswith("/api/feedback/image/"):
+                    raw_id = urllib.parse.unquote(path[len("/api/feedback/image/") :])
+                    safe_id = ctrl.anomaly_collector.validate_item_id(raw_id)
+                    if not safe_id:
+                        self._send_bytes(b"Bad Request", "text/plain", status=400)
+                        return
+                    img_bytes = ctrl.get_feedback_image(safe_id)
+                    if img_bytes is None:
+                        self._send_bytes(b"Not Found", "text/plain", status=404)
+                        return
+                    self._send_bytes(img_bytes, "image/png")
                     return
                 if path == "/api/sim/status":
                     self._send_json(ctrl.get_simulation_status())
@@ -278,6 +296,62 @@ class LocalGuiServer:
                     return
                 if path == "/api/sim/cancel":
                     self._send_json(ctrl.cancel_simulation())
+                    return
+                if path == "/api/welcome/dismiss":
+                    self._send_json(ctrl.dismiss_welcome())
+                    return
+                if path == "/api/open-url":
+                    res = ctrl.open_external_url(str(body.get("url") or ""))
+                    self._send_json(res, status=200 if res.get("ok") else 400)
+                    return
+                if path == "/api/update/check":
+                    self._send_json(ctrl.check_for_update())
+                    return
+                if path == "/api/update/download":
+                    mirror = body.get("mirror_prefix") if "mirror_prefix" in body else None
+                    res = ctrl.start_update_download(mirror_prefix=mirror)
+                    self._send_json(res, status=200 if res.get("ok") or res.get("error") != "invalid_mirror_prefix" else 400)
+                    return
+                if path == "/api/update/cancel":
+                    self._send_json(ctrl.cancel_update_download())
+                    return
+                if path == "/api/update/install":
+                    exit_cb = (
+                        (lambda: threading.Timer(0.35, server_ref._on_request_exit).start())
+                        if server_ref._on_request_exit is not None
+                        else None
+                    )
+                    res = ctrl.install_downloaded_update(on_request_exit=exit_cb)
+                    self._send_json(res)
+                    return
+                if path == "/api/update/settings":
+                    res = ctrl.update_updater_settings(body)
+                    self._send_json(res, status=200 if res.get("ok") else 400)
+                    return
+                if path == "/api/feedback/toggle":
+                    self._send_json(ctrl.toggle_feedback_collect(bool(body.get("enabled"))))
+                    return
+                if path == "/api/feedback/delete":
+                    self._send_json(ctrl.delete_feedback_item(str(body.get("item_id") or "")))
+                    return
+                if path == "/api/feedback/clear":
+                    self._send_json(ctrl.clear_feedback_items())
+                    return
+                if path == "/api/feedback/open-folder":
+                    self._send_json(ctrl.open_feedback_folder())
+                    return
+                if path == "/api/feedback/issue-url":
+                    raw_ids = body.get("item_ids")
+                    ids_list = [str(x) for x in raw_ids] if isinstance(raw_ids, list) else None
+                    loc = str(body.get("locale")) if body.get("locale") else None
+                    open_now = bool(body.get("open", False))
+                    self._send_json(
+                        ctrl.build_feedback_issue_url(
+                            item_ids=ids_list,
+                            locale=loc,
+                            open_browser=open_now,
+                        )
+                    )
                     return
 
                 self._send_json({"ok": False, "error": "not_found"}, status=404)

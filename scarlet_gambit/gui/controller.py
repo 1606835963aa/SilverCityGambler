@@ -8,10 +8,13 @@ import json
 import sys
 import threading
 import time
+import urllib.parse
+import webbrowser
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
 
+from scarlet_gambit import __version__
 from scarlet_gambit.data_loader import (
     CardDatabase,
     CardDef,
@@ -19,6 +22,7 @@ from scarlet_gambit.data_loader import (
     load_rules,
 )
 from scarlet_gambit.engine.simulator import HeadlessSimulator
+from scarlet_gambit.feedback.collector import AnomalyCollector, GITHUB_REPO
 from scarlet_gambit.paths import app_root, is_frozen, resource_path
 from scarlet_gambit.runner.assistant import (
     LiveWindowFrameSource,
@@ -27,10 +31,35 @@ from scarlet_gambit.runner.assistant import (
     _enable_dpi_awareness,
 )
 from scarlet_gambit.runner.input_driver import Win32InputDriver
+from scarlet_gambit.settings_store import SettingsStore
+from scarlet_gambit.updater import AppUpdater, RELEASES_PAGE_URL
 
 REPO_ROOT = app_root()
 ICONS_DIR = resource_path("data", "card_icons")
 DEFAULT_PENDING_DIR = app_root() / "pending_cards"
+ALLOWED_GITHUB_URL_PREFIX = f"https://github.com/{GITHUB_REPO}"
+
+
+def is_allowed_external_url(url: Any) -> bool:
+    """Strict allowlist check: only official SilverCityGambler GitHub URLs may be opened."""
+    if not isinstance(url, str):
+        return False
+    cleaned = url.strip()
+    if not cleaned or any(ch in ("\r", "\n", "\t") or ord(ch) < 32 for ch in cleaned):
+        return False
+    if not cleaned.startswith(ALLOWED_GITHUB_URL_PREFIX):
+        return False
+    tail = cleaned[len(ALLOWED_GITHUB_URL_PREFIX) :]
+    if tail and tail[0] not in ("/", "?", "#"):
+        return False
+    parsed = urllib.parse.urlsplit(cleaned)
+    if parsed.scheme.lower() != "https" or parsed.netloc.lower() != "github.com":
+        return False
+    if parsed.username or parsed.password:
+        return False
+    if any(seg == ".." for seg in parsed.path.split("/")):
+        return False
+    return True
 
 VK_F9 = 0x78
 VK_F12 = 0x7B
@@ -127,16 +156,40 @@ class GuiController:
         enable_hotkeys: bool = True,
         enable_env_monitor: bool = True,
         runner_factory: Callable[[RunnerConfig, int, Callable[[str], None], Callable[[dict[str, Any]], None], threading.Event], Any] | None = None,
+        settings_path: Path | None = None,
+        feedback_queue_dir: Path | None = None,
+        updater: AppUpdater | None = None,
+        enable_auto_update_check: bool | None = None,
+        open_url_fn: Callable[[str], Any] | None = None,
     ):
         self.cards_path = cards_path
         self.pending_dir = pending_dir
         self.icons_dir = icons_dir
         self._runner_factory = runner_factory
+        self._open_url_fn = open_url_fn or webbrowser.open
 
         self._lock = threading.RLock()
         self._cond = threading.Condition(self._lock)
         self._revision: int = 1
         self._shutdown_event = threading.Event()
+
+        self.settings_store = SettingsStore(path=settings_path)
+        initial_settings = self.settings_store.get_all()
+        self.anomaly_collector = AnomalyCollector(
+            queue_dir=feedback_queue_dir,
+            enabled=bool(initial_settings.get("feedback_collect_enabled", False)),
+            app_version=__version__,
+            upload_endpoint=str(initial_settings.get("feedback_upload_endpoint") or ""),
+        )
+        if updater is not None:
+            self.updater = updater
+            if self.updater._on_state_change is None:
+                self.updater._on_state_change = lambda _st: self._bump_safe()
+        else:
+            self.updater = AppUpdater(
+                current_version=__version__,
+                on_state_change=lambda _st: self._bump_safe(),
+            )
 
         self.card_db = CardDatabase.load(self.cards_path)
         self.rules = load_rules()
@@ -214,6 +267,10 @@ class GuiController:
             self._env_thread = threading.Thread(target=self._env_monitor_loop, name="sg-env-monitor", daemon=True)
             self._env_thread.start()
 
+        should_auto_check = enable_env_monitor if enable_auto_update_check is None else bool(enable_auto_update_check)
+        if should_auto_check and bool(initial_settings.get("auto_check_updates", True)):
+            self.updater.check_for_update_async()
+
     @staticmethod
     def _empty_telemetry() -> dict[str, Any]:
         return {
@@ -242,6 +299,10 @@ class GuiController:
     def _bump(self) -> None:
         self._revision += 1
         self._cond.notify_all()
+
+    def _bump_safe(self) -> None:
+        with self._lock:
+            self._bump()
 
     @property
     def revision(self) -> int:
@@ -532,6 +593,7 @@ class GuiController:
                         logger=self._runner_logger,
                         on_telemetry=self._on_telemetry,
                         stop_event=stop_ev,
+                        anomaly_collector=self.anomaly_collector,
                     )
                 assistant.run()
             except Exception as exc:
@@ -984,11 +1046,163 @@ class GuiController:
         return {"ok": True}
 
     # ------------------------------------------------------------------
+    # App Settings, Welcome Modal, External Links, Updater & Feedback
+    # ------------------------------------------------------------------
+
+    def get_app_meta(self) -> dict[str, Any]:
+        return {
+            "version": __version__,
+            "is_frozen": is_frozen(),
+            "repo_url": ALLOWED_GITHUB_URL_PREFIX,
+            "releases_url": RELEASES_PAGE_URL,
+            "settings": self.settings_store.get_all(),
+            "update": self.updater.get_status(),
+            "feedback_count": self.anomaly_collector.count(),
+        }
+
+    def dismiss_welcome(self) -> dict[str, Any]:
+        settings = self.settings_store.update({"welcome_star_shown": True})
+        self._bump_safe()
+        return {"ok": True, "settings": settings}
+
+    def open_external_url(self, url: str) -> dict[str, Any]:
+        cleaned = str(url or "").strip()
+        if not is_allowed_external_url(cleaned):
+            return {
+                "ok": False,
+                "error": "url_not_allowed",
+                "message": "仅允许打开官方 GitHub 仓库、版本发布页或问题反馈链接。",
+            }
+        try:
+            self._open_url_fn(cleaned)
+            return {"ok": True, "url": cleaned}
+        except Exception as exc:
+            return {"ok": False, "error": "open_failed", "message": str(exc)}
+
+    def check_for_update(self) -> dict[str, Any]:
+        res = self.updater.check_for_update()
+        self._bump_safe()
+        return {"ok": res.get("status") != "error", "update": res}
+
+    def start_update_download(self, mirror_prefix: str | None = None) -> dict[str, Any]:
+        eff_mirror = (
+            str(mirror_prefix)
+            if mirror_prefix is not None
+            else str(self.settings_store.get("update_mirror_prefix", "") or "")
+        )
+        res = self.updater.start_download(mirror_prefix=eff_mirror)
+        self._bump_safe()
+        return res
+
+    def cancel_update_download(self) -> dict[str, Any]:
+        res = self.updater.cancel_download()
+        self._bump_safe()
+        return res
+
+    def install_downloaded_update(self, on_request_exit: Callable[[], None] | None = None) -> dict[str, Any]:
+        res = self.updater.apply_downloaded_update(
+            is_runner_active=self.is_runner_active(),
+            on_request_exit=on_request_exit,
+        )
+        self._bump_safe()
+        return res
+
+    def update_updater_settings(self, patch: dict[str, Any]) -> dict[str, Any]:
+        filtered: dict[str, Any] = {}
+        if "auto_check_updates" in patch:
+            filtered["auto_check_updates"] = bool(patch["auto_check_updates"])
+        if "update_mirror_prefix" in patch:
+            filtered["update_mirror_prefix"] = patch["update_mirror_prefix"]
+        try:
+            settings = self.settings_store.update(filtered)
+        except ValueError as exc:
+            return {"ok": False, "error": "invalid_settings", "message": str(exc)}
+        self._bump_safe()
+        return {"ok": True, "settings": settings}
+
+    def get_feedback_list(self) -> dict[str, Any]:
+        items = self.anomaly_collector.list_items()
+        return {
+            "ok": True,
+            "enabled": self.anomaly_collector.enabled,
+            "count": len(items),
+            "max_items": self.anomaly_collector.max_items,
+            "queue_dir": str(self.anomaly_collector.queue_dir),
+            "items": items,
+        }
+
+    def get_feedback_image(self, item_id: str) -> bytes | None:
+        return self.anomaly_collector.get_image_bytes(item_id)
+
+    def toggle_feedback_collect(self, enabled: bool) -> dict[str, Any]:
+        want = bool(enabled)
+        settings = self.settings_store.update({"feedback_collect_enabled": want})
+        self.anomaly_collector.set_enabled(want)
+        self._bump_safe()
+        self._append_log(
+            "info",
+            "system",
+            "已开启异常卡牌与识别自检收集（所有截图均已自动去 UID 且仅保存在本地）"
+            if want
+            else "已关闭异常卡牌收集",
+        )
+        return {"ok": True, "enabled": want, "settings": settings}
+
+    def delete_feedback_item(self, item_id: str) -> dict[str, Any]:
+        deleted = self.anomaly_collector.delete_item(str(item_id or ""))
+        self._bump_safe()
+        return {"ok": deleted, "count": self.anomaly_collector.count()}
+
+    def clear_feedback_items(self) -> dict[str, Any]:
+        cleared = self.anomaly_collector.clear_all()
+        self._bump_safe()
+        return {"ok": True, "cleared": cleared, "count": 0}
+
+    def open_feedback_folder(self) -> dict[str, Any]:
+        ok, msg = self.anomaly_collector.open_queue_folder()
+        return {"ok": ok, "path": msg}
+
+    def build_feedback_issue_url(
+        self,
+        *,
+        item_ids: list[str] | None = None,
+        locale: str | None = None,
+        open_browser: bool = False,
+    ) -> dict[str, Any]:
+        eff_locale = str(locale or self._telemetry.get("locale") or "zh_CN")
+        url = self.anomaly_collector.build_github_issue_url(
+            item_ids=item_ids,
+            app_version=__version__,
+            locale=eff_locale,
+        )
+        items_now = self.anomaly_collector.list_items()
+        if item_ids is not None:
+            wanted = set(item_ids)
+            selected_count = sum(1 for it in items_now if it.get("id") in wanted)
+        else:
+            selected_count = len(items_now)
+        opened = False
+        if open_browser and is_allowed_external_url(url):
+            try:
+                self._open_url_fn(url)
+                opened = True
+            except Exception:
+                opened = False
+        return {
+            "ok": True,
+            "url": url,
+            "count": selected_count,
+            "opened": opened,
+            "queue_dir": str(self.anomaly_collector.queue_dir),
+        }
+
+    # ------------------------------------------------------------------
     # Full Live Snapshot & Clean Shutdown
     # ------------------------------------------------------------------
 
     def get_state_snapshot(self) -> dict[str, Any]:
         pending = self.get_pending_cards()
+        app_meta = self.get_app_meta()
         with self._lock:
             return {
                 "revision": self._revision,
@@ -1008,13 +1222,16 @@ class GuiController:
                 "counts": {
                     "cards_total": len(self.card_db.cards),
                     "pending_total": pending["pending_count"],
+                    "feedback_total": app_meta["feedback_count"],
                 },
                 "simulation": dict(self._sim_state),
+                "app": app_meta,
             }
 
     def shutdown(self) -> None:
         self._shutdown_event.set()
         self.stop_runner()
         self.cancel_simulation()
+        self.updater.cancel_download()
         with self._cond:
             self._cond.notify_all()

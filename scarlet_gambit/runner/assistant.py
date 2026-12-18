@@ -149,6 +149,7 @@ class ScarletGambitAssistant:
         logger: Callable[[str], None] | None = None,
         on_telemetry: Callable[[dict[str, Any]], None] | None = None,
         stop_event: threading.Event | None = None,
+        anomaly_collector: Any | None = None,
     ):
         self.cfg = config
         self.frame_source = frame_source
@@ -163,6 +164,7 @@ class ScarletGambitAssistant:
         self.log = logger or (lambda msg: print(msg, flush=True))
         self.on_telemetry = on_telemetry
         self.stop_event = stop_event
+        self.anomaly_collector = anomaly_collector
         self._last_telemetry: dict[str, Any] = {}
 
         self.scoring = ScoringEngine(self.card_db, self.rules)
@@ -230,6 +232,7 @@ class ScarletGambitAssistant:
         self._reward_unreadable_ticks: int = 0
         self._stamina_popup_retries: int = 0
         self._expected_post_claim_ft: int | None = None
+        self._pending_score_check: dict[str, Any] | None = None
         self._rng = random.Random(config.mc_seed) if config.mc_seed is not None else random.Random()
 
     def _default_round_discards(self) -> int:
@@ -244,6 +247,7 @@ class ScarletGambitAssistant:
         self._last_play_ts = 0.0
         self._last_play_lethal = False
         self._last_score_change_ts = 0.0
+        self._pending_score_check = None
         self.tracker.start_round()
 
     def reset_run_state(self) -> None:
@@ -554,6 +558,17 @@ class ScarletGambitAssistant:
             icon_bank=self.icon_bank,
         )
         self._enqueue_unknown_offers(offers, obs.ocr_lines, obs.frame_rgb)
+        if self.anomaly_collector is not None and self.anomaly_collector.enabled:
+            self.anomaly_collector.inspect_shop_frame(
+                offers,
+                obs.ocr_lines,
+                obs.frame_rgb,
+                self.card_db,
+                self.locale_list,
+                self.icon_bank,
+                round_num=self.current_round,
+                locale=self.active_locale_key,
+            )
 
         offers_by_slot = {o.slot_index: o for o in offers}
 
@@ -961,6 +976,22 @@ class ScarletGambitAssistant:
                 self._stuck_selected_ticks = 0
             return "waiting_clean_hand"
         self._stuck_selected_ticks = 0
+        if self._pending_score_check is not None:
+            chk = self._pending_score_check
+            self._pending_score_check = None
+            actual_delta = cur - int(chk["score_before"])
+            if self.anomaly_collector is not None and self.anomaly_collector.enabled and actual_delta > 0:
+                self.anomaly_collector.record_score_prediction_drift(
+                    expected_score=chk["expected_score"],
+                    actual_delta=actual_delta,
+                    frame_rgb=obs.frame_rgb,
+                    ocr_lines=obs.ocr_lines,
+                    round_num=chk["round_num"],
+                    hand_type=chk["hand_type"],
+                    informant_ids=chk["informants"],
+                    cards_summary=chk["cards"],
+                    locale=self.active_locale_key,
+                )
 
         playing_cards = [PlayingCard(rank=c.rank, suit=c.suit, uid=c.slot) for c in vis_cards]
         self.tracker.mark_observed_hand(playing_cards)
@@ -1131,6 +1162,15 @@ class ScarletGambitAssistant:
             self._last_play_lethal = bool(
                 decision.expected_score is not None and (cur + float(decision.expected_score)) >= target
             )
+            if self.anomaly_collector is not None and self.anomaly_collector.enabled and decision.expected_score is not None:
+                self._pending_score_check = {
+                    "score_before": cur,
+                    "expected_score": float(decision.expected_score),
+                    "hand_type": decision.hand_type,
+                    "cards": cards_summary,
+                    "informants": [inf.card_id for inf in self.informants],
+                    "round_num": self.current_round,
+                }
         return "in_game_play"
 
     def step_once(self) -> str:
@@ -1155,6 +1195,14 @@ class ScarletGambitAssistant:
             has_hand = self.hand_reader.detect_hand_geometry(obs.frame_rgb) is not None
 
         state = classify_screen_state(obs.ocr_lines, self.locale_list, has_hand_cards=has_hand)
+        if self.anomaly_collector is not None and self.anomaly_collector.enabled:
+            self.anomaly_collector.observe_screen_state(
+                state,
+                obs.frame_rgb,
+                obs.ocr_lines,
+                round_num=self.current_round,
+                locale=self.active_locale_key,
+            )
         hud = parse_hud_snapshot(obs.ocr_lines, screen_state=state)
         ft_pair = parse_free_time(obs.ocr_lines)
         if ft_pair is not None:
