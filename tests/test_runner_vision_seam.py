@@ -2788,10 +2788,12 @@ class TestRunnerVisionDataSeam(unittest.TestCase):
         fin_ocr = [
             {"text": "竞秘成功", "words": []},
             {"text": "结算", "words": [{"text": "结算", "x": 690, "y": 970, "w": 70, "h": 24}]},
-            {"text": "绯红终局", "words": [{"text": "绯红终局", "x": 1200, "y": 970, "w": 90, "h": 24}]},
+            {"text": "红藤尽头", "words": [{"text": "红藤尽头", "x": 1200, "y": 970, "w": 90, "h": 24}]},
         ]
 
-        def run_case(*, discards_left: int, end_ocr: list[dict], dry_run: bool = False) -> float:
+        def run_case(
+            *, discards_left: int, end_ocr: list[dict], expected_end_outcome: str, dry_run: bool = False
+        ) -> float:
             telem: list[dict] = []
             bot = ScarletGambitAssistant(
                 RunnerConfig(opponent_id="alf", difficulty="I", dry_run=dry_run, auto_shop=True, verify_card_selection=False, save_unknown_cards=False),
@@ -2810,15 +2812,16 @@ class TestRunnerVisionDataSeam(unittest.TestCase):
                 on_telemetry=telem.append,
                 logger=lambda _: None,
             )
-            for _ in range(6):
-                bot.step_once()
+            outcomes = [bot.step_once() for _ in range(6)]
+            self.assertEqual(outcomes[3], expected_end_outcome)
+            self.assertEqual(outcomes[4], expected_end_outcome)
             return float(telem[-1]["last_decision"]["expected_score"])
 
         # Base Pair of Aces = 52 * 2 = 104.0; after 1x Asceticism (+0.3x) = round(52 * 2 * 1.3) = 135.0
-        self.assertEqual(run_case(discards_left=4, end_ocr=vic_ocr, dry_run=False), 135.0)
-        self.assertEqual(run_case(discards_left=3, end_ocr=fin_ocr, dry_run=False), 135.0)
-        self.assertEqual(run_case(discards_left=2, end_ocr=vic_ocr, dry_run=False), 104.0)
-        self.assertEqual(run_case(discards_left=4, end_ocr=vic_ocr, dry_run=True), 104.0)
+        self.assertEqual(run_case(discards_left=4, end_ocr=vic_ocr, expected_end_outcome="victory_continue", dry_run=False), 135.0)
+        self.assertEqual(run_case(discards_left=3, end_ocr=fin_ocr, expected_end_outcome="finale_tally", dry_run=False), 135.0)
+        self.assertEqual(run_case(discards_left=2, end_ocr=vic_ocr, expected_end_outcome="victory_continue", dry_run=False), 104.0)
+        self.assertEqual(run_case(discards_left=4, end_ocr=vic_ocr, expected_end_outcome="victory_continue", dry_run=True), 104.0)
 
     def test_live_bijection_crown_play_scaling_persists_across_plays(self) -> None:
         """Playing Two Pair with Bijection Crown persists +5 mult across subsequent plays in live mode."""
@@ -3154,6 +3157,119 @@ class TestRunnerVisionDataSeam(unittest.TestCase):
             self.assertEqual(bot_cap.step_once(), "opponent_select_switch")
         self.assertEqual(bot_cap.step_once(), "opponent_select_mismatch")
         self.assertNotIn("opponent_challenge", [a.reason for a in sink_cap.actions if a.kind == "click"])
+
+    def test_defeat_2btn_english_post_claim_clicks_challenge_again_at_1214(self) -> None:
+        """English 2-button defeat ('Contention Failed', no Claim) must click Challenge Again (x=1214), NOT (960, 988)."""
+        en_2btn = [
+            {"text": "Contention Failed", "words": []},
+            {"text": "Obtained Items", "words": []},
+            {"text": "166 / 300", "words": [{"text": "166/300", "x": 1650, "y": 45, "w": 120, "h": 24}]},
+            {"text": "Exit", "words": [{"text": "Exit", "x": 685, "y": 978, "w": 41, "h": 22}]},
+            {"text": "Challenge Again", "words": [{"text": "Challenge Again", "x": 1154, "y": 978, "w": 120, "h": 22}]},
+        ]
+        sink = FakeInputSink()
+        bot = ScarletGambitAssistant(
+            RunnerConfig(locale="en_US", opponent_id="alf", difficulty="I", claim_rewards_mode="off", auto_continue=True, save_unknown_cards=False),
+            ScriptedFrameSource([FrameObservation(frame_rgb=None, ocr_lines=en_2btn)]),
+            sink,
+            card_db=self.db,
+            rules=self.rules,
+            locales=self.locales,
+            logger=lambda _: None,
+        )
+        self.assertEqual(bot.step_once(), "failure_retry")
+        clicks = [a for a in sink.actions if a.kind == "click"]
+        self.assertEqual(len(clicks), 1)
+        self.assertEqual(clicks[0].coords, (1214, 989))
+
+    def test_victory_after_prior_defeat_clears_defeat_settlement_routing(self) -> None:
+        """Seeing victory after a prior defeat clears defeat-settlement state so genuine clear_first_reward stays in victory flow."""
+        defeat_summary = [
+            {"text": "竞 谶 败", "words": []},
+            {"text": "知 情 者 组 合", "words": []},
+            {"text": "点 击 空 白 处 继 续", "words": []},
+        ]
+        victory_ocr = [{"text": "竞秘成功", "words": []}, {"text": "获得秘密线索 7", "words": []}]
+        genuine_clear_reward = [
+            {"text": "获 得 道 具", "words": []},
+            {"text": "退 出", "words": [{"text": "退 出", "x": 685, "y": 978, "w": 41, "h": 22}]},
+            {"text": "重 新 挑 战", "words": [{"text": "重 新 挑 战", "x": 1170, "y": 978, "w": 88, "h": 22}]},
+        ]
+        sink = FakeInputSink()
+        bot = ScarletGambitAssistant(
+            RunnerConfig(opponent_id="alf", difficulty="I", claim_rewards_mode="off", auto_continue=False, save_unknown_cards=False),
+            ScriptedFrameSource([
+                FrameObservation(frame_rgb=None, ocr_lines=defeat_summary),
+                FrameObservation(frame_rgb=None, ocr_lines=victory_ocr),
+                FrameObservation(frame_rgb=None, ocr_lines=genuine_clear_reward),
+            ]),
+            sink,
+            card_db=self.db,
+            rules=self.rules,
+            locales=self.locales,
+            logger=lambda _: None,
+        )
+        self.assertEqual(bot.step_once(), "failure_summary_continue")
+        self.assertEqual(bot.step_once(), "victory_continue")
+        self.assertEqual(bot.step_once(), "first_clear_exit")
+
+    def test_small_hand_escape_tolerates_aa_jitter_and_badge_hit_uses_word_center(self) -> None:
+        """4-tick small-hand escape tolerates <=6px left/right AA jitter; multi-word badge line clicks matched word x-center."""
+        hand5 = [("A", "moon"), ("A", "rose"), ("K", "snowflake"), ("K", "feather"), ("9", "moon")]
+        ocr_5 = [
+            {"text": "回合 11/12", "words": []},
+            {"text": "我方：0", "words": []},
+            {"text": "对方：12000", "words": []},
+            {"text": "出牌(2)", "words": [{"text": "出牌", "x": 1192, "y": 681, "w": 70, "h": 24}]},
+            {"text": "弃牌(0)", "words": [{"text": "弃牌", "x": 657, "y": 681, "w": 70, "h": 24}]},
+            {"text": "5 / 8", "words": [{"text": "5/8", "x": 946, "y": 998, "w": 28, "h": 19}]},
+        ]
+        jitter_frames = [
+            FrameObservation(frame_rgb=make_readable_hand_frame(hand5, shift_x=dx), ocr_lines=ocr_5)
+            for dx in (0, 2, -1, 1)
+        ]
+        sink_j = FakeInputSink()
+        bot_j = ScarletGambitAssistant(
+            RunnerConfig(opponent_id="alf", difficulty="I", verify_card_selection=False, save_unknown_cards=False),
+            ScriptedFrameSource(jitter_frames),
+            sink_j,
+            card_db=self.db,
+            rules=self.rules,
+            locales=self.locales,
+            logger=lambda _: None,
+        )
+        for _ in range(3):
+            self.assertEqual(bot_j.step_once(), "waiting_hand_deal")
+        self.assertEqual(bot_j.step_once(), "in_game_play")
+
+        # Multi-word badge line '02 03 04' spanning x=1225..1718 -> must click '02' word center (1245, 460), NOT line center 1471!
+        opp_multi = [
+            {"text": "红 藤 秘 弈", "words": []},
+            {"text": "开 局 时 ， 額 外 获 得 10 则 秘 密 线", "words": [{"text": "开", "x": 244, "y": 433, "w": 267, "h": 21}]},
+            {"text": "红 藤 漫 游 16", "words": []},
+            {
+                "text": "02 03 04",
+                "words": [
+                    {"text": "02", "x": 1225, "y": 440, "w": 40, "h": 24},
+                    {"text": "03", "x": 1451, "y": 440, "w": 40, "h": 24},
+                    {"text": "04", "x": 1678, "y": 440, "w": 40, "h": 24},
+                ],
+            },
+            {"text": "挑 战", "words": [{"text": "挑 战", "x": 1645, "y": 931, "w": 70, "h": 34}]},
+            {"text": "已 通 关 8 / 8", "words": [{"text": "已通关", "x": 1635, "y": 981, "w": 96, "h": 21}]},
+        ]
+        sink_b = FakeInputSink()
+        bot_b = ScarletGambitAssistant(
+            RunnerConfig(opponent_id="alf", difficulty="I", auto_continue=True, save_unknown_cards=False),
+            ScriptedFrameSource([FrameObservation(frame_rgb=None, ocr_lines=opp_multi)]),
+            sink_b,
+            card_db=self.db,
+            rules=self.rules,
+            locales=self.locales,
+            logger=lambda _: None,
+        )
+        self.assertEqual(bot_b.step_once(), "opponent_select_switch")
+        self.assertEqual(sink_b.actions[0].coords, (1245, 460))
 
 
 if __name__ == "__main__":

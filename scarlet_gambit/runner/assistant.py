@@ -1129,7 +1129,13 @@ class ScarletGambitAssistant:
             ):
                 # Bounded escape hatch if OCR dropped '0/52' (deck_left is None) on a genuine endgame small hand
                 if hud.deck_left is None and (hud.hand_count is None or len(vis_cards) == hud.hand_count):
-                    if small_hand_sig == self._stable_small_hand_sig:
+                    prev_sig = self._stable_small_hand_sig
+                    if (
+                        prev_sig is not None
+                        and prev_sig[0] == small_hand_sig[0]
+                        and abs(prev_sig[1] - small_hand_sig[1]) <= 6
+                        and abs(prev_sig[2] - small_hand_sig[2]) <= 6
+                    ):
                         self._stable_small_hand_ticks += 1
                     else:
                         self._stable_small_hand_sig = small_hand_sig
@@ -1424,6 +1430,8 @@ class ScarletGambitAssistant:
             self._shop_clues_unreadable_ticks = 0
         if state in ("in_game", "round_banner", "level_select", "opponent_select"):
             self._reset_settlement_claim_state()
+        if state in ("victory", "finale_choice", "shop", "clear_rewards"):
+            self._in_defeat_settlement = False
         if state in ("level_select", "round_banner"):
             self._sync_detected_opponent_and_lounge(obs.ocr_lines, state, total_rounds_hint=hud.total_rounds)
         if hud.round_num:
@@ -1515,10 +1523,13 @@ class ScarletGambitAssistant:
             if self._in_active_run:
                 if (self._saw_clear_victory or explicit_win) and not explicit_loss:
                     self._stage_failures = 0
+                    self._in_defeat_settlement = False
                 else:
                     self._stage_failures += 1
                     self._in_defeat_settlement = True
                 self._in_active_run = False
+            elif explicit_win and not explicit_loss:
+                self._in_defeat_settlement = False
             elif explicit_loss:
                 self._in_defeat_settlement = True
             self.input_sink.click(BTN_CONTINUE[0], BTN_CONTINUE[1], reason="clear_summary_continue")
@@ -1769,7 +1780,7 @@ class ScarletGambitAssistant:
                             "竞秘奖励",
                             "竟秘奖励",
                             "cost",
-                            "contention",
+                            "contentionrewards",
                             "claim",
                         )
                     )
@@ -1917,12 +1928,22 @@ class ScarletGambitAssistant:
                     zh_hit = bool(name_zh) and (name_zh in norm_txt)
                     en_hit = bool(en_rx) and bool(en_rx.search(raw_txt))
                     # Exact 2-digit badge ONLY (never false-match '0/2', '02/10', or '102'!)
-                    badge_hit = bool(badge_rx.fullmatch(raw_txt)) or (
-                        "/" not in raw_txt
-                        and any(bool(badge_rx.fullmatch((w.get("text") or "").strip())) for w in words)
-                    )
+                    matched_word_cx: float | None = None
+                    if "/" not in raw_txt:
+                        for w in words:
+                            if badge_rx.fullmatch((w.get("text") or "").strip()) and "x" in w:
+                                w_cx = w["x"] + w.get("w", 0) / 2.0
+                                if 1050.0 <= w_cx <= 1830.0:
+                                    matched_word_cx = w_cx
+                                    break
+                    badge_hit = bool(badge_rx.fullmatch(raw_txt)) or (matched_word_cx is not None)
                     if zh_hit or en_hit or badge_hit:
-                        card_hit = (int(round(cx)), int(round(cy)))
+                        hit_x = (
+                            matched_word_cx
+                            if (badge_hit and not zh_hit and not en_hit and matched_word_cx is not None)
+                            else cx
+                        )
+                        card_hit = (int(round(hit_x)), int(round(cy)))
                         break
                 if card_hit is not None:
                     self.input_sink.click(card_hit[0], 460, reason=f"opponent_select_switch_{self.opponent.id}")
