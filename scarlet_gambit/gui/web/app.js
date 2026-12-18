@@ -11,10 +11,47 @@ const I18N = {
     nav_catalog: "卡牌图鉴",
     nav_pending: "待入库审核",
     nav_simulator: "策略模拟",
+    nav_feedback: "异常反馈",
     pref_theme: "外观",
     theme_light: "浅色",
     theme_dark: "深色",
     pref_lang: "语言",
+    btn_check_update: "检查更新",
+    title_update_settings: "更新与镜像设置",
+    btn_star_pill: "Star",
+    btn_update_now: "立即更新",
+    btn_update_install: "立即安装并重启",
+    btn_update_manual: "手动下载",
+    btn_save: "保存设置",
+    upd_modal_title: "软件更新与镜像设置",
+    upd_auto_check_title: "启动时自动检查更新",
+    upd_auto_check_desc: "静默查询 GitHub Releases，超时或离线不会影响正常启动",
+    upd_mirror_label: "国内下载加速镜像前缀（可选，仅支持 https://）",
+    upd_mirror_hint: "留空则直连 GitHub；更新包均强制执行 SHA-256 校验，校验失败自动删除。",
+    welcome_title: "欢迎使用白银城赌神",
+    welcome_subtitle: "完全免费开源 (AGPL-3.0) · 纯视觉识别，绝不读内存",
+    welcome_p1: "纯截屏识别与系统模拟输入，支持 F9 启停、F12 / 左上角甩鼠标秒停",
+    welcome_p2: "内置离线蒙特卡洛策略引擎与双语卡库，支持自动推关与只读演练提示",
+    welcome_p3: "如果这款开源工具帮到了你，欢迎在 GitHub 点颗免费的 Star 支持更新",
+    btn_welcome_star: "去 GitHub 点颗 Star ★",
+    btn_welcome_start: "开始使用",
+    fb_toggle_title: "收集未知/异常卡牌（默认关闭，已自动去除 UID）",
+    fb_toggle_desc: "仅保存局部商店卡牌或已抹黑左下角 UID 区域的脱敏截图，全部数据留在本地，审核后由你决定是否前往 GitHub 提交。",
+    btn_fb_clear: "清空全部",
+    btn_fb_open_folder: "打开脱敏目录",
+    btn_fb_submit: "一键前往 GitHub 提交反馈",
+    fb_empty_title: "暂无待反馈的识别异常",
+    fb_empty_desc: "开启上方开关后，助手会自动静默捕获 5 类真实异常（未知商店卡、疑似漏识别版本、图文冲突、计分大幅偏差、未知界面卡住），自动裁剪或抹黑左下角 UID 并去重，方便你随时一键反馈帮助完善卡库。",
+    fb_state_on: "已开启本地脱敏收集",
+    fb_state_off: "收集已关闭（默认）",
+    fb_delete: "删除",
+    fb_kind_labels: {
+      unknown_shop_card: "未知商店卡",
+      edition_price_mismatch: "疑似漏识别版本",
+      icon_ocr_conflict: "图文识别冲突",
+      score_prediction_drift: "计分预测偏差",
+      ui_stuck_unknown: "未识别界面",
+    },
     hk_toggle: "启停",
     hk_stop: "急停",
     btn_elevate: "以管理员重启",
@@ -104,6 +141,7 @@ const I18N = {
       catalog: ["卡牌图鉴", "V2 双语结构化卡库 · 含局部无 UID 立绘与效果原语"],
       pending: ["待入库审核", "商店未知卡牌自动去重入队与一键补录"],
       simulator: ["策略模拟", "零 UI 离线引擎批量压测 · 实时统计胜率与构筑分布"],
+      feedback: ["异常反馈", "默认关闭的隐私脱敏自检队列 · 审核后一键前往 GitHub 提交"],
     },
     start_btn: "开始运行",
     stop_btn: "停止运行",
@@ -169,10 +207,47 @@ const I18N = {
     nav_catalog: "Card Catalog",
     nav_pending: "Pending Review",
     nav_simulator: "Simulator",
+    nav_feedback: "Feedback",
     pref_theme: "Theme",
     theme_light: "Light",
     theme_dark: "Dark",
     pref_lang: "Language",
+    btn_check_update: "Updates",
+    title_update_settings: "Update & Mirror Settings",
+    btn_star_pill: "Star",
+    btn_update_now: "Update Now",
+    btn_update_install: "Install & Restart",
+    btn_update_manual: "Manual Download",
+    btn_save: "Save",
+    upd_modal_title: "Update & Mirror Settings",
+    upd_auto_check_title: "Auto-check updates on startup",
+    upd_auto_check_desc: "Silently checks GitHub Releases with a 4s timeout; offline runs never block.",
+    upd_mirror_label: "Optional HTTPS Mirror Prefix (https:// only)",
+    upd_mirror_hint: "Leave blank for direct GitHub downloads. Every package is strictly SHA-256 verified.",
+    welcome_title: "Welcome to Silver City Gambler",
+    welcome_subtitle: "100% Free & Open Source (AGPL-3.0) · Pure vision recognition, zero memory reading",
+    welcome_p1: "Screen-capture vision & safe OS input with instant F9 toggle and F12 / top-left failsafe",
+    welcome_p2: "Built-in Monte Carlo strategy engine, bilingual catalog, auto progression & Dry-Run mode",
+    welcome_p3: "If this open-source assistant helps you, consider leaving a free Star on GitHub",
+    btn_welcome_star: "Star on GitHub ★",
+    btn_welcome_start: "Get Started",
+    fb_toggle_title: "Collect Unknown / Anomaly Cards (Off by Default, UID Auto-Redacted)",
+    fb_toggle_desc: "Saves only cropped shop slots or full frames with the bottom-left UID blacked out. Everything stays local until you review and submit on GitHub.",
+    btn_fb_clear: "Clear All",
+    btn_fb_open_folder: "Open Redacted Folder",
+    btn_fb_submit: "Submit Feedback on GitHub",
+    fb_empty_title: "No anomalies queued",
+    fb_empty_desc: "When enabled above, the assistant silently logs 5 real anomaly types (unknown shop card, missed edition price mismatch, icon-OCR conflict, score drift, unrecognized UI) with automatic UID redaction & dedup.",
+    fb_state_on: "Local Redacted Collection On",
+    fb_state_off: "Collection Off (Default)",
+    fb_delete: "Delete",
+    fb_kind_labels: {
+      unknown_shop_card: "Unknown Shop Card",
+      edition_price_mismatch: "Edition Mismatch",
+      icon_ocr_conflict: "Icon/OCR Conflict",
+      score_prediction_drift: "Score Drift",
+      ui_stuck_unknown: "Unrecognized UI",
+    },
     hk_toggle: "Toggle",
     hk_stop: "Stop",
     btn_elevate: "Relaunch as Admin",
@@ -262,6 +337,7 @@ const I18N = {
       catalog: ["Card Catalog", "V2 bilingual structured database with cropped UID-free artwork"],
       pending: ["Pending Review", "Deduplicated unknown shop cards with one-click ingestion"],
       simulator: ["Strategy Simulator", "Headless batch win-rate & archetype benchmark"],
+      feedback: ["Anomaly Feedback", "Opt-in UID-redacted diagnostic queue with one-click GitHub issue export"],
     },
     start_btn: "Start",
     stop_btn: "Stop",
@@ -328,12 +404,17 @@ const state = {
   meta: null,
   cardsData: null,
   pendingData: { pending_count: 0, ingested_count: 0, items: [] },
+  feedbackData: { enabled: false, count: 0, max_items: 50, items: [] },
   selectedPendingId: null,
   manualAddMode: false,
   catFilter: "all",
   catSearch: "",
   snapshot: null,
   miniMode: false,
+  welcomeDismissedLocally: false,
+  userInitiatedUpdate: false,
+  updateBannerDismissedFor: "",
+  lastFeedbackTotal: -1,
 };
 
 const $ = (sel) => document.querySelector(sel);
@@ -403,6 +484,8 @@ function applyLang(lang) {
     if (typeof val === "string") el.textContent = val;
   });
   $("#catalog-search").placeholder = t("search_ph");
+  const updSettingsBtn = $("#btn-update-settings");
+  if (updSettingsBtn) updSettingsBtn.title = t("title_update_settings");
   updateTopbarTitle();
   if (state.meta) populateMetaSelects();
   if (state.snapshot) {
@@ -415,6 +498,7 @@ function applyLang(lang) {
   }
   if (state.cardsData) renderCatalog();
   renderPendingView();
+  renderFeedbackView();
 }
 
 function updateTopbarTitle() {
@@ -430,6 +514,7 @@ function switchView(view) {
   updateTopbarTitle();
   if (view === "catalog" && !state.cardsData) loadCards();
   if (view === "pending") loadPending();
+  if (view === "feedback") loadFeedback();
 }
 
 /* ==========================================================================
@@ -499,6 +584,23 @@ function renderSnapshot(snap) {
   const pBadge = $("#badge-pending");
   pBadge.textContent = pCount;
   pBadge.classList.toggle("has-pending", pCount > 0);
+  const fbCount = counts.feedback_total ?? snap.app?.feedback_count ?? 0;
+  const fbBadge = $("#badge-feedback");
+  if (fbBadge) {
+    fbBadge.textContent = fbCount;
+    fbBadge.classList.toggle("has-pending", fbCount > 0);
+  }
+
+  // App Meta: First-Run Star Welcome Modal, Update Banner & Feedback Toggle Sync
+  if (snap.app) {
+    renderAppMeta(snap.app);
+    if (state.view === "feedback" && fbCount !== state.lastFeedbackTotal) {
+      state.lastFeedbackTotal = fbCount;
+      loadFeedback();
+    } else {
+      state.lastFeedbackTotal = fbCount;
+    }
+  }
 
   // Admin Chip & Banner
   const adminChip = $("#chip-admin");
@@ -1012,6 +1114,234 @@ function renderSimulation(sim) {
 }
 
 /* ==========================================================================
+   App Meta: First-Run Star Welcome Modal, Auto-Updater & Anomaly Feedback
+   ========================================================================== */
+
+function formatBytesMB(bytes) {
+  const num = Number(bytes || 0);
+  if (!num || num <= 0) return "0 MB";
+  return `${(num / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function renderAppMeta(appMeta) {
+  const ver = appMeta.version || "1.0.0";
+  const verEl = $("#sidebar-version");
+  if (verEl) verEl.textContent = `v${ver}`;
+  const modalVerEl = $("#upd-modal-ver");
+  if (modalVerEl) {
+    modalVerEl.textContent = state.lang === "zh" ? `当前版本 v${ver}` : `Current version v${ver}`;
+  }
+
+  const settings = appMeta.settings || {};
+  // First-Run Star Welcome Modal: strictly once per machine via settings.json
+  if (settings.welcome_star_shown === false && !state.welcomeDismissedLocally) {
+    const wm = $("#welcome-modal");
+    if (wm && !wm.classList.contains("open")) {
+      wm.classList.add("open");
+      $("#btn-welcome-star")?.focus();
+    }
+  }
+
+  // Sync update settings inputs when not actively focused
+  const autoCheckEl = $("#upd-auto-check");
+  if (autoCheckEl) autoCheckEl.checked = settings.auto_check_updates !== false;
+  const mirrorEl = $("#upd-mirror-prefix");
+  if (mirrorEl && document.activeElement !== mirrorEl) {
+    mirrorEl.value = settings.update_mirror_prefix || "";
+  }
+
+  // Sync feedback opt-in toggle
+  const fbToggle = $("#cfg-feedback-collect");
+  const fbEnabled = Boolean(settings.feedback_collect_enabled);
+  if (fbToggle) fbToggle.checked = fbEnabled;
+  const fbChip = $("#fb-state-chip");
+  const fbText = $("#fb-state-text");
+  if (fbChip && fbText) {
+    fbChip.className = `status-chip ${fbEnabled ? "success" : ""}`;
+    fbText.textContent = fbEnabled ? t("fb_state_on") : t("fb_state_off");
+  }
+
+  renderUpdateBanner(appMeta.update || {});
+}
+
+function renderUpdateBanner(upd) {
+  const st = upd.state || "idle";
+  const latest = upd.latest_version || "";
+  const hasNew = st === "available" || st === "downloading" || st === "verifying" || st === "ready_to_install" || st === "installing";
+  const dot = $("#update-nav-dot");
+  if (dot) dot.style.display = hasNew ? "inline-block" : "none";
+
+  const banner = $("#update-banner");
+  if (!banner) return;
+
+  const showError = st === "error" && state.userInitiatedUpdate;
+  const dismissedThisVersion =
+    st === "available" && latest && state.updateBannerDismissedFor === latest && !state.userInitiatedUpdate;
+  const shouldShow = (hasNew && !dismissedThisVersion) || showError;
+  banner.style.display = shouldShow ? "flex" : "none";
+  if (!shouldShow) return;
+
+  banner.classList.toggle("is-ready", st === "ready_to_install");
+  banner.classList.toggle("is-error", st === "error");
+
+  const verChip = $("#update-ver-chip");
+  verChip.textContent = latest || (state.lang === "zh" ? "更新" : "Update");
+  verChip.className = `status-chip tabular ${st === "ready_to_install" ? "success" : st === "error" ? "danger" : "info"}`;
+
+  const titleEl = $("#update-banner-title");
+  const notesEl = $("#update-banner-notes");
+  const progWrap = $("#update-progress-wrap");
+  const progFill = $("#update-progress-fill");
+  const progLabel = $("#update-progress-label");
+  const btnPrimary = $("#btn-update-primary");
+  const btnCancel = $("#btn-update-cancel");
+  const btnClose = $("#btn-update-banner-close");
+
+  const zh = state.lang === "zh";
+  const shortNotes = String(upd.release_notes || "")
+    .replace(/[#*`>]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  if (st === "available") {
+    titleEl.textContent = zh ? `发现新版本 ${latest}` : `New version ${latest} available`;
+    notesEl.textContent = shortNotes || (zh ? "包含最新修复与优化，点击右侧一键校验更新。" : "Includes latest fixes and improvements with SHA-256 verification.");
+    progWrap.style.display = "none";
+    btnPrimary.style.display = "inline-flex";
+    btnPrimary.disabled = false;
+    btnPrimary.textContent = t("btn_update_now");
+    btnCancel.style.display = "none";
+    btnClose.style.display = "inline-flex";
+  } else if (st === "downloading") {
+    titleEl.textContent = zh ? `正在下载更新 ${latest}…` : `Downloading ${latest}…`;
+    notesEl.textContent = upd.mirror_used
+      ? (zh ? `正在通过加速镜像下载并准备 SHA-256 校验` : `Downloading via HTTPS mirror (SHA-256 verification enforced)`)
+      : (zh ? `下载完成后将自动校验 SHA-256` : `Automatic SHA-256 verification will run after download`);
+    progWrap.style.display = "block";
+    const pct = Math.max(0, Math.min(100, Number(upd.percent || 0)));
+    progFill.style.width = `${pct}%`;
+    progLabel.textContent = `${formatBytesMB(upd.bytes_downloaded)} / ${formatBytesMB(upd.total_bytes)} · ${pct}%`;
+    btnPrimary.style.display = "none";
+    btnCancel.style.display = "inline-flex";
+    btnClose.style.display = "none";
+  } else if (st === "verifying") {
+    titleEl.textContent = zh ? `正在校验 SHA-256 完整性…` : `Verifying SHA-256 checksum…`;
+    notesEl.textContent = zh ? "核对官方 SHA256SUMS.txt 与压缩包安全路径" : "Checking official SHA256SUMS.txt & archive safety";
+    progWrap.style.display = "block";
+    progFill.style.width = "100%";
+    progLabel.textContent = "SHA-256…";
+    btnPrimary.style.display = "none";
+    btnCancel.style.display = "inline-flex";
+    btnClose.style.display = "none";
+  } else if (st === "ready_to_install") {
+    titleEl.textContent = zh ? `${latest} 已通过 SHA-256 校验，可立即安装` : `${latest} verified (SHA-256 OK) — ready to install`;
+    notesEl.textContent = zh ? "点击安装后软件将自动关闭、覆盖更新并重新启动。" : "The app will close cleanly, apply files, and relaunch.";
+    progWrap.style.display = "none";
+    btnPrimary.style.display = "inline-flex";
+    btnPrimary.disabled = false;
+    btnPrimary.textContent = t("btn_update_install");
+    btnCancel.style.display = "none";
+    btnClose.style.display = "inline-flex";
+  } else if (st === "installing") {
+    titleEl.textContent = zh ? "正在应用更新并重启…" : "Applying update and restarting…";
+    notesEl.textContent = zh ? "请稍候片刻，窗口即将自动关闭并启动新版本。" : "Please wait while the updater swaps files and relaunches.";
+    progWrap.style.display = "none";
+    btnPrimary.style.display = "none";
+    btnCancel.style.display = "none";
+    btnClose.style.display = "none";
+  } else if (st === "error") {
+    titleEl.textContent = zh ? "更新未完成" : "Update failed";
+    notesEl.textContent = [upd.error_message, upd.fallback_hint].filter(Boolean).join(" · ") || "—";
+    progWrap.style.display = "none";
+    btnPrimary.style.display = latest ? "inline-flex" : "none";
+    btnPrimary.disabled = false;
+    btnPrimary.textContent = zh ? "重试更新" : "Retry";
+    btnCancel.style.display = "none";
+    btnClose.style.display = "inline-flex";
+  }
+}
+
+async function loadFeedback() {
+  try {
+    state.feedbackData = await apiGet("/api/feedback/list");
+    renderFeedbackView();
+  } catch (err) {
+    showToast(String(err));
+  }
+}
+
+function renderFeedbackView() {
+  const data = state.feedbackData || { enabled: false, count: 0, max_items: 50, items: [] };
+  const items = data.items || [];
+  const count = items.length;
+  const maxItems = data.max_items || 50;
+
+  const countEl = $("#fb-count-label");
+  if (countEl) countEl.textContent = `${count} / ${maxItems}`;
+  const clearBtn = $("#btn-feedback-clear");
+  if (clearBtn) clearBtn.style.display = count > 0 ? "inline-flex" : "none";
+
+  const emptyEl = $("#feedback-empty");
+  const gridEl = $("#feedback-grid");
+  if (!emptyEl || !gridEl) return;
+
+  if (count === 0) {
+    emptyEl.style.display = "block";
+    gridEl.style.display = "none";
+    gridEl.innerHTML = "";
+    return;
+  }
+
+  emptyEl.style.display = "none";
+  gridEl.style.display = "grid";
+  const kindLabels = t("fb_kind_labels") || {};
+  const kindClass = {
+    unknown_shop_card: "warning",
+    edition_price_mismatch: "info",
+    icon_ocr_conflict: "danger",
+    score_prediction_drift: "danger",
+    ui_stuck_unknown: "warning",
+  };
+
+  gridEl.innerHTML = items
+    .map((it) => {
+      const kCls = kindClass[it.kind] || "info";
+      const kLabel = kindLabels[it.kind] || it.kind;
+      const metaBits = [];
+      if (it.round_num != null) metaBits.push(`R${it.round_num}`);
+      if (it.slot_index != null) metaBits.push(`S${it.slot_index}`);
+      if (it.created_at) metaBits.push(String(it.created_at).slice(11, 19));
+      const dimLabel =
+        it.image_width && it.image_height
+          ? `${it.image_width}×${it.image_height}${it.image_width >= 1000 ? (state.lang === "zh" ? " · UID已抹黑" : " · UID redacted") : (state.lang === "zh" ? " · 局部裁剪" : " · Slot crop")}`
+          : state.lang === "zh"
+          ? "无图像"
+          : "No image";
+      const thumb = it.has_image && it.image_url
+        ? `<div class="feedback-thumb-wrap"><img src="${escapeHtml(it.image_url)}" alt="${escapeHtml(kLabel)}" loading="lazy" /></div>`
+        : "";
+      const ocrBlock = it.ocr_text
+        ? `<div class="feedback-ocr mono">${escapeHtml(it.ocr_text)}</div>`
+        : "";
+      return `
+        <article class="feedback-card">
+          ${thumb}
+          <div class="feedback-card-head">
+            <span class="status-chip ${kCls}"><span class="status-dot"></span>${escapeHtml(kLabel)}</span>
+            <span class="card-caption tabular">${escapeHtml(metaBits.join(" · "))}</span>
+          </div>
+          <div class="feedback-summary">${escapeHtml(it.summary || it.raw_name || it.id)}</div>
+          ${ocrBlock}
+          <div class="feedback-card-foot">
+            <span class="card-caption tabular">${escapeHtml(dimLabel)}</span>
+            <button class="btn btn-ghost btn-sm" data-fb-delete="${escapeHtml(it.id)}">${escapeHtml(t("fb_delete"))}</button>
+          </div>
+        </article>`;
+    })
+    .join("");
+}
+
+/* ==========================================================================
    Mini Pill Toggle (Native pywebview Window + Browser Fallback)
    ========================================================================== */
 
@@ -1182,7 +1512,243 @@ function bindEvents() {
     if (e.target.id === "card-modal") $("#card-modal").classList.remove("open");
   });
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") $("#card-modal").classList.remove("open");
+    if (e.key === "Escape") {
+      $("#card-modal").classList.remove("open");
+      $("#update-settings-modal")?.classList.remove("open");
+      if ($("#welcome-modal")?.classList.contains("open")) {
+        dismissWelcomeModal();
+      }
+    }
+  });
+
+  // First-Run Star Welcome Modal & Compact Topbar Star Pill
+  const getRepoUrl = () => state.snapshot?.app?.repo_url || "https://github.com/1606835963aa/SilverCityGambler";
+  const getReleasesUrl = () => state.snapshot?.app?.update?.html_url || state.snapshot?.app?.releases_url || `${getRepoUrl()}/releases`;
+
+  const openExternalSafe = async (url) => {
+    try {
+      const res = await apiPost("/api/open-url", { url });
+      if (!res.ok) showToast(res.message || res.error || (state.lang === "zh" ? "无法打开外部链接" : "Failed to open URL"));
+      return res;
+    } catch (err) {
+      showToast(String(err.message || err));
+      return { ok: false };
+    }
+  };
+
+  const dismissWelcomeModal = async () => {
+    state.welcomeDismissedLocally = true;
+    $("#welcome-modal")?.classList.remove("open");
+    try {
+      const res = await apiPost("/api/welcome/dismiss");
+      if (!res.ok && res.message) showToast(res.message);
+    } catch (err) {
+      showToast(String(err.message || err));
+    }
+  };
+  $("#btn-welcome-star")?.addEventListener("click", async () => {
+    await dismissWelcomeModal();
+    await openExternalSafe(getRepoUrl());
+  });
+  $("#btn-welcome-start")?.addEventListener("click", dismissWelcomeModal);
+  $("#welcome-modal")?.addEventListener("click", (e) => {
+    if (e.target.id === "welcome-modal") dismissWelcomeModal();
+  });
+  $("#btn-topbar-star")?.addEventListener("click", () => openExternalSafe(getRepoUrl()));
+
+  // Auto-Updater Controls & Update Settings Modal
+  const triggerManualCheck = async () => {
+    const checkBtn = $("#btn-check-update");
+    const modalCheckBtn = $("#btn-upd-modal-check");
+    if (checkBtn) checkBtn.disabled = true;
+    if (modalCheckBtn) modalCheckBtn.disabled = true;
+    state.userInitiatedUpdate = true;
+    state.updateBannerDismissedFor = "";
+    showToast(state.lang === "zh" ? "正在检查最新版本…" : "Checking for updates…");
+    try {
+      const res = await apiPost("/api/update/check");
+      const upd = res.update || {};
+      if (upd.status === "up_to_date") {
+        showToast(state.lang === "zh" ? `当前已是最新版本 (v${upd.current_version})` : `Already up to date (v${upd.current_version})`);
+      } else if (upd.status === "update_available") {
+        showToast(state.lang === "zh" ? `发现新版本 ${upd.latest_version}` : `Update available: ${upd.latest_version}`);
+      } else if (upd.error_message) {
+        showToast(upd.error_message);
+      }
+    } catch (err) {
+      showToast(state.lang === "zh" ? `检查更新失败：${err.message || err}` : `Update check failed: ${err.message || err}`);
+    } finally {
+      if (checkBtn) checkBtn.disabled = false;
+      if (modalCheckBtn) modalCheckBtn.disabled = false;
+    }
+  };
+  $("#btn-check-update")?.addEventListener("click", triggerManualCheck);
+  $("#btn-update-settings")?.addEventListener("click", () => {
+    const settings = state.snapshot?.app?.settings || {};
+    const autoCheckEl = $("#upd-auto-check");
+    const mirrorEl = $("#upd-mirror-prefix");
+    if (autoCheckEl) autoCheckEl.checked = settings.auto_check_updates !== false;
+    if (mirrorEl) mirrorEl.value = settings.update_mirror_prefix || "";
+    $("#update-settings-modal")?.classList.add("open");
+    $("#btn-close-update-modal")?.focus();
+  });
+  $("#btn-close-update-modal")?.addEventListener("click", () => {
+    $("#update-settings-modal")?.classList.remove("open");
+  });
+  $("#update-settings-modal")?.addEventListener("click", (e) => {
+    if (e.target.id === "update-settings-modal") $("#update-settings-modal").classList.remove("open");
+  });
+  $("#btn-upd-modal-save")?.addEventListener("click", async () => {
+    const saveBtn = $("#btn-upd-modal-save");
+    if (saveBtn) saveBtn.disabled = true;
+    try {
+      const res = await apiPost("/api/update/settings", {
+        auto_check_updates: Boolean($("#upd-auto-check")?.checked),
+        update_mirror_prefix: ($("#upd-mirror-prefix")?.value || "").trim(),
+      });
+      if (!res.ok) {
+        showToast(res.message || (state.lang === "zh" ? "镜像前缀必须以 https:// 开头" : "Mirror prefix must start with https://"));
+        return;
+      }
+      showToast(state.lang === "zh" ? "更新设置已保存" : "Update settings saved");
+      $("#update-settings-modal")?.classList.remove("open");
+    } catch (err) {
+      showToast(String(err.message || err));
+    } finally {
+      if (saveBtn) saveBtn.disabled = false;
+    }
+  });
+  $("#btn-upd-modal-check")?.addEventListener("click", async () => {
+    $("#update-settings-modal")?.classList.remove("open");
+    await triggerManualCheck();
+  });
+  $("#btn-upd-modal-releases")?.addEventListener("click", () => openExternalSafe(getReleasesUrl()));
+  $("#btn-update-primary")?.addEventListener("click", async () => {
+    const btn = $("#btn-update-primary");
+    if (btn?.disabled) return;
+    if (btn) btn.disabled = true;
+    state.userInitiatedUpdate = true;
+    const st = state.snapshot?.app?.update?.state || "";
+    try {
+      if (st === "ready_to_install") {
+        const res = await apiPost("/api/update/install");
+        if (res.message) showToast(res.message);
+        if (!res.ok && btn) btn.disabled = false;
+        return;
+      }
+      const res = await apiPost("/api/update/download");
+      if (!res.ok) {
+        if (res.message) showToast(res.message);
+        if (btn) btn.disabled = false;
+      }
+    } catch (err) {
+      showToast(String(err.message || err));
+      if (btn) btn.disabled = false;
+    }
+  });
+  $("#btn-update-cancel")?.addEventListener("click", async () => {
+    try {
+      await apiPost("/api/update/cancel");
+      showToast(state.lang === "zh" ? "已取消下载" : "Download cancelled");
+    } catch (err) {
+      showToast(String(err.message || err));
+    }
+  });
+  $("#btn-update-manual")?.addEventListener("click", () => openExternalSafe(getReleasesUrl()));
+  $("#btn-update-banner-close")?.addEventListener("click", () => {
+    const latest = state.snapshot?.app?.update?.latest_version || "";
+    state.updateBannerDismissedFor = latest;
+    state.userInitiatedUpdate = false;
+    $("#update-banner").style.display = "none";
+  });
+
+  // Anomaly Feedback View
+  $("#cfg-feedback-collect")?.addEventListener("change", async (e) => {
+    const want = e.target.checked;
+    try {
+      const res = await apiPost("/api/feedback/toggle", { enabled: want });
+      if (!res.ok) {
+        e.target.checked = !want;
+        showToast(res.message || res.error || (state.lang === "zh" ? "切换失败" : "Toggle failed"));
+        return;
+      }
+      showToast(
+        want
+          ? state.lang === "zh"
+            ? "已开启异常收集（自动去 UID，仅本地保存）"
+            : "Redacted local anomaly collection enabled"
+          : state.lang === "zh"
+          ? "已关闭异常收集"
+          : "Anomaly collection disabled"
+      );
+      await loadFeedback();
+    } catch (err) {
+      e.target.checked = !want;
+      showToast(String(err.message || err));
+    }
+  });
+  $("#btn-feedback-open-folder")?.addEventListener("click", async () => {
+    try {
+      const res = await apiPost("/api/feedback/open-folder");
+      showToast(res.ok ? (state.lang === "zh" ? "已打开本地脱敏目录" : "Opened local redacted folder") : (res.path || "Error"));
+    } catch (err) {
+      showToast(String(err.message || err));
+    }
+  });
+  $("#btn-feedback-clear")?.addEventListener("click", async () => {
+    try {
+      const res = await apiPost("/api/feedback/clear");
+      if (!res.ok) {
+        showToast(res.message || res.error || "Clear failed");
+        return;
+      }
+      showToast(state.lang === "zh" ? "已清空所有异常记录" : "Cleared all anomaly items");
+      await loadFeedback();
+    } catch (err) {
+      showToast(String(err.message || err));
+    }
+  });
+  $("#btn-feedback-submit")?.addEventListener("click", async () => {
+    try {
+      const res = await apiPost("/api/feedback/issue-url", {
+        locale: state.lang === "en" ? "en_US" : "zh_CN",
+        open: true,
+      });
+      if (res.ok && res.opened) {
+        showToast(
+          state.lang === "zh"
+            ? "已打开预填 GitHub 反馈页，可将脱敏目录中的 PNG 拖入附图"
+            : "Opened pre-filled GitHub Issue; drag PNGs from the redacted folder to attach"
+        );
+      } else if (res.ok && !res.opened) {
+        showToast(
+          state.lang === "zh"
+            ? "已生成反馈链接但未能自动打开浏览器，请手动访问 GitHub Issues 提交"
+            : "Issue URL generated, but browser could not be opened automatically"
+        );
+      } else {
+        showToast(res.message || res.error || (state.lang === "zh" ? "生成反馈链接失败" : "Failed to build issue URL"));
+      }
+    } catch (err) {
+      showToast(String(err.message || err));
+    }
+  });
+  $("#feedback-grid")?.addEventListener("click", async (e) => {
+    const delBtn = e.target.closest("[data-fb-delete]");
+    if (!delBtn) return;
+    const itemId = delBtn.dataset.fbDelete;
+    if (!itemId) return;
+    try {
+      const res = await apiPost("/api/feedback/delete", { item_id: itemId });
+      if (!res.ok) {
+        showToast(state.lang === "zh" ? "删除失败" : "Delete failed");
+        return;
+      }
+      showToast(state.lang === "zh" ? "已删除该条异常记录" : "Deleted anomaly item");
+      await loadFeedback();
+    } catch (err) {
+      showToast(String(err.message || err));
+    }
   });
 
   // Pending review actions

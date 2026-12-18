@@ -43,6 +43,11 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 20h18" /><rect x="5" y="11" width="3" height="6" rx="1" /><rect x="10.5" y="7" width="3" height="10" rx="1" /><rect x="16" y="4" width="3" height="13" rx="1" /></svg>
           <span data-i18n="nav_simulator">策略模拟</span>
         </button>
+        <button class="nav-item" data-view="feedback">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" /><path d="M12 8v4" /><circle cx="12" cy="16" r="0.8" fill="currentColor" /></svg>
+          <span data-i18n="nav_feedback">异常反馈</span>
+          <span class="nav-badge tabular" id="badge-feedback">0</span>
+        </button>
       </nav>
 
       <div class="sidebar-footer">
@@ -58,6 +63,18 @@
           <div class="segmented" id="seg-lang" role="group" aria-label="Language">
             <button data-lang-val="zh" class="active">中文</button>
             <button data-lang-val="en">EN</button>
+          </div>
+        </div>
+        <div class="sidebar-version-row">
+          <span class="version-tag mono tabular" id="sidebar-version">v1.0.0</span>
+          <div class="sidebar-version-actions">
+            <button class="btn btn-ghost btn-sm" id="btn-check-update">
+              <span class="update-dot" id="update-nav-dot" style="display:none;"></span>
+              <span data-i18n="btn_check_update">检查更新</span>
+            </button>
+            <button class="btn btn-ghost btn-icon" id="btn-update-settings" aria-label="Update Settings">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" /></svg>
+            </button>
           </div>
         </div>
         <div class="hotkey-hint">
@@ -88,6 +105,10 @@
           <button class="btn btn-ghost btn-icon" id="btn-refresh-env" title="重新检测窗口" aria-label="Refresh Window">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36" /><polyline points="21 3 21 9 15 9" /></svg>
           </button>
+          <button class="btn btn-secondary btn-sm btn-star-pill" id="btn-topbar-star" title="GitHub">
+            <svg class="star-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" /></svg>
+            <span data-i18n="btn_star_pill">Star</span>
+          </button>
           <button class="btn btn-secondary btn-sm" id="btn-mini-mode">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="8" width="18" height="8" rx="4" /></svg>
             <span data-i18n="btn_mini">迷你胶囊</span>
@@ -96,6 +117,30 @@
       </header>
 
       <main class="content-scroll">
+        <!-- Non-intrusive Auto-Update Banner -->
+        <div class="update-banner" id="update-banner" style="display:none;" role="region" aria-label="App Update">
+          <div class="update-banner-main">
+            <div class="update-banner-head">
+              <span class="status-chip info tabular" id="update-ver-chip">v1.0.1</span>
+              <span class="update-banner-title" id="update-banner-title">发现新版本</span>
+            </div>
+            <div class="update-banner-notes" id="update-banner-notes"></div>
+            <div class="update-progress-wrap" id="update-progress-wrap" style="display:none;">
+              <div class="progress-track" style="margin:6px 0 4px;">
+                <div class="progress-fill" id="update-progress-fill"></div>
+              </div>
+              <div class="card-caption tabular" id="update-progress-label">0%</div>
+            </div>
+          </div>
+          <div class="update-banner-actions">
+            <button class="btn btn-primary btn-sm" id="btn-update-primary" data-i18n="btn_update_now">立即更新</button>
+            <button class="btn btn-secondary btn-sm" id="btn-update-cancel" style="display:none;" data-i18n="btn_cancel">取消</button>
+            <button class="btn btn-secondary btn-sm" id="btn-update-manual" data-i18n="btn_update_manual">手动下载</button>
+            <button class="btn btn-ghost btn-icon" id="btn-update-banner-close" aria-label="Dismiss Update Banner">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12" /></svg>
+            </button>
+          </div>
+        </div>
         <!-- ==============================================================
              VIEW 1: CONSOLE
              ============================================================== -->
@@ -527,7 +572,120 @@
             </div>
           </div>
         </section>
+
+        <!-- ==============================================================
+             VIEW 5: ANOMALY FEEDBACK (PRIVACY-FIRST OPT-IN)
+             ============================================================== -->
+        <section class="view-panel" id="view-feedback">
+          <div class="card" style="margin-bottom:24px;">
+            <div class="toggle-row" style="padding-top:0;">
+              <div class="toggle-text">
+                <div class="toggle-title" data-i18n="fb_toggle_title">收集未知/异常卡牌（默认关闭，已自动去除 UID）</div>
+                <div class="toggle-desc" data-i18n="fb_toggle_desc">仅保存局部商店卡牌或已抹黑左下角 UID 区域的脱敏截图，全部数据留在本地，审核后由你决定是否前往 GitHub 提交。</div>
+              </div>
+              <label class="switch"><input type="checkbox" id="cfg-feedback-collect" /><span class="switch-track"></span></label>
+            </div>
+
+            <div class="feedback-toolbar">
+              <div class="feedback-status-group">
+                <span class="status-chip" id="fb-state-chip">
+                  <span class="status-dot"></span>
+                  <span id="fb-state-text">收集已关闭</span>
+                </span>
+                <span class="card-caption tabular" id="fb-count-label">0 / 50</span>
+              </div>
+              <div class="feedback-actions">
+                <button class="btn btn-ghost btn-sm" id="btn-feedback-clear" style="display:none;" data-i18n="btn_fb_clear">清空全部</button>
+                <button class="btn btn-secondary btn-sm" id="btn-feedback-open-folder" data-i18n="btn_fb_open_folder">打开脱敏目录</button>
+                <button class="btn btn-primary btn-sm" id="btn-feedback-submit">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" /><polyline points="15 3 21 3 21 9" /><line x1="10" y1="14" x2="21" y2="3" /></svg>
+                  <span data-i18n="btn_fb_submit">一键前往 GitHub 提交反馈</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div id="feedback-empty" class="card empty-state">
+            <div class="empty-icon-wrap" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" /><path d="M9 12l2 2 4-4" /></svg>
+            </div>
+            <h2 class="empty-title" data-i18n="fb_empty_title">暂无待反馈的识别异常</h2>
+            <p class="empty-desc" data-i18n="fb_empty_desc">开启上方开关后，助手会自动静默捕获 5 类真实异常（未知商店卡、疑似漏识别版本、图文冲突、计分大幅偏差、未知界面卡住），自动裁剪或抹黑左下角 UID 并去重，方便你随时一键反馈帮助完善卡库。</p>
+          </div>
+
+          <div id="feedback-grid" class="feedback-grid" style="display:none;"></div>
+        </section>
       </main>
+    </div>
+  </div>
+
+  <!-- ====================================================================
+       First-Run Apple-Style GitHub Star Welcome Modal (Shown Strictly Once)
+       ==================================================================== -->
+  <div class="modal-backdrop" id="welcome-modal" role="dialog" aria-modal="true" aria-labelledby="welcome-title">
+    <div class="modal-sheet welcome-sheet">
+      <div class="welcome-hero">
+        <img class="welcome-logo" src="/logo.png" alt="Silver City Gambler" width="72" height="72" />
+        <h2 class="welcome-title" id="welcome-title" data-i18n="welcome_title">欢迎使用白银城赌神</h2>
+        <p class="welcome-subtitle" data-i18n="welcome_subtitle">完全免费开源 (AGPL-3.0) · 纯视觉识别，绝不读内存</p>
+      </div>
+      <div class="welcome-points">
+        <div class="welcome-point">
+          <span class="welcome-point-dot"></span>
+          <span data-i18n="welcome_p1">纯截屏识别与系统模拟输入，支持 F9 启停、F12 / 左上角甩鼠标秒停</span>
+        </div>
+        <div class="welcome-point">
+          <span class="welcome-point-dot"></span>
+          <span data-i18n="welcome_p2">内置离线蒙特卡洛策略引擎与双语卡库，支持自动推关与只读演练提示</span>
+        </div>
+        <div class="welcome-point">
+          <span class="welcome-point-dot"></span>
+          <span data-i18n="welcome_p3">如果这款开源工具帮到了你，欢迎在 GitHub 点颗免费的 Star 支持更新</span>
+        </div>
+      </div>
+      <div class="welcome-actions">
+        <button class="btn btn-primary btn-lg" id="btn-welcome-star">
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" /></svg>
+          <span data-i18n="btn_welcome_star">去 GitHub 点颗 Star ★</span>
+        </button>
+        <button class="btn btn-secondary btn-lg" id="btn-welcome-start" data-i18n="btn_welcome_start">开始使用</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ====================================================================
+       Update & Mirror Settings Modal
+       ==================================================================== -->
+  <div class="modal-backdrop" id="update-settings-modal" role="dialog" aria-modal="true" aria-labelledby="upd-modal-title">
+    <div class="modal-sheet" style="max-width:460px;">
+      <div class="modal-header">
+        <div>
+          <h2 class="card-title" id="upd-modal-title" style="font-size:18px;" data-i18n="upd_modal_title">软件更新与镜像设置</h2>
+          <div class="card-caption tabular" id="upd-modal-ver">当前版本 v1.0.0</div>
+        </div>
+        <button class="btn btn-ghost btn-icon" id="btn-close-update-modal" aria-label="Close">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12" /></svg>
+        </button>
+      </div>
+      <div class="toggle-row" style="padding-top:0;">
+        <div class="toggle-text">
+          <div class="toggle-title" data-i18n="upd_auto_check_title">启动时自动检查更新</div>
+          <div class="toggle-desc" data-i18n="upd_auto_check_desc">静默查询 GitHub Releases，超时或离线不会影响正常启动</div>
+        </div>
+        <label class="switch"><input type="checkbox" id="upd-auto-check" checked /><span class="switch-track"></span></label>
+      </div>
+      <div class="field-group" style="margin-top:14px;">
+        <label class="field-label" for="upd-mirror-prefix" data-i18n="upd_mirror_label">国内下载加速镜像前缀（可选，仅支持 https://）</label>
+        <input class="input mono" id="upd-mirror-prefix" type="url" placeholder="https://ghproxy.net/" />
+        <div class="card-caption" data-i18n="upd_mirror_hint">留空则直连 GitHub；更新包均强制执行 SHA-256 校验，校验失败自动删除。</div>
+      </div>
+      <div class="modal-footer-actions">
+        <button class="btn btn-ghost btn-sm" id="btn-upd-modal-releases" data-i18n="btn_update_manual">手动下载</button>
+        <div style="display:flex; gap:8px;">
+          <button class="btn btn-secondary btn-sm" id="btn-upd-modal-save" data-i18n="btn_save">保存设置</button>
+          <button class="btn btn-primary btn-sm" id="btn-upd-modal-check" data-i18n="btn_check_update">检查更新</button>
+        </div>
+      </div>
     </div>
   </div>
 
