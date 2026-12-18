@@ -111,6 +111,9 @@ class ShopPlanner:
                 if all(r in val_map for r in run):
                     candidates.append([val_map[r] for r in run])
                     break
+            low_run = [14] + list(range(2, needed_fs + 1))
+            if all(r in val_map for r in low_run):
+                candidates.append([val_map[r] for r in low_run])
         else:
             ordered = sorted(val_map.keys(), reverse=True)
             chain: list[int] = []
@@ -122,6 +125,17 @@ class ShopPlanner:
                         break
                 else:
                     chain = [r]
+            if 14 in val_map:
+                low_asc = sorted((set(val_map.keys()) - {14}) | {1})
+                lchain = [1]
+                for r in low_asc[1:]:
+                    if 1 <= (r - lchain[-1]) <= 2:
+                        lchain.append(r)
+                        if len(lchain) >= needed_fs:
+                            candidates.append([val_map[14 if x == 1 else x] for x in lchain[:needed_fs]])
+                            break
+                    else:
+                        break
 
         best = 0.0
         for idxs in candidates:

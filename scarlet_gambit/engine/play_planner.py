@@ -173,17 +173,20 @@ class PlayPlanner:
                 else:
                     chain = [r]
             if 14 in vals:
-                low_ordered = sorted((vals - {14}) | {1}, reverse=True)
-                lchain: list[int] = []
-                for r in low_ordered:
-                    if not lchain or 1 <= (lchain[-1] - r) <= 2:
+                # Ascend strictly from Ace-low (1) so higher straights never break before including Ace!
+                low_asc = sorted((vals - {14}) | {1})
+                lchain = [1]
+                for r in low_asc[1:]:
+                    if 1 <= (r - lchain[-1]) <= 2:
                         lchain.append(r)
                         if len(lchain) >= needed_fs:
                             idxs = [val_best[14 if x == 1 else x] for x in lchain[:needed_fs]]
                             add(idxs)
+                            if len(idxs) < 5 and want_padding:
+                                add(pad_to_five(idxs))
                             break
                     else:
-                        lchain = [r]
+                        break
 
         # 4. Chaos cards combo
         chaos = [i for i, c in enumerate(hand) if c.is_chaos]
@@ -333,22 +336,40 @@ class PlayPlanner:
             if len(groups) >= 2 and len(groups[1][1]) >= 2:
                 add_keep(set(groups[0][1]) | set(groups[1][1]) | protected)
 
-        # 3. Straight chase (best 3-4 card window of span <= 5)
+        # 3. Straight chase (best 3-4 card window; wider span <= 8 with Leap / shortcut_straight)
+        mods = self.scoring.active_rules(state.informants)
         val_to_idx: dict[int, int] = {}
         for i, c in enumerate(hand):
             if not c.is_chaos and c.rank_value not in val_to_idx:
                 val_to_idx[c.rank_value] = i
         best_win_keep: set[int] = set()
-        for start in range(2, 11):
-            window = set(range(start, start + 5))
-            hit = {val_to_idx[v] for v in window if v in val_to_idx}
-            if len(hit) > len(best_win_keep):
-                best_win_keep = hit
+        if not mods["shortcut_straight"]:
+            for start in range(2, 11):
+                window = set(range(start, start + 5))
+                hit = {val_to_idx[v] for v in window if v in val_to_idx}
+                if len(hit) > len(best_win_keep):
+                    best_win_keep = hit
+        else:
+            vals_all = sorted(val_to_idx.keys())
+            seqs = [vals_all]
+            if 14 in val_to_idx:
+                seqs.append([1] + [v for v in vals_all if v != 14])
+            best_score: tuple[int, int] = (0, -99)
+            for seq in seqs:
+                for idx_s, lo in enumerate(seq):
+                    in_span = [v for v in seq[idx_s:] if v - lo <= 8]
+                    if len(in_span) < 3:
+                        continue
+                    kept = in_span[:4]
+                    bridges = sum(max(0, (kept[k] - kept[k - 1] - 1) // 2) for k in range(1, len(kept)))
+                    cand_score = (len(kept), -bridges)
+                    if cand_score > best_score:
+                        best_score = cand_score
+                        best_win_keep = {val_to_idx[14 if v == 1 else v] for v in kept}
         if len(best_win_keep) >= 3:
             add_keep(best_win_keep | protected)
 
         # 4. Synergy card keepers (Face / Odd / Even)
-        mods = self.scoring.active_rules(state.informants)
         if (not mods["all_cards_are_face"]) and (owned_ids & {"inf_debut", "inf_high_society", "inf_encore"}):
             faces = {i for i, c in enumerate(hand) if c.is_face}
             if 1 <= len(faces) < n:
@@ -445,6 +466,7 @@ class PlayPlanner:
             # Check Cornered Crown (穷途之冠) protection: keep discards_left >= 2 (+15 mult across remaining plays!)
             protect_cornered = (
                 "inf_cornered_crown" in owned_ids
+                and state.plays_left > 1
                 and state.discards_left == 2
                 and best_br.total_score * state.plays_left >= deficit * 0.95
             )

@@ -456,7 +456,7 @@ class GuiController:
                 self._active_rcfg.claim_rewards_limit = self._config["claim_rewards_limit"]
                 self._active_rcfg.post_play_timeout_s = self._config["post_play_timeout_s"]
                 self._active_rcfg.save_unknown_cards = self._config["save_unknown_cards"]
-                if not self._config["auto_progress"]:
+                if (not self._config["auto_progress"]) and ("difficulty" in patch or "opponent_id" in patch):
                     self._active_rcfg.difficulty = self._config["difficulty"]
             self._bump()
             return dict(self._config)
@@ -515,7 +515,9 @@ class GuiController:
             self._bump()
 
         mode_label = "只读演练 (Dry-Run)" if rcfg.dry_run else "自动实战"
-        diff_desc = "自动顺序推关 (I→VIII)" if rcfg.auto_progress else f"难度={rcfg.difficulty}"
+        avail_stages = self.rules.get("opponents", {}).get(rcfg.opponent_id, {}).get("available_difficulties") or ["I", "VIII"]
+        stage_range = f"{avail_stages[0]}→{avail_stages[-1]}"
+        diff_desc = f"自动顺序推关 ({stage_range})" if rcfg.auto_progress else f"难度={rcfg.difficulty}"
         self._append_log(
             "success",
             "runner",

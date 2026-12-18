@@ -25,7 +25,7 @@ from scarlet_gambit.runner.state_machine import (
     parse_round,
     parse_victory_clue_gain,
 )
-from scarlet_gambit.vision.cards_vision import _merge_candidates, load_rgb_image
+from scarlet_gambit.vision.cards_vision import GlyphTemplateBank, HandVisionReader, _merge_candidates, load_rgb_image
 from scarlet_gambit.vision.coordinates import ViewportTransform
 from scarlet_gambit.vision.shop_vision import (
     CardIconBank,
@@ -54,6 +54,56 @@ class ScriptedFrameSource:
 
     def close(self) -> None:
         self.closed = True
+
+
+_SYNTH_SUIT_RGB: dict[str, tuple[int, int, int]] = {
+    "moon": (210, 175, 45),
+    "feather": (40, 145, 130),
+    "snowflake": (45, 70, 140),
+    "rose": (115, 22, 32),
+}
+
+
+def make_readable_hand_frame(
+    cards: list[tuple[str, str]],
+    *,
+    bank: GlyphTemplateBank | None = None,
+    raised_slots: set[int] | None = None,
+    shift_x: int = 0,
+    top_y: int = 804,
+) -> "np.ndarray":
+    """Render a realistic 1080p table frame readable by the real unmodified HandVisionReader."""
+    import numpy as np
+
+    gb = bank or GlyphTemplateBank.load()
+    raised = raised_slots or set()
+    img = np.full((1080, 1920, 3), (38, 22, 24), dtype=np.uint8)
+    n = len(cards)
+    if n == 0:
+        return img
+    slot_w = 110.0
+    total_w = int(round(n * slot_w))
+    left = 960 - total_w // 2 + shift_x
+    for i, (rank, suit) in enumerate(cards):
+        sx0 = int(round(left + i * slot_w))
+        sx1 = int(round(left + (i + 1) * slot_w))
+        y0 = top_y - (70 if i in raised else 0)
+        y1 = min(1078, y0 + 174)
+        # Cream card paper with subtle dark divider between cards
+        img[y0:y1, sx0 + 2 : sx1 - 2] = (238, 236, 232)
+        # Draw real rank template glyph inside rank corner ROI (dx=0..46, dy=6..50)
+        tpl = gb.features[gb.labels.index(rank)]
+        mask = tpl > 0.45
+        ys, xs = np.where(mask)
+        sub = mask[ys.min() : ys.max() + 1, xs.min() : xs.max() + 1]
+        gh, gw = sub.shape
+        gy0, gx0 = y0 + 10, sx0 + 10
+        img[gy0 : gy0 + gh, gx0 : gx0 + gw][sub] = (25, 25, 25)
+        # Draw calibrated HSV suit patch in both corner & center suit ROIs
+        rgb_suit = _SYNTH_SUIT_RGB[suit]
+        img[y0 + 50 : y0 + 78, sx0 + 14 : sx0 + 42] = rgb_suit
+        img[y0 + 82 : y0 + 124, sx0 + 34 : sx0 + 76] = rgb_suit
+    return img
 
 
 class TestRunnerVisionDataSeam(unittest.TestCase):
@@ -1208,7 +1258,7 @@ class TestRunnerVisionDataSeam(unittest.TestCase):
             locales=self.locales,
             logger=lambda _: None,
         )
-        bot_c2._reward_adjust_clicks = 12
+        bot_c2._reward_adjust_clicks = 16
         self.assertEqual(bot_c2.step_once(), "clear_rewards_skip_empty")
         self.assertEqual(bot_c2._rewards_claimed_runs, 0)
 
@@ -1570,12 +1620,814 @@ class TestRunnerVisionDataSeam(unittest.TestCase):
         bot_anim._round_score_max = 400
         self.assertEqual(bot_anim.step_once(), "waiting_scoring_animation")
 
-    def test_batch1_fix1_partial_hand_stability_and_hover_guard(self) -> None:
-        """Fix 1: HUD hand/deck counters, partial mid-deal rejection, pre-click stability guard, hover-zoom parking."""
-        import numpy as np
-        from scarlet_gambit.vision.cards_vision import CardVisionResult, HandVisionReader
+    # ------------------------------------------------------------------
+    # Batch-1 Focused Public-Seam Behavioral Slices (TDD Red -> Green)
+    # ------------------------------------------------------------------
 
-        # 1. HUD hand_count/hand_max & deck_left/deck_total parsing (immune to 226/300 Free Time & 11/12 Round)
+    @staticmethod
+    def _defeat_3btn_ocr(
+        *,
+        ft_text: str = "226/300",
+        cost_text: str = "消 耗 ： 0 60",
+        include_retry: bool = True,
+        include_claim: bool = True,
+        retry_x: int = 931,
+    ) -> list[dict]:
+        lines = [
+            {"text": "竞 谶 败", "words": []},
+            {"text": "获 得 道 具", "words": []},
+            {"text": "12 / 12", "words": [{"text": "12/12", "x": 922, "y": 589, "w": 76, "h": 29}]},
+            {"text": "有 竞 秘 奖 励 需 要 耗 费 空 闲 行 程 领 取", "words": []},
+            {"text": f"（ 0 ` 孬 {ft_text} +", "words": [{"text": ft_text, "x": 1650, "y": 45, "w": 180, "h": 24}]},
+            {"text": cost_text, "words": []},
+            {"text": "退 出", "words": [{"text": "退 出", "x": 605, "y": 978, "w": 42, "h": 22}]},
+        ]
+        if include_retry:
+            lines.append({"text": "重 新 挑 战", "words": [{"text": "重 新 挑 战", "x": retry_x, "y": 978, "w": 88, "h": 22}]})
+        if include_claim:
+            lines.append({"text": "领 取 奖 励", "words": [{"text": "领 取 奖 励", "x": 1264, "y": 978, "w": 87, "h": 22}]})
+        return lines
+
+    def test_p0_defeat_3btn_rejects_retry_coord_inside_claim_hitbox(self) -> None:
+        """P0-1a: Mis-OCR'd retry center inside Claim button hitbox (x=1150 < 1187 but >= 1148) must fall back to (960, 988)."""
+        # retry word x=1110, w=88 -> center x=1154 (inside Claim visual box 1148..1470!)
+        ocr = self._defeat_3btn_ocr(retry_x=1110)
+        sink = FakeInputSink()
+        bot = ScarletGambitAssistant(
+            RunnerConfig(opponent_id="alf", difficulty="I", claim_rewards_mode="off", auto_continue=True, save_unknown_cards=False),
+            ScriptedFrameSource([FrameObservation(frame_rgb=None, ocr_lines=ocr)]),
+            sink,
+            card_db=self.db,
+            rules=self.rules,
+            locales=self.locales,
+            logger=lambda _: None,
+        )
+        self.assertEqual(bot.step_once(), "failure_retry")
+        clicks = [a for a in sink.actions if a.kind == "click"]
+        self.assertEqual(len(clicks), 1)
+        self.assertEqual(clicks[0].coords, (960, 988))
+
+    def test_p0_defeat_3btn_dropped_claim_and_retry_falls_back_safely_to_center(self) -> None:
+        """P0-1b: When OCR drops both Claim and Retry on 3-button defeat, Cost / 12-12 / left-shifted Exit cues block BTN_RETRY (1220)."""
+        cases = [
+            (
+                "en_cost_cue",
+                [
+                    {"text": "Contention Failed", "words": []},
+                    {"text": "Cost: 60", "words": []},
+                    {"text": "Exit", "words": [{"text": "Exit", "x": 685, "y": 978, "w": 42, "h": 22}]},
+                ],
+            ),
+            (
+                "chest_selector_cue",
+                [
+                    {"text": "竞 谶 败", "words": []},
+                    {"text": "12 / 12", "words": [{"text": "12/12", "x": 922, "y": 589, "w": 76, "h": 29}]},
+                    {"text": "退 出", "words": [{"text": "退 出", "x": 685, "y": 978, "w": 42, "h": 22}]},
+                ],
+            ),
+            (
+                "left_shifted_exit_cue",
+                [
+                    {"text": "竞 谶 败", "words": []},
+                    {"text": "获 得 道 具", "words": []},
+                    {"text": "退 出", "words": [{"text": "退 出", "x": 605, "y": 978, "w": 42, "h": 22}]},
+                ],
+            ),
+        ]
+        for label, ocr in cases:
+            with self.subTest(case=label):
+                sink = FakeInputSink()
+                bot = ScarletGambitAssistant(
+                    RunnerConfig(opponent_id="alf", difficulty="I", claim_rewards_mode="off", auto_continue=True, save_unknown_cards=False),
+                    ScriptedFrameSource([FrameObservation(frame_rgb=None, ocr_lines=ocr)]),
+                    sink,
+                    card_db=self.db,
+                    rules=self.rules,
+                    locales=self.locales,
+                    logger=lambda _: None,
+                )
+                self.assertEqual(bot.step_once(), "failure_retry")
+                clicks = [a for a in sink.actions if a.kind == "click"]
+                self.assertEqual(len(clicks), 1)
+                self.assertEqual(clicks[0].coords, (960, 988))
+
+    def test_p0_defeat_post_claim_dropped_failure_banner_never_exits_or_resets_failures(self) -> None:
+        """P0-2: Defeat 2-button post-claim where OCR drops '竞秘失败' stays in defeat handler (no Exit to Red Rose, no failure wipe)."""
+        hand8 = [
+            ("A", "moon"), ("A", "rose"), ("K", "snowflake"), ("K", "feather"),
+            ("9", "moon"), ("7", "rose"), ("5", "snowflake"), ("2", "feather"),
+        ]
+        frame8 = make_readable_hand_frame(hand8)
+        in_game_ocr = [
+            {"text": "回合 11/12", "words": []},
+            {"text": "我方：0", "words": []},
+            {"text": "对方：12000", "words": []},
+            {"text": "出牌(1)", "words": [{"text": "出牌", "x": 1192, "y": 681, "w": 70, "h": 24}]},
+            {"text": "弃牌(0)", "words": [{"text": "弃牌", "x": 657, "y": 681, "w": 70, "h": 24}]},
+            {"text": "8 / 8", "words": [{"text": "8/8", "x": 946, "y": 998, "w": 28, "h": 19}]},
+            {"text": "20 / 52", "words": [{"text": "20/52", "x": 1573, "y": 1012, "w": 51, "h": 20}]},
+        ]
+        # Sub-screen 3 where stylized '竞 谶 败' dropped completely from WinRT OCR!
+        defeat_2btn_no_banner = [
+            {"text": "获 得 道 具", "words": []},
+            {"text": "166 / 300", "words": [{"text": "166/300", "x": 1650, "y": 45, "w": 180, "h": 24}]},
+            {"text": "退 出", "words": [{"text": "退 出", "x": 685, "y": 978, "w": 41, "h": 22}]},
+            {"text": "重 新 挑 战", "words": [{"text": "重 新 挑 战", "x": 1170, "y": 978, "w": 88, "h": 22}]},
+        ]
+        telemetry_log: list[dict] = []
+        sink = FakeInputSink()
+        bot = ScarletGambitAssistant(
+            RunnerConfig(
+                opponent_id="alf",
+                difficulty="I",
+                claim_rewards_mode="count",
+                claim_rewards_limit=1,
+                auto_continue=False,
+                auto_progress=False,
+                verify_card_selection=False,
+                save_unknown_cards=False,
+            ),
+            ScriptedFrameSource([
+                FrameObservation(frame_rgb=frame8, ocr_lines=in_game_ocr),
+                FrameObservation(frame_rgb=None, ocr_lines=self._defeat_3btn_ocr()),
+                FrameObservation(frame_rgb=None, ocr_lines=defeat_2btn_no_banner),
+            ]),
+            sink,
+            card_db=self.db,
+            rules=self.rules,
+            locales=self.locales,
+            on_telemetry=telemetry_log.append,
+            logger=lambda _: None,
+        )
+        self.assertEqual(bot.step_once(), "in_game_play")
+        self.assertEqual(bot.step_once(), "failure_rewards_claim")
+        self.assertEqual(telemetry_log[-1]["rewards_claimed"], 1)
+        clicks_before = len(sink.physical_clicks)
+        self.assertEqual(bot.step_once(), "stopped_rewards_done")
+        # Zero clicks on post-claim defeat screen (must NOT click Exit to 01 Red Rose!)
+        self.assertEqual(len(sink.physical_clicks), clicks_before)
+
+        # Also prove dropped banner on 2-button defeat does NOT wipe failure streak across max_stage_retries=2
+        defeat_summary = [
+            {"text": "竞 谶 败", "words": []},
+            {"text": "知 情 者 组 合", "words": []},
+            {"text": "点 击 空 白 处 继 续", "words": []},
+        ]
+        sink2 = FakeInputSink()
+        bot2 = ScarletGambitAssistant(
+            RunnerConfig(
+                opponent_id="alf",
+                difficulty="I",
+                claim_rewards_mode="off",
+                auto_progress=True,
+                max_stage_retries=2,
+                verify_card_selection=False,
+                save_unknown_cards=False,
+            ),
+            ScriptedFrameSource([
+                FrameObservation(frame_rgb=frame8, ocr_lines=in_game_ocr),
+                FrameObservation(frame_rgb=None, ocr_lines=defeat_summary),
+                FrameObservation(frame_rgb=None, ocr_lines=defeat_2btn_no_banner),
+                FrameObservation(frame_rgb=frame8, ocr_lines=in_game_ocr),
+                FrameObservation(frame_rgb=None, ocr_lines=defeat_summary),
+                FrameObservation(frame_rgb=None, ocr_lines=defeat_2btn_no_banner),
+            ]),
+            sink2,
+            card_db=self.db,
+            rules=self.rules,
+            locales=self.locales,
+            logger=lambda _: None,
+        )
+        self.assertEqual(bot2.step_once(), "in_game_play")
+        self.assertEqual(bot2.step_once(), "failure_summary_continue")
+        self.assertEqual(bot2.step_once(), "failure_retry")
+        self.assertEqual(bot2.step_once(), "in_game_play")
+        self.assertEqual(bot2.step_once(), "failure_summary_continue")
+        self.assertEqual(bot2.step_once(), "stopped_failure")
+
+    def test_p1_parse_clue_balance_rejects_signed_delta_strings(self) -> None:
+        """P1-4a: Signed shop spend/gain deltas ('-8', '-4', '+3', unicode minus) must never parse as balance."""
+        for bad in ("-8", "-4", "+3", "−8", "－4", "–6"):
+            with self.subTest(raw=bad):
+                lines = [{"text": bad, "words": [{"text": bad, "x": 380, "y": 55, "w": 30, "h": 24}]}]
+                self.assertIsNone(parse_clue_balance(lines, "shop"))
+        ok_lines = [{"text": "12", "words": [{"text": "12", "x": 380, "y": 55, "w": 30, "h": 24}]}]
+        self.assertEqual(parse_clue_balance(ok_lines, "shop"), 12)
+
+    def test_p1_shop_mid_spend_red_delta_triggers_wait_without_premature_exit(self) -> None:
+        """P1-4b: Buying in shop then seeing red '-4' spend delta triggers shop_waiting_clues (no stale buy, no early exit)."""
+        shop_t1 = [
+            {"text": "桌边服务", "words": []},
+            {"text": "知情者 0/6", "words": []},
+            {"text": "20", "words": [{"text": "20", "x": 380, "y": 55, "w": 30, "h": 24}]},
+            {"text": "挑剔", "words": [{"text": "挑剔", "x": 605, "y": 299, "w": 40, "h": 21}]},
+            {"text": "普通", "words": [{"text": "普通", "x": 849, "y": 301, "w": 30, "h": 16}]},
+            {"text": "弃牌次数+1", "words": [{"text": "弃牌", "x": 603, "y": 331, "w": 88, "h": 17}]},
+            {"text": "4 购买", "words": [{"text": "4", "x": 833, "y": 466, "w": 77, "h": 21}]},
+            {"text": "下一回合", "words": [{"text": "下一回合", "x": 1160, "y": 960, "w": 90, "h": 24}]},
+        ]
+        # Tick 2: red '-4' delta overlays top-left clue area during spend animation
+        shop_t2_delta = [
+            {"text": "桌边服务", "words": []},
+            {"text": "知情者 1/6", "words": []},
+            {"text": "-4", "words": [{"text": "-4", "x": 380, "y": 55, "w": 30, "h": 24}]},
+            {"text": "暂无道具", "words": [{"text": "暂无道具", "x": 620, "y": 360, "w": 110, "h": 26}]},
+            {"text": "下一回合", "words": [{"text": "下一回合", "x": 1160, "y": 960, "w": 90, "h": 24}]},
+        ]
+        # Tick 3: delta fades and real balance '16' appears
+        shop_t3_settled = [
+            {"text": "桌边服务", "words": []},
+            {"text": "知情者 1/6", "words": []},
+            {"text": "16", "words": [{"text": "16", "x": 380, "y": 55, "w": 30, "h": 24}]},
+            {"text": "暂无道具", "words": [{"text": "暂无道具", "x": 620, "y": 360, "w": 110, "h": 26}]},
+            {"text": "下一回合", "words": [{"text": "下一回合", "x": 1160, "y": 960, "w": 90, "h": 24}]},
+        ]
+        telem: list[dict] = []
+        sink = FakeInputSink()
+        bot = ScarletGambitAssistant(
+            RunnerConfig(opponent_id="alf", difficulty="I", auto_shop=True, save_unknown_cards=False),
+            ScriptedFrameSource([
+                FrameObservation(frame_rgb=None, ocr_lines=shop_t1),
+                FrameObservation(frame_rgb=None, ocr_lines=shop_t2_delta),
+                FrameObservation(frame_rgb=None, ocr_lines=shop_t3_settled),
+            ]),
+            sink,
+            card_db=self.db,
+            rules=self.rules,
+            locales=self.locales,
+            on_telemetry=telem.append,
+            logger=lambda _: None,
+        )
+        self.assertEqual(bot.step_once(), "shop_buy")
+        clicks_after_buy = len(sink.physical_clicks)
+        self.assertEqual(bot.step_once(), "shop_waiting_clues")
+        self.assertEqual(len(sink.physical_clicks), clicks_after_buy)
+        self.assertEqual(bot.step_once(), "shop_next_round")
+        self.assertEqual([i["card_id"] for i in telem[-1]["informants"]], ["inf_picky"])
+        self.assertEqual(telem[-1]["clues"], 16)
+
+    def test_p1_paused_menu_wins_even_when_dimmed_play_bleeds_through(self) -> None:
+        """P1-5: Pause overlay with dimmed '出牌(3)' bleeding through still classifies as paused_menu with 0 clicks."""
+        ocr = [
+            {"text": "0 暂 停 中", "words": []},
+            {"text": "暂 时 离 开", "words": []},
+            {"text": "出牌(3)", "words": [{"text": "出牌", "x": 1192, "y": 681, "w": 70, "h": 24}]},
+        ]
+        self.assertEqual(classify_screen_state(ocr, self.locale_list), "paused_menu")
+        sink = FakeInputSink()
+        bot = ScarletGambitAssistant(
+            RunnerConfig(auto_continue=True, save_unknown_cards=False),
+            ScriptedFrameSource([FrameObservation(frame_rgb=None, ocr_lines=ocr)]),
+            sink,
+            card_db=self.db,
+            rules=self.rules,
+            locales=self.locales,
+            logger=lambda _: None,
+        )
+        self.assertEqual(bot.step_once(), "paused_menu")
+        self.assertEqual(len(sink.physical_clicks), 0)
+
+    def test_p1_empty_deck_small_hand_mismatch_waits_for_deal(self) -> None:
+        """P1-6a: When deck is 0/52 and HUD says 5/8, mismatched card counts (4 or 6 visible) must wait as waiting_hand_deal."""
+        cards_6 = [
+            ("A", "moon"), ("A", "rose"), ("K", "snowflake"), ("K", "feather"),
+            ("9", "moon"), ("7", "rose"),
+        ]
+        ocr = [
+            {"text": "回合 11/12", "words": []},
+            {"text": "我方：0", "words": []},
+            {"text": "对方：12000", "words": []},
+            {"text": "出牌(2)", "words": [{"text": "出牌", "x": 1192, "y": 681, "w": 70, "h": 24}]},
+            {"text": "弃牌(0)", "words": [{"text": "弃牌", "x": 657, "y": 681, "w": 70, "h": 24}]},
+            {"text": "5 / 8", "words": [{"text": "5/8", "x": 946, "y": 998, "w": 28, "h": 19}]},
+            {"text": "0 / 52", "words": [{"text": "0/52", "x": 1573, "y": 1012, "w": 51, "h": 20}]},
+        ]
+        for k in (4, 6):
+            with self.subTest(visible_cards=k):
+                sink = FakeInputSink()
+                bot = ScarletGambitAssistant(
+                    RunnerConfig(opponent_id="alf", difficulty="I", verify_card_selection=False, save_unknown_cards=False),
+                    ScriptedFrameSource([FrameObservation(frame_rgb=make_readable_hand_frame(cards_6[:k]), ocr_lines=ocr)]),
+                    sink,
+                    card_db=self.db,
+                    rules=self.rules,
+                    locales=self.locales,
+                    logger=lambda _: None,
+                )
+                self.assertEqual(bot.step_once(), "waiting_hand_deal")
+                self.assertEqual(len(sink.physical_clicks), 0)
+
+    def test_p1_dropped_deck_counter_small_hand_escapes_after_four_stable_ticks(self) -> None:
+        """P1-6b: If OCR drops '0/52' on a genuine 5/8 endgame hand, 4 identical stable ticks escape and play."""
+        frame5 = make_readable_hand_frame([
+            ("A", "moon"), ("A", "rose"), ("K", "snowflake"), ("K", "feather"), ("9", "moon"),
+        ])
+        ocr = [
+            {"text": "回合 11/12", "words": []},
+            {"text": "我方：0", "words": []},
+            {"text": "对方：12000", "words": []},
+            {"text": "出牌(2)", "words": [{"text": "出牌", "x": 1192, "y": 681, "w": 70, "h": 24}]},
+            {"text": "弃牌(0)", "words": [{"text": "弃牌", "x": 657, "y": 681, "w": 70, "h": 24}]},
+            {"text": "5 / 8", "words": [{"text": "5/8", "x": 946, "y": 998, "w": 28, "h": 19}]},
+        ]
+        sink = FakeInputSink()
+        bot = ScarletGambitAssistant(
+            RunnerConfig(opponent_id="alf", difficulty="I", verify_card_selection=False, save_unknown_cards=False),
+            ScriptedFrameSource([FrameObservation(frame_rgb=frame5, ocr_lines=ocr)] * 4),
+            sink,
+            card_db=self.db,
+            rules=self.rules,
+            locales=self.locales,
+            logger=lambda _: None,
+        )
+        for _ in range(3):
+            self.assertEqual(bot.step_once(), "waiting_hand_deal")
+        self.assertEqual(len(sink.physical_clicks), 0)
+        self.assertEqual(bot.step_once(), "in_game_play")
+        self.assertGreater(len(sink.physical_clicks), 0)
+
+    def test_p1_waiting_hand_stable_parks_cursor_neutral_to_break_hover_loop(self) -> None:
+        """P1-6c: Pre-click geometry shift aborts with 0 clicks AND parks cursor at (960, 620) to clear hover zoom."""
+        hand8 = [
+            ("A", "moon"), ("A", "rose"), ("K", "snowflake"), ("K", "feather"),
+            ("9", "moon"), ("7", "rose"), ("5", "snowflake"), ("2", "feather"),
+        ]
+        frame_base = make_readable_hand_frame(hand8, shift_x=0)
+        frame_shifted = make_readable_hand_frame(hand8, shift_x=40)
+        ocr = [
+            {"text": "回合 2/12", "words": []},
+            {"text": "我方：0", "words": []},
+            {"text": "对方：225", "words": []},
+            {"text": "出牌(3)", "words": [{"text": "出牌", "x": 1192, "y": 681, "w": 70, "h": 24}]},
+            {"text": "弃牌(4)", "words": [{"text": "弃牌", "x": 657, "y": 681, "w": 70, "h": 24}]},
+            {"text": "8 / 8", "words": [{"text": "8/8", "x": 946, "y": 998, "w": 28, "h": 19}]},
+            {"text": "44 / 52", "words": [{"text": "44/52", "x": 1573, "y": 1012, "w": 51, "h": 20}]},
+        ]
+
+        class RealShiftSource:
+            def capture(self, lang: str) -> FrameObservation:
+                return FrameObservation(frame_rgb=frame_base, ocr_lines=ocr)
+
+            def capture_rgb(self):
+                return frame_shifted
+
+            def close(self) -> None:
+                pass
+
+        sink = FakeInputSink()
+        bot = ScarletGambitAssistant(
+            RunnerConfig(opponent_id="alf", difficulty="I", save_unknown_cards=False),
+            RealShiftSource(),
+            sink,
+            card_db=self.db,
+            rules=self.rules,
+            locales=self.locales,
+            logger=lambda _: None,
+        )
+        self.assertEqual(bot.step_once(), "waiting_hand_stable")
+        self.assertEqual(len(sink.physical_clicks), 0)
+        self.assertTrue(any(a.kind == "move" and a.coords == (960, 620) for a in sink.actions))
+
+    def test_p1_opponent_select_ignores_substring_badge_and_word_fragment_false_hits(self) -> None:
+        """P1-7: Right-side '0/2' or 'Half' must NOT false-hit badge '02' / EN 'Alf'; falls back to card center (1245, 460)."""
+        ocr = [
+            {"text": "红 藤 秘 弈", "words": []},
+            {"text": "开 局 时 ， 額 外 获 得 10 则 秘 密 线", "words": [{"text": "开", "x": 244, "y": 433, "w": 267, "h": 21}]},
+            {"text": "红 藤 漫 游 16", "words": []},
+            {"text": "Half", "words": [{"text": "Half", "x": 1450, "y": 440, "w": 60, "h": 24}]},
+            {"text": "0/2", "words": [{"text": "0/2", "x": 1680, "y": 440, "w": 44, "h": 24}]},
+            {"text": "挑 战", "words": [{"text": "挑 战", "x": 1645, "y": 931, "w": 70, "h": 34}]},
+            {"text": "已 通 关 8 / 8", "words": [{"text": "已通关", "x": 1635, "y": 981, "w": 96, "h": 21}]},
+        ]
+        sink = FakeInputSink()
+        bot = ScarletGambitAssistant(
+            RunnerConfig(opponent_id="alf", difficulty="I", auto_continue=True, save_unknown_cards=False),
+            ScriptedFrameSource([FrameObservation(frame_rgb=None, ocr_lines=ocr)]),
+            sink,
+            card_db=self.db,
+            rules=self.rules,
+            locales=self.locales,
+            logger=lambda _: None,
+        )
+        self.assertEqual(bot.step_once(), "opponent_select_switch")
+        clicks = [a for a in sink.actions if a.kind == "click"]
+        self.assertEqual(len(clicks), 1)
+        self.assertEqual(clicks[0].coords, (1245, 460))
+
+    def test_p2_reward_minus_cap_allows_up_to_16_adjustments_for_14_round_stages(self) -> None:
+        """P2-8: 14-round Diff VII/VIII needs up to 13 [-] clicks (14/14 -> 1/14); cap is 16 before fail-closed stop."""
+        ocr_low = self._defeat_3btn_ocr(ft_text="15/300", cost_text="消 耗 ： 0 70")
+        sink = FakeInputSink()
+        bot = ScarletGambitAssistant(
+            RunnerConfig(opponent_id="alf", difficulty="II", claim_rewards_mode="drain", save_unknown_cards=False),
+            ScriptedFrameSource([FrameObservation(frame_rgb=None, ocr_lines=ocr_low)] * 17),
+            sink,
+            card_db=self.db,
+            rules=self.rules,
+            locales=self.locales,
+            logger=lambda _: None,
+        )
+        for tick in range(16):
+            self.assertEqual(bot.step_once(), "failure_rewards_adjust_minus", f"failed at adjust tick {tick + 1}")
+        # 17th tick hits cap -> fail-closed stop, NEVER clicking Claim Rewards!
+        self.assertEqual(bot.step_once(), "stopped_stamina_empty")
+        reasons = [a.reason for a in sink.actions if a.kind == "click"]
+        self.assertEqual(len(reasons), 16)
+        self.assertNotIn("failure_rewards_claim", reasons)
+
+    def test_p2_picky_increases_round_start_discards_when_ocr_drops_counter(self) -> None:
+        """P2-9: Owning inf_picky (+1 discard) raises round-start fallback discards_left from 4 to 5 in telemetry."""
+        shop_buy_picky = [
+            {"text": "桌边服务", "words": []},
+            {"text": "知情者 0/6", "words": []},
+            {"text": "20", "words": [{"text": "20", "x": 380, "y": 55, "w": 30, "h": 24}]},
+            {"text": "挑剔", "words": [{"text": "挑剔", "x": 605, "y": 299, "w": 40, "h": 21}]},
+            {"text": "普通", "words": [{"text": "普通", "x": 849, "y": 301, "w": 30, "h": 16}]},
+            {"text": "弃牌次数+1", "words": [{"text": "弃牌", "x": 603, "y": 331, "w": 88, "h": 17}]},
+            {"text": "4 购买", "words": [{"text": "4", "x": 833, "y": 466, "w": 77, "h": 21}]},
+            {"text": "下一回合", "words": [{"text": "下一回合", "x": 1160, "y": 960, "w": 90, "h": 24}]},
+        ]
+        shop_sold = [
+            {"text": "桌边服务", "words": []},
+            {"text": "知情者 1/6", "words": []},
+            {"text": "16", "words": [{"text": "16", "x": 380, "y": 55, "w": 30, "h": 24}]},
+            {"text": "暂无道具", "words": [{"text": "暂无道具", "x": 620, "y": 360, "w": 110, "h": 26}]},
+            {"text": "下一回合", "words": [{"text": "下一回合", "x": 1160, "y": 960, "w": 90, "h": 24}]},
+        ]
+        hand8 = [
+            ("A", "moon"), ("A", "rose"), ("K", "snowflake"), ("K", "feather"),
+            ("9", "moon"), ("7", "rose"), ("5", "snowflake"), ("2", "feather"),
+        ]
+        # Round 2 in_game OCR omits discard count -> must fall back to opponent(4) + inf_picky(1) == 5!
+        ig_r2_no_disc = [
+            {"text": "回合 2/12", "words": []},
+            {"text": "我方：0", "words": []},
+            {"text": "对方：150", "words": []},
+            {"text": "出牌(3)", "words": [{"text": "出牌", "x": 1192, "y": 681, "w": 70, "h": 24}]},
+            {"text": "8 / 8", "words": [{"text": "8/8", "x": 946, "y": 998, "w": 28, "h": 19}]},
+            {"text": "44 / 52", "words": [{"text": "44/52", "x": 1573, "y": 1012, "w": 51, "h": 20}]},
+        ]
+        telem: list[dict] = []
+        bot = ScarletGambitAssistant(
+            RunnerConfig(opponent_id="alf", difficulty="I", auto_shop=True, verify_card_selection=False, save_unknown_cards=False),
+            ScriptedFrameSource([
+                FrameObservation(frame_rgb=None, ocr_lines=shop_buy_picky),
+                FrameObservation(frame_rgb=None, ocr_lines=shop_sold),
+                FrameObservation(frame_rgb=make_readable_hand_frame(hand8), ocr_lines=ig_r2_no_disc),
+            ]),
+            FakeInputSink(),
+            card_db=self.db,
+            rules=self.rules,
+            locales=self.locales,
+            on_telemetry=telem.append,
+            logger=lambda _: None,
+        )
+        self.assertEqual(bot.step_once(), "shop_buy")
+        self.assertEqual(bot.step_once(), "shop_next_round")
+        self.assertEqual(bot.step_once(), "in_game_play")
+        self.assertEqual(telem[-1]["discards_left"], 5)
+
+    def test_p2_hover_park_skipped_when_focus_lost_mid_selection(self) -> None:
+        """P2-10: _park_cursor_neutral must NOT move cursor if focus is lost right after selecting the last card."""
+        hand8 = [
+            ("A", "moon"), ("A", "rose"), ("K", "snowflake"), ("K", "feather"),
+            ("9", "moon"), ("7", "rose"), ("5", "snowflake"), ("2", "feather"),
+        ]
+        ocr = [
+            {"text": "回合 1/12", "words": []},
+            {"text": "我方：0", "words": []},
+            {"text": "对方：150", "words": []},
+            {"text": "出牌(3)", "words": [{"text": "出牌", "x": 1192, "y": 681, "w": 70, "h": 24}]},
+            {"text": "弃牌(4)", "words": [{"text": "弃牌", "x": 657, "y": 681, "w": 70, "h": 24}]},
+            {"text": "8 / 8", "words": [{"text": "8/8", "x": 946, "y": 998, "w": 28, "h": 19}]},
+            {"text": "44 / 52", "words": [{"text": "44/52", "x": 1573, "y": 1012, "w": 51, "h": 20}]},
+        ]
+
+        class LoseFocusAfterCardClicksSink(FakeInputSink):
+            def click(self, lx: float, ly: float, reason: str = "") -> None:
+                super().click(lx, ly, reason)
+                if reason.startswith("select_card_"):
+                    # Two Pair A+A+K+K has 4 cards; lose focus right as the 4th card click finishes
+                    if sum(1 for a in self.actions if a.kind == "click" and a.reason.startswith("select_card_")) >= 4:
+                        self.focused = False
+
+        sink = LoseFocusAfterCardClicksSink()
+        bot = ScarletGambitAssistant(
+            RunnerConfig(opponent_id="alf", difficulty="I", verify_card_selection=False, save_unknown_cards=False),
+            ScriptedFrameSource([FrameObservation(frame_rgb=make_readable_hand_frame(hand8), ocr_lines=ocr)]),
+            sink,
+            card_db=self.db,
+            rules=self.rules,
+            locales=self.locales,
+            logger=lambda _: None,
+        )
+        self.assertEqual(bot.step_once(), "paused_unfocused")
+        self.assertEqual([a for a in sink.actions if a.kind == "move"], [])
+
+    def test_p2_informant_slot_center_exact_eight_slots_and_bounds(self) -> None:
+        """P2-11: Exact worked coordinates for all 8 slots when total_owned=8, and None when slot_idx >= total_owned."""
+        from scarlet_gambit.vision.coordinates import get_informant_slot_center
+
+        expected_8 = [
+            (340, 278), (340, 317), (340, 355), (340, 394),
+            (340, 432), (340, 471), (340, 509), (340, 548),
+        ]
+        actual_8 = [get_informant_slot_center(i, 8) for i in range(8)]
+        self.assertEqual(actual_8, expected_8)
+        self.assertEqual(get_informant_slot_center(0, 6), (340, 278))
+        self.assertEqual(get_informant_slot_center(5, 6), (340, 548))
+        self.assertIsNone(get_informant_slot_center(6, 6))
+        self.assertIsNone(get_informant_slot_center(3, 2))
+        self.assertIsNone(get_informant_slot_center(-1, 5))
+        self.assertIsNone(get_informant_slot_center(8, 8))
+
+    def test_p2_seal_offer_clears_fated_and_detects_selected_card_heuristic(self) -> None:
+        """P2-13: Wax Seal never inherits fated=True or edition, and '选定传闻'/'selected card' triggers seal heuristic."""
+        seal_zh_unknown = [
+            {"text": "桌边服务", "words": []},
+            {"text": "未知印章", "words": [{"text": "未知印章", "x": 605, "y": 299, "w": 80, "h": 21}]},
+            {"text": "为1张选定传闻添加狡猾效果（无法卖出）", "words": [{"text": "为", "x": 603, "y": 331, "w": 220, "h": 18}]},
+            {"text": "6 购买", "words": [{"text": "6", "x": 833, "y": 466, "w": 77, "h": 21}]},
+            {"text": "Unknown Seal", "words": [{"text": "Unknown", "x": 1145, "y": 299, "w": 110, "h": 21}]},
+            {"text": "Add Cunning to 1 selected card (Cannot be sold)", "words": [{"text": "Add", "x": 1143, "y": 331, "w": 240, "h": 18}]},
+            {"text": "6 Buy", "words": [{"text": "6", "x": 1350, "y": 466, "w": 77, "h": 21}]},
+        ]
+        offs = parse_shop_offers(seal_zh_unknown, self.db, self.locale_list)
+        for idx in (0, 1):
+            with self.subTest(slot=idx):
+                self.assertEqual(offs[idx].category, "seal")
+                self.assertIsNone(offs[idx].edition)
+                self.assertFalse(offs[idx].fated)
+
+    # ------------------------------------------------------------------
+    # Defeat 3-Button Safety Matrix (#16)
+    # ------------------------------------------------------------------
+
+    def test_defeat_3btn_count_mode_at_limit_refuses_claim_and_clicks_middle_retry(self) -> None:
+        """After claiming 1/1 in count mode, a subsequent defeat 3-button refuses Claim and clicks middle Rechallenge."""
+        hand8 = [
+            ("A", "moon"), ("A", "rose"), ("K", "snowflake"), ("K", "feather"),
+            ("9", "moon"), ("7", "rose"), ("5", "snowflake"), ("2", "feather"),
+        ]
+        frame8 = make_readable_hand_frame(hand8)
+        ig_ocr = [
+            {"text": "回合 11/12", "words": []},
+            {"text": "我方：0", "words": []},
+            {"text": "对方：12000", "words": []},
+            {"text": "出牌(1)", "words": [{"text": "出牌", "x": 1192, "y": 681, "w": 70, "h": 24}]},
+            {"text": "弃牌(0)", "words": [{"text": "弃牌", "x": 657, "y": 681, "w": 70, "h": 24}]},
+            {"text": "8 / 8", "words": [{"text": "8/8", "x": 946, "y": 998, "w": 28, "h": 19}]},
+            {"text": "20 / 52", "words": [{"text": "20/52", "x": 1573, "y": 1012, "w": 51, "h": 20}]},
+        ]
+        defeat_2btn = [
+            {"text": "竞 谶 败", "words": []},
+            {"text": "获 得 道 具", "words": []},
+            {"text": "166 / 300", "words": [{"text": "166/300", "x": 1650, "y": 45, "w": 180, "h": 24}]},
+            {"text": "退 出", "words": [{"text": "退 出", "x": 685, "y": 978, "w": 41, "h": 22}]},
+            {"text": "重 新 挑 战", "words": [{"text": "重 新 挑 战", "x": 1170, "y": 978, "w": 88, "h": 22}]},
+        ]
+        telem: list[dict] = []
+        sink = FakeInputSink()
+        bot = ScarletGambitAssistant(
+            RunnerConfig(
+                opponent_id="alf",
+                difficulty="I",
+                claim_rewards_mode="count",
+                claim_rewards_limit=1,
+                auto_continue=True,
+                verify_card_selection=False,
+                save_unknown_cards=False,
+            ),
+            ScriptedFrameSource([
+                FrameObservation(frame_rgb=frame8, ocr_lines=ig_ocr),
+                FrameObservation(frame_rgb=None, ocr_lines=self._defeat_3btn_ocr()),
+                FrameObservation(frame_rgb=None, ocr_lines=defeat_2btn),
+                FrameObservation(frame_rgb=frame8, ocr_lines=ig_ocr),
+                FrameObservation(frame_rgb=None, ocr_lines=self._defeat_3btn_ocr(ft_text="166/300")),
+            ]),
+            sink,
+            card_db=self.db,
+            rules=self.rules,
+            locales=self.locales,
+            on_telemetry=telem.append,
+            logger=lambda _: None,
+        )
+        self.assertEqual(bot.step_once(), "in_game_play")
+        self.assertEqual(bot.step_once(), "failure_rewards_claim")
+        self.assertEqual(telem[-1]["rewards_claimed"], 1)
+        self.assertEqual(bot.step_once(), "failure_retry")
+        self.assertEqual(bot.step_once(), "in_game_play")
+        # Limit 1/1 already reached -> MUST refuse Claim and click middle Rechallenge (x < 1130)!
+        self.assertEqual(bot.step_once(), "failure_retry")
+        last_click = [a for a in sink.actions if a.kind == "click"][-1]
+        self.assertEqual(last_click.reason, "failure_retry")
+        self.assertLess(last_click.coords[0], 1130)
+        self.assertEqual(telem[-1]["rewards_claimed"], 1)
+
+    def test_defeat_3btn_drain_mode_low_stamina_ft3_skips_claim_and_stops(self) -> None:
+        """Drain mode with ft=3 (<5) on defeat 3-button refuses Claim and stops cleanly as stopped_stamina_empty."""
+        sink = FakeInputSink()
+        bot = ScarletGambitAssistant(
+            RunnerConfig(opponent_id="alf", difficulty="I", claim_rewards_mode="drain", save_unknown_cards=False),
+            ScriptedFrameSource([FrameObservation(frame_rgb=None, ocr_lines=self._defeat_3btn_ocr(ft_text="3/300"))]),
+            sink,
+            card_db=self.db,
+            rules=self.rules,
+            locales=self.locales,
+            logger=lambda _: None,
+        )
+        self.assertEqual(bot.step_once(), "stopped_stamina_empty")
+        self.assertEqual(len(sink.physical_clicks), 0)
+
+    def test_defeat_3btn_unreadable_ft_and_cost_waits_two_ticks_then_refuses_claim(self) -> None:
+        """Drain mode with unreadable Free Time/Cost waits 2 ticks then refuses blind Claim on tick 3."""
+        ocr_unreadable = [
+            {"text": "竞 谶 败", "words": []},
+            {"text": "获 得 道 具", "words": []},
+            {"text": "退 出", "words": [{"text": "退 出", "x": 605, "y": 978, "w": 42, "h": 22}]},
+            {"text": "重 新 挑 战", "words": [{"text": "重 新 挑 战", "x": 931, "y": 978, "w": 88, "h": 22}]},
+            {"text": "领 取 奖 励", "words": [{"text": "领 取 奖 励", "x": 1264, "y": 978, "w": 87, "h": 22}]},
+        ]
+        sink = FakeInputSink()
+        bot = ScarletGambitAssistant(
+            RunnerConfig(
+                opponent_id="alf",
+                difficulty="I",
+                claim_rewards_mode="drain",
+                auto_continue=True,
+                save_unknown_cards=False,
+            ),
+            ScriptedFrameSource([FrameObservation(frame_rgb=None, ocr_lines=ocr_unreadable)] * 3),
+            sink,
+            card_db=self.db,
+            rules=self.rules,
+            locales=self.locales,
+            logger=lambda _: None,
+        )
+        self.assertEqual(bot.step_once(), "failure_rewards_wait_ocr")
+        self.assertEqual(bot.step_once(), "failure_rewards_wait_ocr")
+        self.assertEqual(len(sink.physical_clicks), 0)
+        # Tick 3: refuses blind Claim, falls through to middle Rechallenge (x < 1130)
+        self.assertEqual(bot.step_once(), "failure_retry")
+        clicks = [a for a in sink.actions if a.kind == "click"]
+        self.assertEqual(len(clicks), 1)
+        self.assertLess(clicks[0].coords[0], 1130)
+
+    def test_defeat_3btn_stamina_popup_cancels_rolls_back_claim_and_blocks_reclaim(self) -> None:
+        """If clicking Claim triggers a crystal refill popup, cancel rolls back rewards_claimed and blocks subsequent Claim."""
+        stamina_modal = [
+            {"text": "空闲行程不足，是否消耗结晶补充？", "words": []},
+            {"text": "取消", "words": [{"text": "取消", "x": 760, "y": 660, "w": 70, "h": 28}]},
+            {"text": "确定", "words": [{"text": "确定", "x": 1100, "y": 660, "w": 70, "h": 28}]},
+        ]
+        telem: list[dict] = []
+        sink = FakeInputSink()
+        bot = ScarletGambitAssistant(
+            RunnerConfig(
+                opponent_id="alf",
+                difficulty="I",
+                claim_rewards_mode="count",
+                claim_rewards_limit=2,
+                auto_continue=False,
+                save_unknown_cards=False,
+            ),
+            ScriptedFrameSource([
+                FrameObservation(frame_rgb=None, ocr_lines=self._defeat_3btn_ocr()),
+                FrameObservation(frame_rgb=None, ocr_lines=stamina_modal),
+                FrameObservation(frame_rgb=None, ocr_lines=self._defeat_3btn_ocr()),
+            ]),
+            sink,
+            card_db=self.db,
+            rules=self.rules,
+            locales=self.locales,
+            on_telemetry=telem.append,
+            logger=lambda _: None,
+        )
+        self.assertEqual(bot.step_once(), "failure_rewards_claim")
+        self.assertEqual(telem[-1]["rewards_claimed"], 1)
+        self.assertEqual(bot.step_once(), "stamina_popup_cancel")
+        # Subsequent defeat 3-button sees stamina exhausted, rolls back count to 0, and stops without clicking Claim!
+        self.assertEqual(bot.step_once(), "stopped_stamina_empty")
+        self.assertEqual(telem[-1]["rewards_claimed"], 0)
+        click_reasons = [a.reason for a in sink.actions if a.kind == "click"]
+        self.assertEqual(click_reasons, ["failure_rewards_claim", "stamina_popup_cancel"])
+
+    def test_defeat_3btn_english_client_respects_claim_off_and_claim_count(self) -> None:
+        """English defeat 3-button ('Contention Failed') clicks Challenge Again when off and Claim Rewards when enabled."""
+        en_3btn = [
+            {"text": "Contention Failed", "words": []},
+            {"text": "Obtained Items", "words": []},
+            {"text": "12 / 12", "words": [{"text": "12/12", "x": 922, "y": 589, "w": 76, "h": 29}]},
+            {"text": "220 / 300", "words": [{"text": "220/300", "x": 1650, "y": 45, "w": 120, "h": 24}]},
+            {"text": "Cost: 60", "words": []},
+            {"text": "Exit", "words": [{"text": "Exit", "x": 605, "y": 978, "w": 42, "h": 22}]},
+            {"text": "Challenge Again", "words": [{"text": "Challenge Again", "x": 910, "y": 978, "w": 130, "h": 22}]},
+            {"text": "Claim Rewards", "words": [{"text": "Claim Rewards", "x": 1245, "y": 978, "w": 120, "h": 22}]},
+        ]
+        self.assertEqual(classify_screen_state(en_3btn, self.locale_list), "failure")
+
+        # Mode off + auto_continue=True -> clicks Challenge Again (x=975), NEVER Claim Rewards
+        sink_off = FakeInputSink()
+        bot_off = ScarletGambitAssistant(
+            RunnerConfig(locale="en_US", opponent_id="alf", difficulty="I", claim_rewards_mode="off", auto_continue=True, save_unknown_cards=False),
+            ScriptedFrameSource([FrameObservation(frame_rgb=None, ocr_lines=en_3btn)]),
+            sink_off,
+            card_db=self.db,
+            rules=self.rules,
+            locales=self.locales,
+            logger=lambda _: None,
+        )
+        self.assertEqual(bot_off.step_once(), "failure_retry")
+        self.assertEqual(sink_off.actions[-1].coords, (975, 989))
+
+        # Mode count (limit=1) -> safely clicks Claim Rewards (x=1305)
+        sink_on = FakeInputSink()
+        bot_on = ScarletGambitAssistant(
+            RunnerConfig(locale="en_US", opponent_id="alf", difficulty="I", claim_rewards_mode="count", claim_rewards_limit=1, save_unknown_cards=False),
+            ScriptedFrameSource([FrameObservation(frame_rgb=None, ocr_lines=en_3btn)]),
+            sink_on,
+            card_db=self.db,
+            rules=self.rules,
+            locales=self.locales,
+            logger=lambda _: None,
+        )
+        self.assertEqual(bot_on.step_once(), "failure_rewards_claim")
+        self.assertEqual(sink_on.actions[-1].coords, (1305, 989))
+
+    def test_real_failure_settlement_fixture_classifies_and_advances(self) -> None:
+        """Real OCR fixture tests/fixtures/failure_settlement.ocr.json classifies as failure and clicks blank area."""
+        fx = json.loads((FIXTURES_DIR / "failure_settlement.ocr.json").read_text(encoding="utf-8"))
+        self.assertEqual(classify_screen_state(fx, self.locale_list), "failure")
+        sink = FakeInputSink()
+        bot = ScarletGambitAssistant(
+            RunnerConfig(opponent_id="red_rose", difficulty="IV", auto_continue=True, save_unknown_cards=False),
+            ScriptedFrameSource([FrameObservation(frame_rgb=None, ocr_lines=fx["lines"])]),
+            sink,
+            card_db=self.db,
+            rules=self.rules,
+            locales=self.locales,
+            logger=lambda _: None,
+        )
+        self.assertEqual(bot.step_once(), "failure_summary_continue")
+        self.assertEqual([a.reason for a in sink.actions if a.kind == "click"], ["failure_summary_continue"])
+
+    def test_three_consecutive_in_game_failures_reach_stopped_failure_via_step_once(self) -> None:
+        """Three consecutive in_game -> failure runs stop at max_stage_retries=3 purely via public step_once()."""
+        hand8 = [
+            ("A", "moon"), ("A", "rose"), ("K", "snowflake"), ("K", "feather"),
+            ("9", "moon"), ("7", "rose"), ("5", "snowflake"), ("2", "feather"),
+        ]
+        frame8 = make_readable_hand_frame(hand8)
+        ig_ocr = [
+            {"text": "回合 11/12", "words": []},
+            {"text": "我方：0", "words": []},
+            {"text": "对方：12000", "words": []},
+            {"text": "出牌(1)", "words": [{"text": "出牌", "x": 1192, "y": 681, "w": 70, "h": 24}]},
+            {"text": "弃牌(0)", "words": [{"text": "弃牌", "x": 657, "y": 681, "w": 70, "h": 24}]},
+            {"text": "8 / 8", "words": [{"text": "8/8", "x": 946, "y": 998, "w": 28, "h": 19}]},
+            {"text": "20 / 52", "words": [{"text": "20/52", "x": 1573, "y": 1012, "w": 51, "h": 20}]},
+        ]
+        defeat_3btn = self._defeat_3btn_ocr()
+        obs_seq = [
+            FrameObservation(frame_rgb=frame8, ocr_lines=ig_ocr),
+            FrameObservation(frame_rgb=None, ocr_lines=defeat_3btn),
+            FrameObservation(frame_rgb=frame8, ocr_lines=ig_ocr),
+            FrameObservation(frame_rgb=None, ocr_lines=defeat_3btn),
+            FrameObservation(frame_rgb=frame8, ocr_lines=ig_ocr),
+            FrameObservation(frame_rgb=None, ocr_lines=defeat_3btn),
+        ]
+        sink = FakeInputSink()
+        bot = ScarletGambitAssistant(
+            RunnerConfig(
+                opponent_id="alf",
+                difficulty="I",
+                claim_rewards_mode="off",
+                auto_progress=True,
+                max_stage_retries=3,
+                verify_card_selection=False,
+                save_unknown_cards=False,
+            ),
+            ScriptedFrameSource(obs_seq),
+            sink,
+            card_db=self.db,
+            rules=self.rules,
+            locales=self.locales,
+            logger=lambda _: None,
+        )
+        self.assertEqual(bot.step_once(), "in_game_play")
+        self.assertEqual(bot.step_once(), "failure_retry")
+        self.assertEqual(bot.step_once(), "in_game_play")
+        self.assertEqual(bot.step_once(), "failure_retry")
+        self.assertEqual(bot.step_once(), "in_game_play")
+        self.assertEqual(bot.step_once(), "stopped_failure")
+
+    # ------------------------------------------------------------------
+    # Partial Deal Rejection (Real HandVisionReader) & Hover-Park (#17)
+    # ------------------------------------------------------------------
+
+    def test_hud_parses_hand_and_deck_counters_immune_to_free_time_and_round(self) -> None:
+        """HUD parser distinguishes bottom-center hand counter (8/8) and deck counter (34/52) from 226/300 & 11/12."""
         hud_lines = [
             {"text": "226 / 300 +", "words": [{"text": "226", "x": 1650, "y": 45, "w": 110, "h": 24}]},
             {"text": "回合 11 / 12", "words": [{"text": "回合", "x": 1640, "y": 78, "w": 95, "h": 22}]},
@@ -1586,29 +2438,13 @@ class TestRunnerVisionDataSeam(unittest.TestCase):
         self.assertEqual((hud.hand_count, hud.hand_max), (8, 8))
         self.assertEqual((hud.deck_left, hud.deck_total), (34, 52))
 
-        clean_5 = {"layout": "clean", "top": 804, "bottom": 977, "left": 682, "right": 1256, "width": 575, "height": 174, "estimated_count": 5}
-        clean_8 = {"layout": "clean", "top": 804, "bottom": 977, "left": 526, "right": 1412, "width": 887, "height": 174, "estimated_count": 8}
-
-        class PartialStubHR(HandVisionReader):
-            def __init__(self, n_cards: int, geoms: list[dict]):
-                self._n = n_cards
-                self._geoms = list(geoms)
-
-            def detect_hand_geometry(self, rgb_any: np.ndarray):
-                return self._geoms.pop(0) if len(self._geoms) > 1 else self._geoms[0]
-
-            def read_hand(self, rgb_any: np.ndarray, expected_count: int | None = None):
-                ranks = ["A", "A", "K", "K", "9", "7", "5", "2"][: self._n]
-                suits = ["moon", "rose", "snowflake", "feather", "moon", "rose", "snowflake", "feather"][: self._n]
-                g = dict(clean_5 if self._n == 5 else clean_8)
-                sw = g["width"] / float(self._n)
-                cards = [
-                    CardVisionResult(i, ranks[i], suits[i], g["left"] + int((i + 0.5) * sw), 890, 5.0, 40.0, 90)
-                    for i in range(self._n)
-                ]
-                return cards, {"layout": "clean", "card_count": self._n, "geom": g}
-
-        base_ocr = [
+    def test_partial_deal_4_to_7_cards_rejected_by_real_hand_vision_reader(self) -> None:
+        """Real HandVisionReader rejects 4, 5, 6, and 7-card mid-deal frames with 0 clicks when HUD expects 8/8."""
+        full8 = [
+            ("A", "moon"), ("A", "rose"), ("K", "snowflake"), ("K", "feather"),
+            ("9", "moon"), ("7", "rose"), ("5", "snowflake"), ("2", "feather"),
+        ]
+        ocr_8_of_8 = [
             {"text": "回合 11/12", "words": []},
             {"text": "我方：0", "words": []},
             {"text": "对方：12000", "words": []},
@@ -1617,255 +2453,510 @@ class TestRunnerVisionDataSeam(unittest.TestCase):
             {"text": "8 / 8", "words": [{"text": "8/8", "x": 946, "y": 998, "w": 28, "h": 19}]},
             {"text": "31 / 52", "words": [{"text": "31/52", "x": 1573, "y": 1012, "w": 51, "h": 20}]},
         ]
-        dummy_rgb = np.zeros((1080, 1920, 3), dtype=np.uint8)
+        for k in (4, 5, 6, 7):
+            with self.subTest(dealt_cards=k):
+                sink = FakeInputSink()
+                bot = ScarletGambitAssistant(
+                    RunnerConfig(opponent_id="alf", difficulty="I", verify_card_selection=False, save_unknown_cards=False),
+                    ScriptedFrameSource([FrameObservation(frame_rgb=make_readable_hand_frame(full8[:k]), ocr_lines=ocr_8_of_8)]),
+                    sink,
+                    card_db=self.db,
+                    rules=self.rules,
+                    locales=self.locales,
+                    logger=lambda _: None,
+                )
+                self.assertEqual(bot.step_once(), "waiting_hand_deal")
+                self.assertEqual(len(sink.physical_clicks), 0)
 
-        # 2. Partial 5-card mid-deal hand (while HUD shows 8/8 and deck 31/52) -> rejected with ZERO clicks!
-        sink_part = FakeInputSink()
-        bot_part = ScarletGambitAssistant(
-            RunnerConfig(opponent_id="alf", difficulty="I", save_unknown_cards=False),
-            ScriptedFrameSource([FrameObservation(frame_rgb=dummy_rgb, ocr_lines=base_ocr)]),
-            sink_part,
-            card_db=self.db,
-            rules=self.rules,
-            locales=self.locales,
-            hand_reader=PartialStubHR(5, [clean_5]),
-            logger=lambda _: None,
-        )
-        self.assertEqual(bot_part.step_once(), "waiting_hand_deal")
-        self.assertEqual(len(sink_part.physical_clicks), 0)
-
-        # Verified endgame small hand (5/8 with 0/52 deck remaining) IS allowed to play!
-        endgame_ocr = [
+    def test_hud_6_of_8_with_nonempty_deck_waits_while_verified_empty_deck_5_of_8_plays(self) -> None:
+        """HUD 6/8 with 30/52 deck remaining waits; verified 5/8 with 0/52 deck remaining plays immediately."""
+        full6 = [
+            ("A", "moon"), ("A", "rose"), ("K", "snowflake"), ("K", "feather"),
+            ("9", "moon"), ("7", "rose"),
+        ]
+        ocr_6_of_8 = [
             {"text": "回合 11/12", "words": []},
             {"text": "我方：0", "words": []},
             {"text": "对方：12000", "words": []},
             {"text": "出牌(3)", "words": [{"text": "出牌", "x": 1192, "y": 681, "w": 70, "h": 24}]},
+            {"text": "弃牌(2)", "words": [{"text": "弃牌", "x": 657, "y": 681, "w": 70, "h": 24}]},
+            {"text": "6 / 8", "words": [{"text": "6/8", "x": 946, "y": 998, "w": 28, "h": 19}]},
+            {"text": "30 / 52", "words": [{"text": "30/52", "x": 1573, "y": 1012, "w": 51, "h": 20}]},
+        ]
+        sink_wait = FakeInputSink()
+        bot_wait = ScarletGambitAssistant(
+            RunnerConfig(opponent_id="alf", difficulty="I", verify_card_selection=False, save_unknown_cards=False),
+            ScriptedFrameSource([FrameObservation(frame_rgb=make_readable_hand_frame(full6), ocr_lines=ocr_6_of_8)]),
+            sink_wait,
+            card_db=self.db,
+            rules=self.rules,
+            locales=self.locales,
+            logger=lambda _: None,
+        )
+        self.assertEqual(bot_wait.step_once(), "waiting_hand_deal")
+        self.assertEqual(len(sink_wait.physical_clicks), 0)
+
+        ocr_endgame = [
+            {"text": "回合 11/12", "words": []},
+            {"text": "我方：0", "words": []},
+            {"text": "对方：12000", "words": []},
+            {"text": "出牌(2)", "words": [{"text": "出牌", "x": 1192, "y": 681, "w": 70, "h": 24}]},
             {"text": "弃牌(0)", "words": [{"text": "弃牌", "x": 657, "y": 681, "w": 70, "h": 24}]},
             {"text": "5 / 8", "words": [{"text": "5/8", "x": 946, "y": 998, "w": 28, "h": 19}]},
             {"text": "0 / 52", "words": [{"text": "0/52", "x": 1573, "y": 1012, "w": 51, "h": 20}]},
         ]
-        sink_eg = FakeInputSink()
-        bot_eg = ScarletGambitAssistant(
+        sink_play = FakeInputSink()
+        bot_play = ScarletGambitAssistant(
             RunnerConfig(opponent_id="alf", difficulty="I", verify_card_selection=False, save_unknown_cards=False),
-            ScriptedFrameSource([FrameObservation(frame_rgb=dummy_rgb, ocr_lines=endgame_ocr)]),
-            sink_eg,
+            ScriptedFrameSource([FrameObservation(frame_rgb=make_readable_hand_frame(full6[:5]), ocr_lines=ocr_endgame)]),
+            sink_play,
             card_db=self.db,
             rules=self.rules,
             locales=self.locales,
-            hand_reader=PartialStubHR(5, [clean_5]),
             logger=lambda _: None,
         )
-        self.assertEqual(bot_eg.step_once(), "in_game_play")
-        # Hover-zoom guard parks cursor at neutral (960, 620) after selecting cards!
-        moves = [a for a in sink_eg.actions if a.kind == "move"]
-        self.assertTrue(any(a.coords == (960, 620) for a in moves))
+        self.assertEqual(bot_play.step_once(), "in_game_play")
+        self.assertGreater(len(sink_play.physical_clicks), 0)
 
-        # 3. Live stability guard: geometry shifts between OCR and pre-click capture -> aborts with ZERO clicks!
-        class ShiftingSource:
+    def test_hover_park_fires_before_verify_capture_and_after_repair_clicks(self) -> None:
+        """Cursor parks at (960, 620) BEFORE post-click verify capture AND again AFTER repair clicks."""
+        hand8 = [
+            ("A", "moon"), ("A", "rose"), ("K", "snowflake"), ("K", "feather"),
+            ("9", "moon"), ("7", "rose"), ("5", "snowflake"), ("2", "feather"),
+        ]
+        frame_clean = make_readable_hand_frame(hand8)
+        # Optimal play on target=150 is Two Pair A+A+K+K -> slots {0, 1, 2, 3}.
+        # First verify frame misses slot 3 ({0, 1, 2}); second verify frame shows all {0, 1, 2, 3}!
+        frame_missed = make_readable_hand_frame(hand8, raised_slots={0, 1, 2})
+        frame_fixed = make_readable_hand_frame(hand8, raised_slots={0, 1, 2, 3})
+        ocr = [
+            {"text": "回合 1/12", "words": []},
+            {"text": "我方：0", "words": []},
+            {"text": "对方：150", "words": []},
+            {"text": "出牌(3)", "words": [{"text": "出牌", "x": 1192, "y": 681, "w": 70, "h": 24}]},
+            {"text": "弃牌(4)", "words": [{"text": "弃牌", "x": 657, "y": 681, "w": 70, "h": 24}]},
+            {"text": "8 / 8", "words": [{"text": "8/8", "x": 946, "y": 998, "w": 28, "h": 19}]},
+            {"text": "44 / 52", "words": [{"text": "44/52", "x": 1573, "y": 1012, "w": 51, "h": 20}]},
+        ]
+        events: list[str] = []
+
+        class OrderingSink(FakeInputSink):
+            def click(self, lx: float, ly: float, reason: str = "") -> None:
+                super().click(lx, ly, reason)
+                events.append(f"click:{reason}")
+
+            def move_to(self, lx: float, ly: float, reason: str = "") -> None:
+                super().move_to(lx, ly, reason)
+                events.append(f"move:{int(lx)},{int(ly)}")
+
+        class OrderingSource:
+            def __init__(self) -> None:
+                # 1st capture_rgb: pre-click stability -> clean; 2nd: verify #1 -> missed; 3rd: verify #2 -> fixed
+                self._fast = [frame_clean, frame_missed, frame_fixed]
+
             def capture(self, lang: str) -> FrameObservation:
-                return FrameObservation(frame_rgb=dummy_rgb, ocr_lines=base_ocr)
+                return FrameObservation(frame_rgb=frame_clean, ocr_lines=ocr)
 
-            def capture_rgb(self) -> np.ndarray:
-                return dummy_rgb
+            def capture_rgb(self):
+                events.append("capture_rgb")
+                return self._fast.pop(0) if len(self._fast) > 1 else self._fast[0]
 
             def close(self) -> None:
                 pass
 
-        shifted_8 = dict(clean_8, left=560, right=1446)
-        sink_stab = FakeInputSink()
-        bot_stab = ScarletGambitAssistant(
-            RunnerConfig(opponent_id="alf", difficulty="I", save_unknown_cards=False),
-            ShiftingSource(),
-            sink_stab,
-            card_db=self.db,
-            rules=self.rules,
-            locales=self.locales,
-            # step_once detect_hand_geometry -> clean_8; pre-click stability check -> shifted_8 (>14px shift!)
-            hand_reader=PartialStubHR(8, [clean_8, shifted_8]),
-            logger=lambda _: None,
-        )
-        self.assertEqual(bot_stab.step_once(), "waiting_hand_stable")
-        self.assertEqual(len(sink_stab.physical_clicks), 0)
-
-    def test_batch1_fix2_failure_pause_and_opponent_select(self) -> None:
-        """Fix 2: paused_menu zero clicks; failure 3 sub-screens with user Free Time rule; opponent_select switch."""
-        # 1. Pause menu -> paused_menu with ZERO clicks (ZH & EN)
-        pause_zh = [
-            {"text": "0 暂 停 中", "words": []},
-            {"text": "暂 时 离 开", "words": []},
-            {"text": "终 止 并 结 算", "words": []},
-        ]
-        pause_en = [{"text": "Paused", "words": []}, {"text": "Leave Temporarily", "words": []}]
-        self.assertEqual(classify_screen_state(pause_zh, self.locale_list), "paused_menu")
-        self.assertEqual(classify_screen_state(pause_en, self.locale_list), "paused_menu")
-        sink_p = FakeInputSink()
-        bot_p = ScarletGambitAssistant(
-            RunnerConfig(auto_continue=True, save_unknown_cards=False),
-            ScriptedFrameSource([FrameObservation(frame_rgb=None, ocr_lines=pause_zh)]),
-            sink_p,
+        sink = OrderingSink()
+        bot = ScarletGambitAssistant(
+            RunnerConfig(opponent_id="alf", difficulty="I", verify_card_selection=True, click_delay_ms=0, save_unknown_cards=False),
+            OrderingSource(),
+            sink,
             card_db=self.db,
             rules=self.rules,
             locales=self.locales,
             logger=lambda _: None,
         )
-        self.assertEqual(bot_p.step_once(), "paused_menu")
-        self.assertEqual(len(sink_p.physical_clicks), 0)
+        self.assertEqual(bot.step_once(), "in_game_play")
+        # Sequence must show: stability capture_rgb -> card clicks -> move:960,620 -> verify1 capture_rgb -> repair click -> move:960,620 -> verify2 capture_rgb -> confirm_play
+        move_idxs = [i for i, e in enumerate(events) if e == "move:960,620"]
+        cap_idxs = [i for i, e in enumerate(events) if e == "capture_rgb"]
+        repair_idxs = [i for i, e in enumerate(events) if e.startswith("click:repair_select_")]
+        self.assertEqual(len(cap_idxs), 3)
+        self.assertEqual(len(move_idxs), 2)
+        self.assertEqual(len(repair_idxs), 1)
+        self.assertLess(move_idxs[0], cap_idxs[1])
+        self.assertLess(cap_idxs[1], repair_idxs[0])
+        self.assertLess(repair_idxs[0], move_idxs[1])
+        self.assertLess(move_idxs[1], cap_idxs[2])
 
-        # 2. All 3 defeat sub-screens (real WinRT OCR '竞 谶 败' + EN 'Contention Failed') classify as 'failure'
-        defeat_summary = [
-            {"text": "竞 谶 败", "words": []},
-            {"text": "丝 绒 耳 室 11 / 12", "words": []},
-            {"text": "知 情 者 组 合", "words": []},
-            {"text": "点 击 空 白 处 继 续", "words": []},
+    def test_hover_park_fires_on_discard_and_is_skipped_in_dry_run(self) -> None:
+        """Hover-park (960, 620) fires on live discard, and emits ZERO move actions in dry_run mode."""
+        # Weak high-card hand with 4 moons chasing flush against high target -> chooses discard
+        hand8 = [
+            ("K", "moon"), ("10", "moon"), ("7", "moon"), ("4", "moon"),
+            ("9", "rose"), ("6", "snowflake"), ("3", "feather"), ("2", "rose"),
         ]
-        defeat_3btn = [
-            {"text": "竞 谶 败", "words": []},
-            {"text": "获 得 道 具", "words": []},
-            {"text": "12 / 12", "words": [{"text": "12/12", "x": 922, "y": 589, "w": 76, "h": 29}]},
-            {"text": "有 竞 秘 奖 励 需 要 耗 费 空 闲 行 程 领 取", "words": []},
-            {"text": "（ 0 ` 孬 226 / 300 +", "words": [{"text": "226/300", "x": 1650, "y": 45, "w": 180, "h": 24}]},
-            {"text": "消 耗 ： 0 60", "words": []},
-            {"text": "退 出", "words": [{"text": "退 出", "x": 605, "y": 978, "w": 42, "h": 22}]},
-            {"text": "重 新 挑 战", "words": [{"text": "重 新 挑 战", "x": 931, "y": 978, "w": 88, "h": 22}]},
-            {"text": "领 取 奖 励", "words": [{"text": "领 取 奖 励", "x": 1264, "y": 978, "w": 87, "h": 22}]},
+        frame8 = make_readable_hand_frame(hand8)
+        ocr = [
+            {"text": "回合 2/12", "words": []},
+            {"text": "我方：0", "words": []},
+            {"text": "对方：800", "words": []},
+            {"text": "出牌(3)", "words": [{"text": "出牌", "x": 1192, "y": 681, "w": 70, "h": 24}]},
+            {"text": "弃牌(4)", "words": [{"text": "弃牌", "x": 657, "y": 681, "w": 70, "h": 24}]},
+            {"text": "8 / 8", "words": [{"text": "8/8", "x": 946, "y": 998, "w": 28, "h": 19}]},
+            {"text": "44 / 52", "words": [{"text": "44/52", "x": 1573, "y": 1012, "w": 51, "h": 20}]},
         ]
-        defeat_2btn = [
-            {"text": "竞 谶 败", "words": []},
-            {"text": "获 得 道 具", "words": []},
-            {"text": "（ 0 ` 孬 166 / 300 重", "words": [{"text": "166/300", "x": 1650, "y": 45, "w": 180, "h": 24}]},
-            {"text": "退 出", "words": [{"text": "退 出", "x": 685, "y": 978, "w": 41, "h": 22}]},
-            {"text": "重 新 挑 战", "words": [{"text": "重 新 挑 战", "x": 1170, "y": 978, "w": 88, "h": 22}]},
-        ]
-        for sc in (defeat_summary, defeat_3btn, defeat_2btn, [{"text": "Contention Failed", "words": []}]):
-            self.assertEqual(classify_screen_state(sc, self.locale_list), "failure")
+        sink_live = FakeInputSink()
+        bot_live = ScarletGambitAssistant(
+            RunnerConfig(opponent_id="alf", difficulty="I", verify_card_selection=False, mc_seed=42, save_unknown_cards=False),
+            ScriptedFrameSource([FrameObservation(frame_rgb=frame8, ocr_lines=ocr)]),
+            sink_live,
+            card_db=self.db,
+            rules=self.rules,
+            locales=self.locales,
+            logger=lambda _: None,
+        )
+        self.assertEqual(bot_live.step_once(), "in_game_discard")
+        self.assertTrue(any(a.kind == "move" and a.coords == (960, 620) for a in sink_live.actions))
 
-        # 2a. claim_rewards_mode='off' -> summary advances, 3-button NEVER clicks 领取奖励 (clicks center Rechallenge when retrying)
-        sink_off = FakeInputSink()
-        bot_off = ScarletGambitAssistant(
-            RunnerConfig(opponent_id="alf", difficulty="I", claim_rewards_mode="off", auto_continue=True, save_unknown_cards=False),
+        sink_dry = FakeInputSink()
+        bot_dry = ScarletGambitAssistant(
+            RunnerConfig(opponent_id="alf", difficulty="I", dry_run=True, mc_seed=42, save_unknown_cards=False),
+            ScriptedFrameSource([FrameObservation(frame_rgb=frame8, ocr_lines=ocr)]),
+            sink_dry,
+            card_db=self.db,
+            rules=self.rules,
+            locales=self.locales,
+            logger=lambda _: None,
+        )
+        self.assertEqual(bot_dry.step_once(), "in_game_discard")
+        self.assertEqual([a for a in sink_dry.actions if a.kind == "move"], [])
+
+    # ------------------------------------------------------------------
+    # Live Scaling, Ecstatic 7/8th Slots, OCR, Alf Auto-Detect & Nav (#18)
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _single_offer_shop_ocr(
+        title: str,
+        body: str,
+        price: int,
+        *,
+        clues: int = 30,
+        owned_str: str = "0/6",
+        extra_body: str = "",
+    ) -> list[dict]:
+        lines = [
+            {"text": "桌边服务", "words": []},
+            {"text": f"知情者 {owned_str}", "words": []},
+            {"text": str(clues), "words": [{"text": str(clues), "x": 380, "y": 55, "w": 30, "h": 24}]},
+            {"text": title, "words": [{"text": title, "x": 605, "y": 299, "w": 80, "h": 21}]},
+            {"text": body, "words": [{"text": body[:4], "x": 603, "y": 355, "w": 190, "h": 18}]},
+            {"text": f"{price} 购买", "words": [{"text": str(price), "x": 833, "y": 466, "w": 77, "h": 21}]},
+            {"text": "下一回合", "words": [{"text": "下一回合", "x": 1160, "y": 960, "w": 90, "h": 24}]},
+        ]
+        if extra_body:
+            lines.insert(5, {"text": extra_body, "words": [{"text": extra_body[:4], "x": 603, "y": 388, "w": 170, "h": 18}]})
+        return lines
+
+    @staticmethod
+    def _sold_shop_ocr(*, clues: int = 20, owned_str: str = "1/6") -> list[dict]:
+        return [
+            {"text": "桌边服务", "words": []},
+            {"text": f"知情者 {owned_str}", "words": []},
+            {"text": str(clues), "words": [{"text": str(clues), "x": 380, "y": 55, "w": 30, "h": 24}]},
+            {"text": "暂无道具", "words": [{"text": "暂无道具", "x": 620, "y": 360, "w": 110, "h": 26}]},
+            {"text": "下一回合", "words": [{"text": "下一回合", "x": 1160, "y": 960, "w": 90, "h": 24}]},
+        ]
+
+    @staticmethod
+    def _in_game_ocr(
+        round_num: int,
+        target: int,
+        *,
+        plays: int = 3,
+        discards: int = 4,
+        total_rounds: int = 12,
+    ) -> list[dict]:
+        return [
+            {"text": f"回合 {round_num}/{total_rounds}", "words": []},
+            {"text": "我方：0", "words": []},
+            {"text": f"对方：{target}", "words": []},
+            {"text": f"出牌({plays})", "words": [{"text": "出牌", "x": 1192, "y": 681, "w": 70, "h": 24}]},
+            {"text": f"弃牌({discards})", "words": [{"text": "弃牌", "x": 657, "y": 681, "w": 70, "h": 24}]},
+            {"text": "8 / 8", "words": [{"text": "8/8", "x": 946, "y": 998, "w": 28, "h": 19}]},
+            {"text": "44 / 52", "words": [{"text": "44/52", "x": 1573, "y": 1012, "w": 51, "h": 20}]},
+        ]
+
+    def test_live_betrayer_discard_scaling_face_ensemble_and_dry_run_guard(self) -> None:
+        """Live discard scales Betrayer (+5 chips per face card; all non-chaos with Ensemble); dry_run does not mutate."""
+        # Discard hand: 4 moons + 4 non-moon (3 faces K/Q/J + 2 -> discards 3 faces = +15 chips!)
+        disc_face_frame = make_readable_hand_frame([
+            ("A", "moon"), ("9", "moon"), ("7", "moon"), ("4", "moon"),
+            ("K", "rose"), ("Q", "feather"), ("J", "snowflake"), ("2", "rose"),
+        ])
+        # Discard hand with 0 regular faces (4 moons + 8/6/3/2 -> with Ensemble, 4 faces = +20 chips!)
+        disc_nonface_frame = make_readable_hand_frame([
+            ("A", "moon"), ("9", "moon"), ("7", "moon"), ("4", "moon"),
+            ("8", "rose"), ("6", "feather"), ("3", "snowflake"), ("2", "rose"),
+        ])
+        # Probe play hand: strictly Pair of Aces (no straight/flush; A+A = 22 + 30 base = 52 chips * 2 mult = 104 base)
+        pair_a_frame = make_readable_hand_frame([
+            ("A", "moon"), ("A", "rose"), ("9", "feather"), ("8", "snowflake"),
+            ("7", "moon"), ("4", "rose"), ("3", "feather"), ("2", "snowflake"),
+        ])
+
+        # 1. Live Betrayer discarding 3 regular face cards -> Pair of Aces rises from 104 to (52+15)*2 = 134.0!
+        telem1: list[dict] = []
+        bot1 = ScarletGambitAssistant(
+            RunnerConfig(opponent_id="alf", difficulty="I", auto_shop=True, verify_card_selection=False, mc_seed=42, save_unknown_cards=False),
             ScriptedFrameSource([
-                FrameObservation(frame_rgb=None, ocr_lines=defeat_summary),
-                FrameObservation(frame_rgb=None, ocr_lines=defeat_3btn),
+                FrameObservation(frame_rgb=None, ocr_lines=self._single_offer_shop_ocr("背叛者", "每次弃掉人物牌+5传闻", 5, clues=30, owned_str="0/6")),
+                FrameObservation(frame_rgb=None, ocr_lines=self._sold_shop_ocr(clues=25, owned_str="1/6")),
+                FrameObservation(frame_rgb=disc_face_frame, ocr_lines=self._in_game_ocr(2, 800, plays=3, discards=4)),
+                FrameObservation(frame_rgb=pair_a_frame, ocr_lines=self._in_game_ocr(3, 100, plays=3, discards=3)),
             ]),
-            sink_off,
+            FakeInputSink(),
             card_db=self.db,
             rules=self.rules,
             locales=self.locales,
+            on_telemetry=telem1.append,
             logger=lambda _: None,
         )
-        bot_off._in_active_run = True
-        self.assertEqual(bot_off.step_once(), "failure_summary_continue")
-        self.assertEqual(bot_off._stage_failures, 1)
-        self.assertEqual(bot_off.step_once(), "failure_retry")
-        self.assertEqual(bot_off._rewards_claimed_runs, 0)
-        # Click on 3-button page MUST be on middle Rechallenge (x ~ 975), strictly < 1187 (1307 - 120)!
-        retry_click = [a for a in sink_off.actions if a.kind == "click"][-1]
-        self.assertLess(retry_click.coords[0], 1150)
+        self.assertEqual(bot1.step_once(), "shop_buy")
+        self.assertEqual(bot1.step_once(), "shop_next_round")
+        self.assertEqual(bot1.step_once(), "in_game_discard")
+        self.assertEqual(bot1.step_once(), "in_game_play")
+        self.assertEqual(telem1[-1]["last_decision"]["expected_score"], 134.0)
 
-        # Even if OCR misses '重新挑战' text on 3-button page, fallback MUST be safe middle (960, 988), NEVER BTN_RETRY (1220)!
-        defeat_3btn_no_retry_ocr = [ln for ln in defeat_3btn if "挑 战" not in ln["text"]]
-        sink_fb = FakeInputSink()
-        bot_fb = ScarletGambitAssistant(
-            RunnerConfig(opponent_id="alf", difficulty="I", claim_rewards_mode="off", auto_continue=True, save_unknown_cards=False),
-            ScriptedFrameSource([FrameObservation(frame_rgb=None, ocr_lines=defeat_3btn_no_retry_ocr)]),
-            sink_fb,
+        # 2. Live Betrayer + Ensemble discarding 4 non-face cards -> Pair of Aces rises from 104 to (52+20)*2 = 144 (with Debut = 1008)!
+        telem2: list[dict] = []
+        bot2 = ScarletGambitAssistant(
+            RunnerConfig(opponent_id="alf", difficulty="I", auto_shop=True, verify_card_selection=False, mc_seed=42, save_unknown_cards=False),
+            ScriptedFrameSource([
+                FrameObservation(frame_rgb=None, ocr_lines=self._single_offer_shop_ocr("背叛者", "每次弃掉人物牌+5传闻", 5, clues=15, owned_str="0/6")),
+                FrameObservation(frame_rgb=None, ocr_lines=self._sold_shop_ocr(clues=2, owned_str="1/6")),
+                FrameObservation(frame_rgb=None, ocr_lines=self._single_offer_shop_ocr("首秀", "人物牌+6可信度", 5, clues=15, owned_str="1/6")),
+                FrameObservation(frame_rgb=None, ocr_lines=self._sold_shop_ocr(clues=2, owned_str="2/6")),
+                FrameObservation(frame_rgb=None, ocr_lines=self._single_offer_shop_ocr("群像", "所有传闻均视为人物传闻", 5, clues=15, owned_str="2/6", extra_body="狂热：知情者上限+1")),
+                FrameObservation(frame_rgb=None, ocr_lines=self._sold_shop_ocr(clues=2, owned_str="3/7")),
+                FrameObservation(frame_rgb=None, ocr_lines=self._sold_shop_ocr(clues=2, owned_str="3/7")),
+                FrameObservation(frame_rgb=disc_nonface_frame, ocr_lines=self._in_game_ocr(2, 4000, plays=3, discards=4)),
+                FrameObservation(frame_rgb=pair_a_frame, ocr_lines=self._in_game_ocr(3, 900, plays=3, discards=3)),
+            ]),
+            FakeInputSink(),
             card_db=self.db,
             rules=self.rules,
             locales=self.locales,
+            on_telemetry=telem2.append,
             logger=lambda _: None,
         )
-        self.assertEqual(bot_fb.step_once(), "failure_retry")
-        self.assertEqual(sink_fb.actions[-1].coords, (960, 988))
+        for expected_out in ("shop_buy", "shop_next_round", "shop_buy", "shop_next_round", "shop_buy", "shop_reorder", "shop_next_round", "in_game_discard", "in_game_play"):
+            self.assertEqual(bot2.step_once(), expected_out)
+        # Pair of Aces with Debut + Ensemble (2 face triggers * +6 = +12 mult -> 14 mult) + Betrayer (+20 chips -> 72 chips) = 72 * 14 = 1008.0!
+        self.assertEqual(telem2[-1]["last_decision"]["expected_score"], 1008.0)
 
-        # 2b. claim_rewards_mode='count' (limit=1, ft=226, cost=60): claims on 3-button defeat, then stops cleanly on 2-button!
-        sink_cnt = FakeInputSink()
-        bot_cnt = ScarletGambitAssistant(
-            RunnerConfig(
-                opponent_id="alf",
-                difficulty="I",
-                claim_rewards_mode="count",
-                claim_rewards_limit=1,
-                auto_progress=False,
-                auto_continue=False,
-                save_unknown_cards=False,
+        # 3. dry_run=True: buying passively observed Betrayer then recommending discard MUST NOT mutate Betrayer!
+        telem3: list[dict] = []
+        bot3 = ScarletGambitAssistant(
+            RunnerConfig(opponent_id="alf", difficulty="I", dry_run=True, auto_shop=True, mc_seed=42, save_unknown_cards=False),
+            ScriptedFrameSource([
+                FrameObservation(frame_rgb=None, ocr_lines=self._single_offer_shop_ocr("背叛者", "每次弃掉人物牌+5传闻", 5, clues=30, owned_str="0/6")),
+                FrameObservation(frame_rgb=None, ocr_lines=self._sold_shop_ocr(clues=25, owned_str="1/6")),
+                FrameObservation(frame_rgb=disc_face_frame, ocr_lines=self._in_game_ocr(2, 800, plays=3, discards=4)),
+                FrameObservation(frame_rgb=pair_a_frame, ocr_lines=self._in_game_ocr(3, 100, plays=3, discards=4)),
+            ]),
+            FakeInputSink(),
+            card_db=self.db,
+            rules=self.rules,
+            locales=self.locales,
+            on_telemetry=telem3.append,
+            logger=lambda _: None,
+        )
+        self.assertEqual(bot3.step_once(), "shop_buy")
+        self.assertEqual(bot3.step_once(), "shop_next_round")
+        self.assertEqual(bot3.step_once(), "in_game_discard")
+        self.assertEqual(bot3.step_once(), "in_game_play")
+        # Unmutated Pair of Aces = 52 * 2 = 104.0 (NOT 134.0!)
+        self.assertEqual(telem3[-1]["last_decision"]["expected_score"], 104.0)
+
+    def test_live_asceticism_scaling_victory_finale_below3_and_dry_run(self) -> None:
+        """Asceticism scales +0.3x ONCE per round on victory or finale_choice when discards>=3; never when <3 or dry_run."""
+        pair_a_frame = make_readable_hand_frame([
+            ("A", "moon"), ("A", "rose"), ("9", "feather"), ("8", "snowflake"),
+            ("7", "moon"), ("4", "rose"), ("3", "feather"), ("2", "snowflake"),
+        ])
+        vic_ocr = [{"text": "竞秘成功", "words": []}, {"text": "获得秘密线索 7", "words": []}]
+        fin_ocr = [
+            {"text": "竞秘成功", "words": []},
+            {"text": "结算", "words": [{"text": "结算", "x": 690, "y": 970, "w": 70, "h": 24}]},
+            {"text": "绯红终局", "words": [{"text": "绯红终局", "x": 1200, "y": 970, "w": 90, "h": 24}]},
+        ]
+
+        def run_case(*, discards_left: int, end_ocr: list[dict], dry_run: bool = False) -> float:
+            telem: list[dict] = []
+            bot = ScarletGambitAssistant(
+                RunnerConfig(opponent_id="alf", difficulty="I", dry_run=dry_run, auto_shop=True, verify_card_selection=False, save_unknown_cards=False),
+                ScriptedFrameSource([
+                    FrameObservation(frame_rgb=None, ocr_lines=self._single_offer_shop_ocr("苦修", "回合结束剩余弃牌>=3则倍率+0.3", 7, clues=30, owned_str="0/6")),
+                    FrameObservation(frame_rgb=None, ocr_lines=self._sold_shop_ocr(clues=23, owned_str="1/6")),
+                    FrameObservation(frame_rgb=pair_a_frame, ocr_lines=self._in_game_ocr(2, 100, plays=3, discards=discards_left)),
+                    FrameObservation(frame_rgb=None, ocr_lines=end_ocr),
+                    FrameObservation(frame_rgb=None, ocr_lines=end_ocr),  # Polled twice in same round!
+                    FrameObservation(frame_rgb=pair_a_frame, ocr_lines=self._in_game_ocr(3, 100, plays=3, discards=4)),
+                ]),
+                FakeInputSink(),
+                card_db=self.db,
+                rules=self.rules,
+                locales=self.locales,
+                on_telemetry=telem.append,
+                logger=lambda _: None,
+            )
+            for _ in range(6):
+                bot.step_once()
+            return float(telem[-1]["last_decision"]["expected_score"])
+
+        # Base Pair of Aces = 52 * 2 = 104.0; after 1x Asceticism (+0.3x) = round(52 * 2 * 1.3) = 135.0
+        self.assertEqual(run_case(discards_left=4, end_ocr=vic_ocr, dry_run=False), 135.0)
+        self.assertEqual(run_case(discards_left=3, end_ocr=fin_ocr, dry_run=False), 135.0)
+        self.assertEqual(run_case(discards_left=2, end_ocr=vic_ocr, dry_run=False), 104.0)
+        self.assertEqual(run_case(discards_left=4, end_ocr=vic_ocr, dry_run=True), 104.0)
+
+    def test_live_bijection_crown_play_scaling_persists_across_plays(self) -> None:
+        """Playing Two Pair with Bijection Crown persists +5 mult across subsequent plays in live mode."""
+        two_pair_frame = make_readable_hand_frame([
+            ("A", "moon"), ("A", "rose"), ("K", "snowflake"), ("K", "feather"),
+            ("9", "moon"), ("7", "rose"), ("5", "snowflake"), ("2", "feather"),
+        ])
+        telem: list[dict] = []
+        bot = ScarletGambitAssistant(
+            RunnerConfig(opponent_id="alf", difficulty="I", auto_shop=True, verify_card_selection=False, save_unknown_cards=False),
+            ScriptedFrameSource([
+                FrameObservation(frame_rgb=None, ocr_lines=self._single_offer_shop_ocr("双射之冠", "打出两对时可信度+5", 6, clues=30, owned_str="0/6")),
+                FrameObservation(frame_rgb=None, ocr_lines=self._sold_shop_ocr(clues=24, owned_str="1/6")),
+                FrameObservation(frame_rgb=two_pair_frame, ocr_lines=self._in_game_ocr(2, 550, plays=3, discards=4)),
+                FrameObservation(frame_rgb=two_pair_frame, ocr_lines=self._in_game_ocr(3, 950, plays=3, discards=4)),
+            ]),
+            FakeInputSink(),
+            card_db=self.db,
+            rules=self.rules,
+            locales=self.locales,
+            on_telemetry=telem.append,
+            logger=lambda _: None,
+        )
+        self.assertEqual(bot.step_once(), "shop_buy")
+        self.assertEqual(bot.step_once(), "shop_next_round")
+        self.assertEqual(bot.step_once(), "in_game_play")
+        # Play 1: Two Pair A+A+K+K = (40+42) * (2 + 5) = 82 * 7 = 574.0
+        self.assertEqual(telem[-1]["last_decision"]["expected_score"], 574.0)
+        self.assertEqual(bot.step_once(), "in_game_play")
+        # Play 2: persisted +5 mult + another +5 trigger = 82 * (2 + 5 + 5) = 984.0!
+        self.assertEqual(telem[-1]["last_decision"]["expected_score"], 984.0)
+
+    def test_live_ecstatic_commits_7th_and_8th_informant_slots_in_shop(self) -> None:
+        """Live shop buys 6 regular informants plus 2 Ecstatic (+1 slot) informants, reaching 7 and 8 owned slots."""
+        # Ordered strictly in ascending optimal tier (T0 -> T1 -> T3) so no reorder interrupts the 8-buy sequence
+        buys = [
+            ("背叛者", "每次弃掉人物牌+5传闻", 5, ""),
+            ("辐射", "所有打出的牌均计分", 3, ""),
+            ("首秀", "人物牌+6可信度", 5, ""),
+            ("双子之冠", "对子+8可信度", 3, ""),
+            ("双射之冠", "两对+5可信度", 5, ""),
+            ("穷途之冠", "剩余弃牌>=2时可信度+15", 5, ""),
+            ("最后一战", "每回合的最后一次出牌 ×3可信度", 11, "狂热：知情者上限+1"),
+            ("苦修", "回合结束剩余弃牌>=3则倍率+0.3", 13, "狂热：知情者上限+1"),
+        ]
+        obs_seq: list[FrameObservation] = [
+            # Advance to Round 11/12 so final-round shop has interest_floor == 0 and high target
+            FrameObservation(
+                frame_rgb=None,
+                ocr_lines=[{"text": "回合开始", "words": []}, {"text": "回合 11/12", "words": []}, {"text": "对方：12000", "words": []}],
             ),
-            ScriptedFrameSource([
-                FrameObservation(frame_rgb=None, ocr_lines=defeat_3btn),
-                FrameObservation(frame_rgb=None, ocr_lines=defeat_2btn),
-            ]),
-            sink_cnt,
-            card_db=self.db,
-            rules=self.rules,
-            locales=self.locales,
-            logger=lambda _: None,
-        )
-        bot_cnt._in_active_run = True
-        self.assertEqual(bot_cnt.step_once(), "failure_rewards_claim")
-        self.assertEqual(bot_cnt._rewards_claimed_runs, 1)
-        self.assertEqual(bot_cnt._stage_failures, 1)  # Failure count NOT reset!
-        self.assertFalse(bot_cnt._saw_clear_victory)  # NEVER marked as victory!
-        self.assertEqual(bot_cnt.step_once(), "stopped_rewards_done")
-        # Must NOT have clicked Exit (would bounce back to 01 Red Rose!)
-        self.assertEqual([a.reason for a in sink_cnt.actions if a.kind == "click"], ["failure_rewards_claim"])
-
-        # 2c. claim_rewards_mode='drain' with ft=25 < cost=60 on defeat 3-button -> adjusts [-] instead of blind claim!
-        defeat_low_ft = [
-            {"text": "25 / 300 +", "words": [{"text": "25/300", "x": 1650, "y": 45, "w": 180, "h": 24}]}
-            if "226" in ln["text"]
-            else ln
-            for ln in defeat_3btn
         ]
-        sink_adj = FakeInputSink()
-        bot_adj = ScarletGambitAssistant(
-            RunnerConfig(opponent_id="alf", difficulty="I", claim_rewards_mode="drain", save_unknown_cards=False),
-            ScriptedFrameSource([FrameObservation(frame_rgb=None, ocr_lines=defeat_low_ft)]),
-            sink_adj,
+        cap = 6
+        for idx, (title, body, price, extra) in enumerate(buys):
+            obs_seq.append(
+                FrameObservation(
+                    frame_rgb=None,
+                    ocr_lines=self._single_offer_shop_ocr(title, body, price, clues=price + 2, owned_str=f"{idx}/{cap}", extra_body=extra),
+                )
+            )
+            if "狂热" in extra:
+                cap += 1
+            obs_seq.append(
+                FrameObservation(
+                    frame_rgb=None,
+                    ocr_lines=self._sold_shop_ocr(clues=2, owned_str=f"{idx + 1}/{cap}"),
+                )
+            )
+        telem: list[dict] = []
+        bot = ScarletGambitAssistant(
+            RunnerConfig(opponent_id="alf", difficulty="I", auto_shop=True, save_unknown_cards=False),
+            ScriptedFrameSource(obs_seq),
+            FakeInputSink(),
             card_db=self.db,
             rules=self.rules,
             locales=self.locales,
+            on_telemetry=telem.append,
             logger=lambda _: None,
         )
-        self.assertEqual(bot_adj.step_once(), "failure_rewards_adjust_minus")
-        self.assertEqual(bot_adj._rewards_claimed_runs, 0)
+        self.assertEqual(bot.step_once(), "banner_continue")
+        for i in range(len(buys)):
+            # Allow an optional shop_reorder if tier ordering shifts, then buy and exit
+            out = bot.step_once()
+            if out == "shop_reorder":
+                out = bot.step_once()
+            self.assertEqual(out, "shop_buy", f"expected buy on card #{i + 1}")
+            self.assertEqual(bot.step_once(), "shop_next_round")
+        self.assertEqual(len(telem[-1]["informants"]), 8)
+        self.assertEqual(telem[-1]["informants"][6]["card_id"], "inf_last_stand")
+        self.assertEqual(telem[-1]["informants"][6]["edition"], "ecstatic")
+        self.assertEqual(telem[-1]["informants"][7]["card_id"], "inf_asceticism")
+        self.assertEqual(telem[-1]["informants"][7]["edition"], "ecstatic")
 
-        # 3. opponent_select auto-switch: on 01 Red Rose (8/8) while targeting 02 Alf -> clicks 02 card, NEVER launches Red Rose!
-        opp_red_rose_405 = [
-            {"text": "红 藤 秘 弈", "words": []},
-            {"text": "开 局 时 ， 額 外 获 得 10 则 秘 密 线", "words": [{"text": "开", "x": 244, "y": 433, "w": 267, "h": 21}]},
-            {"text": "红 藤 漫 游 16", "words": []},
-            {"text": "挑 战", "words": [{"text": "挑 战", "x": 1645, "y": 931, "w": 70, "h": 34}]},
-            {"text": "已 通 关 8 / 8", "words": [{"text": "已通关", "x": 1635, "y": 981, "w": 96, "h": 21}]},
+    def test_shop_ocr_ecstatic_dropped_keyword_english_fallbacks_and_zh_names(self) -> None:
+        """Shop OCR parses Ecstatic with dropped '狂热' keyword, EN Ecstatic/Cannot-be-sold fallbacks, and filled ZH names."""
+        shop_mixed = [
+            {"text": "桌边服务", "words": []},
+            # Slot 0: dropped '狂热' keyword ('：知情者上限+1') AND dropped '宿命' ('：无氵去卖出或港毁')
+            {"text": "群像", "words": [{"text": "群像", "x": 605, "y": 299, "w": 41, "h": 21}]},
+            {"text": "所有传闻均视为人物传回", "words": [{"text": "所有", "x": 603, "y": 331, "w": 192, "h": 18}]},
+            {"text": "：知情者上限+1", "words": [{"text": "知情者", "x": 604, "y": 368, "w": 130, "h": 15}]},
+            {"text": "：无氵去卖出或港毁", "words": [{"text": "无", "x": 638, "y": 394, "w": 126, "h": 15}]},
+            {"text": "10 购买", "words": [{"text": "10", "x": 833, "y": 466, "w": 77, "h": 21}]},
+            # Slot 1: English client fallback (+1 Informant slot + Cannot be sold)
+            {"text": "Picky", "words": [{"text": "Picky", "x": 1145, "y": 299, "w": 55, "h": 21}]},
+            {"text": "+1 Discard", "words": [{"text": "+1", "x": 1143, "y": 331, "w": 90, "h": 17}]},
+            {"text": "+1 Informant slot", "words": [{"text": "+1", "x": 1143, "y": 368, "w": 140, "h": 16}]},
+            {"text": "Cannot be sold", "words": [{"text": "Cannot", "x": 1143, "y": 394, "w": 120, "h": 16}]},
+            {"text": "9 Buy", "words": [{"text": "9", "x": 1350, "y": 465, "w": 80, "h": 23}]},
         ]
-        sink_sw = FakeInputSink()
-        bot_sw = ScarletGambitAssistant(
-            RunnerConfig(opponent_id="alf", difficulty="I", auto_progress=True, save_unknown_cards=False),
-            ScriptedFrameSource([FrameObservation(frame_rgb=None, ocr_lines=opp_red_rose_405)] * 6),
-            sink_sw,
-            card_db=self.db,
-            rules=self.rules,
-            locales=self.locales,
-            logger=lambda _: None,
-        )
-        for _ in range(5):
-            self.assertEqual(bot_sw.step_once(), "opponent_select_switch")
-        # 6th attempt fails closed instead of launching wrong opponent!
-        self.assertEqual(bot_sw.step_once(), "opponent_select_mismatch")
-        click_reasons = [a.reason for a in sink_sw.actions if a.kind == "click"]
-        self.assertEqual(click_reasons, ["opponent_select_switch_alf"] * 5)
-        self.assertNotIn("opponent_challenge", click_reasons)
+        offs = parse_shop_offers(shop_mixed, self.db, self.locale_list)
+        self.assertEqual((offs[0].card_id, offs[0].edition, offs[0].fated, offs[0].price), ("inf_ensemble", "ecstatic", True, 10))
+        self.assertEqual((offs[1].card_id, offs[1].edition, offs[1].fated, offs[1].price), ("inf_picky", "ecstatic", True, 9))
 
-    def test_batch1_fix3_fix4_fix5_autodetect_scaling_shop_wait_and_ecstatic_ocr(self) -> None:
-        """Fix 3/4/5: Alf auto-detect & tier VI mapping, live scaling mutations, shop clues wait, R1 guard, shop OCR fallbacks."""
+        for zh_name, expected_id in (
+            ("镜中之冠", "inf_mirror_crown"),
+            ("交易", "inf_the_deal"),
+            ("初衷之冠", "inf_steadfast_crown"),
+            ("跳跃", "inf_leap"),
+            ("全成就者", "inf_completionist"),
+        ):
+            with self.subTest(zh=zh_name):
+                cdef = self.db.lookup(zh_name)
+                self.assertIsNotNone(cdef)
+                assert cdef is not None
+                self.assertEqual(cdef.id, expected_id)
+
+    def test_alf_stage_vision_level_select_and_round_banner_auto_detect(self) -> None:
+        """inspect_level_select_stages returns ['I','II','III'] for Alf; level_select & round_banner auto-detect Alf."""
         import numpy as np
-        from scarlet_gambit.engine.models import OwnedInformant
-        from scarlet_gambit.vision.cards_vision import CardVisionResult, HandVisionReader
-        from scarlet_gambit.vision.coordinates import get_informant_slot_center
+        from scarlet_gambit.vision.stage_vision import inspect_level_select_stages
 
-        # 1. Fix 3: Alf name, thresholds[10]==12000, auto-detect from level_select (t=0.5s) and round_banner (t=12s)
-        self.assertEqual(self.rules["opponents"]["alf"]["name"]["zh"], "阿芙")
-        self.assertEqual(self.rules["difficulties"]["VI"]["thresholds"][10], 12000)
+        blank = np.full((1080, 1920, 3), 24, dtype=np.uint8)
+        stages = inspect_level_select_stages(blank, opponent_id="alf")
+        self.assertEqual([s.difficulty for s in stages], ["I", "II", "III"])
 
-        lvl_alf_05s = [
+        # level_select (t=0.5s): starts as red_rose/II -> auto-syncs to alf/I (12 rounds) in telemetry
+        lvl_alf = [
             {"text": "关 卡 选 择", "words": []},
             {"text": "丝 绒 耳 室", "words": []},
             {"text": "难 度 丨", "words": []},
@@ -1874,162 +2965,195 @@ class TestRunnerVisionDataSeam(unittest.TestCase):
             {"text": "每 回 合 出 牌 次 数 ． 1", "words": []},
             {"text": "开 始 竞 秘", "words": [{"text": "开 始 竞 秘", "x": 1624, "y": 978, "w": 87, "h": 22}]},
         ]
-        self.assertTrue(ScarletGambitAssistant._is_difficulty_selected(lvl_alf_05s, "I", "alf"))
-        bot_det = ScarletGambitAssistant(
+        telem_ls: list[dict] = []
+        bot_ls = ScarletGambitAssistant(
             RunnerConfig(opponent_id="red_rose", difficulty="II", save_unknown_cards=False),
-            ScriptedFrameSource([FrameObservation(frame_rgb=None, ocr_lines=lvl_alf_05s)]),
+            ScriptedFrameSource([FrameObservation(frame_rgb=None, ocr_lines=lvl_alf)]),
             FakeInputSink(),
             card_db=self.db,
             rules=self.rules,
             locales=self.locales,
+            on_telemetry=telem_ls.append,
             logger=lambda _: None,
         )
-        self.assertEqual(bot_det.step_once(), "idle_level_select")
-        self.assertEqual(bot_det.opponent.id, "alf")
-        self.assertEqual(bot_det.opponent.plays_per_round, 3)
-        self.assertEqual(bot_det.opponent.informant_slots, 6)
-        self.assertEqual(bot_det._effective_difficulty_tier(), "VI")
-        self.assertEqual(bot_det.total_rounds, 12)
-        self.assertEqual(bot_det._estimate_next_threshold(11), 12000)
+        self.assertEqual(bot_ls.step_once(), "idle_level_select")
+        self.assertEqual(telem_ls[-1]["opponent_id"], "alf")
+        self.assertEqual(telem_ls[-1]["difficulty"], "I")
+        self.assertEqual(telem_ls[-1]["total_rounds"], 12)
 
-        # 2. Fix 4: Live scaling mutations (play mutates Bijection Crown, round clear mutates Asceticism once)
-        clean_8 = {"layout": "clean", "top": 804, "bottom": 977, "left": 526, "right": 1412, "width": 887, "height": 174, "estimated_count": 8}
-
-        class PairStubHR(HandVisionReader):
-            def detect_hand_geometry(self, rgb_any: np.ndarray):
-                return dict(clean_8)
-
-            def read_hand(self, rgb_any: np.ndarray, expected_count: int | None = None):
-                ranks = ["A", "A", "K", "K", "9", "7", "5", "2"]
-                suits = ["moon", "rose", "snowflake", "feather", "moon", "rose", "snowflake", "feather"]
-                cards = [CardVisionResult(i, ranks[i], suits[i], 580 + i * 110, 890, 5.0, 40.0, 90) for i in range(8)]
-                return cards, {"layout": "clean", "card_count": 8, "geom": dict(clean_8)}
-
-        ig_lines = [
-            {"text": "回合 2/12", "words": []},
-            {"text": "我方：0", "words": []},
-            {"text": "对方：100", "words": []},
-            {"text": "出牌(3)", "words": [{"text": "出牌", "x": 1192, "y": 681, "w": 70, "h": 24}]},
-            {"text": "弃牌(4)", "words": [{"text": "弃牌", "x": 657, "y": 681, "w": 70, "h": 24}]},
-            {"text": "8 / 8", "words": [{"text": "8/8", "x": 946, "y": 998, "w": 28, "h": 19}]},
-            {"text": "44 / 52", "words": [{"text": "44/52", "x": 1573, "y": 1012, "w": 51, "h": 20}]},
+        # round_banner (t=12s): starts as red_rose/II -> auto-syncs to alf (12 rounds) in telemetry
+        banner_alf = [
+            {"text": "回合开始", "words": []},
+            {"text": "丝绒耳室", "words": []},
+            {"text": "阿芙", "words": []},
+            {"text": "回合 1/12", "words": []},
+            {"text": "对方：150", "words": []},
         ]
-        vic_lines = [{"text": "竞秘成功", "words": []}, {"text": "获得秘密线索 7", "words": []}]
-        bot_scale = ScarletGambitAssistant(
-            RunnerConfig(opponent_id="alf", difficulty="I", verify_card_selection=False, save_unknown_cards=False),
+        telem_rb: list[dict] = []
+        bot_rb = ScarletGambitAssistant(
+            RunnerConfig(opponent_id="red_rose", difficulty="II", save_unknown_cards=False),
+            ScriptedFrameSource([FrameObservation(frame_rgb=None, ocr_lines=banner_alf)]),
+            FakeInputSink(),
+            card_db=self.db,
+            rules=self.rules,
+            locales=self.locales,
+            on_telemetry=telem_rb.append,
+            logger=lambda _: None,
+        )
+        self.assertEqual(bot_rb.step_once(), "banner_continue")
+        self.assertEqual(telem_rb[-1]["opponent_id"], "alf")
+        self.assertEqual(telem_rb[-1]["total_rounds"], 12)
+
+    def test_corroborated_r1_reset_positive_target_150_and_negative_target_none_or_12000(self) -> None:
+        """round_banner '1/12' preserves informants when target is None or 12000, and resets ONLY when target <= 300."""
+        telem: list[dict] = []
+        bot = ScarletGambitAssistant(
+            RunnerConfig(opponent_id="alf", difficulty="I", auto_shop=True, save_unknown_cards=False),
             ScriptedFrameSource([
-                FrameObservation(frame_rgb=np.zeros((1080, 1920, 3), dtype=np.uint8), ocr_lines=ig_lines),
-                FrameObservation(frame_rgb=None, ocr_lines=vic_lines),
-                FrameObservation(frame_rgb=None, ocr_lines=vic_lines),  # Polled twice in same round -> Asceticism increments ONCE!
+                # Buy inf_debut in shop
+                FrameObservation(frame_rgb=None, ocr_lines=self._single_offer_shop_ocr("首秀", "人物牌+6可信度", 5, clues=30, owned_str="0/6")),
+                FrameObservation(frame_rgb=None, ocr_lines=self._sold_shop_ocr(clues=25, owned_str="1/6")),
+                # Advance to Round 11
+                FrameObservation(frame_rgb=None, ocr_lines=[{"text": "回合开始", "words": []}, {"text": "回合 11/12", "words": []}, {"text": "对方：12000", "words": []}]),
+                # Glitched OCR '1/12' with target=None -> MUST preserve informants!
+                FrameObservation(frame_rgb=None, ocr_lines=[{"text": "回合开始", "words": []}, {"text": "回合 1/12", "words": []}]),
+                # Glitched OCR '1/12' with target=12000 -> MUST preserve informants!
+                FrameObservation(frame_rgb=None, ocr_lines=[{"text": "回合开始", "words": []}, {"text": "回合 1/12", "words": []}, {"text": "对方：12000", "words": []}]),
+                # Real new run R1 '1/12' with target=150 (<= 300) -> resets run cleanly!
+                FrameObservation(frame_rgb=None, ocr_lines=[{"text": "回合开始", "words": []}, {"text": "回合 1/12", "words": []}, {"text": "对方：150", "words": []}]),
             ]),
             FakeInputSink(),
             card_db=self.db,
             rules=self.rules,
             locales=self.locales,
-            hand_reader=PairStubHR(),
+            on_telemetry=telem.append,
             logger=lambda _: None,
         )
-        bot_scale.informants = [
-            OwnedInformant("inf_bijection_crown", scaled_mult=0.0),
-            OwnedInformant("inf_asceticism", scaled_mul_mult=1.0),
+        self.assertEqual(bot.step_once(), "shop_buy")
+        self.assertEqual(bot.step_once(), "shop_next_round")
+        self.assertEqual(bot.step_once(), "banner_continue")
+        self.assertEqual(len(telem[-1]["informants"]), 1)
+        self.assertEqual(telem[-1]["round_num"], 11)
+
+        # Negative 1: target=None
+        self.assertEqual(bot.step_once(), "banner_continue")
+        self.assertEqual(len(telem[-1]["informants"]), 1)
+        self.assertEqual(telem[-1]["round_num"], 11)
+
+        # Negative 2: target=12000 (> 300)
+        self.assertEqual(bot.step_once(), "banner_continue")
+        self.assertEqual(len(telem[-1]["informants"]), 1)
+        self.assertEqual(telem[-1]["round_num"], 11)
+
+        # Positive: target=150 (<= 300)
+        self.assertEqual(bot.step_once(), "banner_continue")
+        self.assertEqual(len(telem[-1]["informants"]), 0)
+        self.assertEqual(telem[-1]["round_num"], 1)
+
+    def test_opponent_select_direct_ocr_hit_page_nav_tick2_and_mismatch_cap(self) -> None:
+        """opponent_select clicks direct OCR hit, paginates NEXT/PREV, challenges on tick 2, and caps at 5 retries."""
+        rr_left = [
+            {"text": "红 藤 秘 弈", "words": []},
+            {"text": "开 局 时 ， 額 外 获 得 10 则 秘 密 线", "words": [{"text": "开", "x": 244, "y": 433, "w": 267, "h": 21}]},
+            {"text": "红 藤 漫 游 16", "words": []},
+            {"text": "挑 战", "words": [{"text": "挑 战", "x": 1645, "y": 931, "w": 70, "h": 34}]},
+            {"text": "已 通 关 8 / 8", "words": [{"text": "已通关", "x": 1635, "y": 981, "w": 96, "h": 21}]},
         ]
-        self.assertEqual(bot_scale.step_once(), "in_game_play")
-        self.assertEqual(bot_scale.informants[0].scaled_mult, 5.0)
-        self.assertEqual(bot_scale.step_once(), "victory_continue")
-        self.assertAlmostEqual(bot_scale.informants[1].scaled_mul_mult, 1.3, places=4)
-        self.assertEqual(bot_scale.step_once(), "victory_continue")
-        self.assertAlmostEqual(bot_scale.informants[1].scaled_mul_mult, 1.3, places=4)  # Once-per-round guard!
-
-        # 3. Fix 4: Shop -4/-8 red delta animation wait (3 ticks before safe exit) & 8-slot informant geometry
-        shop_no_clues = [
-            {"text": "桌边服务", "words": []},
-            {"text": "知情者 6/7", "words": []},
-            {"text": "下一回合", "words": [{"text": "下一回合", "x": 1160, "y": 960, "w": 90, "h": 24}]},
+        alf_left = [
+            {"text": "红 藤 秘 弈", "words": []},
+            {"text": "可 收 买 知 情 者 的 数 量 上 限 + 1", "words": [{"text": "可", "x": 244, "y": 433, "w": 267, "h": 21}]},
+            {"text": "红 藤 漫 游 16", "words": []},
+            {"text": "挑 战", "words": [{"text": "挑 战", "x": 1645, "y": 931, "w": 70, "h": 34}]},
+            {"text": "已 通 关 0 / 3", "words": [{"text": "已通关", "x": 1635, "y": 981, "w": 96, "h": 21}]},
         ]
-        sink_sw = FakeInputSink()
-        bot_sw = ScarletGambitAssistant(
-            RunnerConfig(auto_shop=True, save_unknown_cards=False),
-            ScriptedFrameSource([FrameObservation(frame_rgb=None, ocr_lines=shop_no_clues)] * 4),
-            sink_sw,
-            card_db=self.db,
-            rules=self.rules,
-            locales=self.locales,
-            logger=lambda _: None,
-        )
-        bot_sw.clue_ledger.on_leave_shop()  # Force clues=None
-        self.assertEqual(bot_sw.step_once(), "shop_waiting_clues")
-        self.assertEqual(bot_sw._hud_informants_max, 7)
-        self.assertEqual(bot_sw.step_once(), "shop_waiting_clues")
-        self.assertEqual(bot_sw.step_once(), "shop_waiting_clues")
-        self.assertEqual(len(sink_sw.physical_clicks), 0)
-        self.assertEqual(bot_sw.step_once(), "shop_next_round")  # Safe exit on 4th tick
+        argos_left = [
+            {"text": "红 藤 秘 弈", "words": []},
+            {"text": "阿 戈 斯", "words": [{"text": "阿戈斯", "x": 244, "y": 320, "w": 110, "h": 28}]},
+            {"text": "红 藤 漫 游 16", "words": []},
+            {"text": "挑 战", "words": [{"text": "挑 战", "x": 1645, "y": 931, "w": 70, "h": 34}]},
+            {"text": "已 通 关 0 / 3", "words": [{"text": "已通关", "x": 1635, "y": 981, "w": 96, "h": 21}]},
+        ]
 
-        # Dynamic 6-slot shop centers match live measurement (278..548, 54px pitch) and extend to 8 slots
-        self.assertEqual(get_informant_slot_center(0, 6), (340, 278))
-        self.assertEqual(get_informant_slot_center(5, 6), (340, 548))
-        self.assertIsNotNone(get_informant_slot_center(7, 8))
-
-        # 4. Fix 4: round_banner '回合 1/12' WITHOUT explicit target <= 300 MUST NOT reset mid-run state!
-        bot_r1 = ScarletGambitAssistant(
-            RunnerConfig(save_unknown_cards=False),
+        # 1. Direct OCR hit on right card ('02 阿芙' at x=1471)
+        sink_hit = FakeInputSink()
+        bot_hit = ScarletGambitAssistant(
+            RunnerConfig(opponent_id="alf", difficulty="I", auto_continue=True, save_unknown_cards=False),
             ScriptedFrameSource([
                 FrameObservation(
                     frame_rgb=None,
-                    ocr_lines=[{"text": "回合开始", "words": []}, {"text": "回合 1/12", "words": []}],
+                    ocr_lines=rr_left + [{"text": "02 阿芙", "words": [{"text": "02", "x": 1441, "y": 440, "w": 60, "h": 24}]}],
                 )
             ]),
-            FakeInputSink(),
+            sink_hit,
             card_db=self.db,
             rules=self.rules,
             locales=self.locales,
             logger=lambda _: None,
         )
-        bot_r1.current_round = 11
-        bot_r1.informants = [OwnedInformant("inf_debut"), OwnedInformant("inf_ensemble")]
-        bot_r1.hand_levels["one_pair"] = 5
-        self.assertEqual(bot_r1.step_once(), "banner_continue")
-        self.assertEqual(len(bot_r1.informants), 2)
-        self.assertEqual(bot_r1.hand_levels["one_pair"], 5)
+        self.assertEqual(bot_hit.step_once(), "opponent_select_switch")
+        self.assertEqual(sink_hit.actions[0].coords, (1471, 460))
 
-        # 5. Fix 5: Shop OCR fallback for Ecstatic + dropped-keyword Fated ('无氵去卖出或港毁') & new cards!
-        shop_256_lines = [
-            {"text": "桌边服务", "words": []},
-            {"text": "群像", "words": [{"text": "群像", "x": 605, "y": 299, "w": 41, "h": 21}]},
-            {"text": "稀有", "words": [{"text": "稀有", "x": 849, "y": 301, "w": 30, "h": 16}]},
-            {"text": "所有传闻均视为人物传回", "words": [{"text": "所有", "x": 603, "y": 331, "w": 192, "h": 18}]},
-            {"text": "狂热：知情者上限+1", "words": [{"text": "狂热", "x": 604, "y": 368, "w": 146, "h": 15}]},
-            {"text": "：无氵去卖出或港毁", "words": [{"text": "无", "x": 638, "y": 394, "w": 126, "h": 15}]},
-            {"text": "10 》 购 头", "words": [{"text": "10", "x": 833, "y": 466, "w": 77, "h": 21}]},
-            {"text": "挑剔", "words": [{"text": "挑剔", "x": 1145, "y": 299, "w": 40, "h": 21}]},
-            {"text": "普通", "words": [{"text": "普通", "x": 1389, "y": 301, "w": 30, "h": 16}]},
-            {"text": "弃牌次数+1", "words": [{"text": "弃牌", "x": 1143, "y": 331, "w": 88, "h": 17}]},
-            {"text": "， 4 《 购 头", "words": [{"text": "4", "x": 1350, "y": 465, "w": 100, "h": 23}]},
-            {"text": "矫饰", "words": [{"text": "矫饰", "x": 1145, "y": 521, "w": 41, "h": 21}]},
-            {"text": "为1张选定传闻添加狡猾效果（狡猾：+10可信度）", "words": [{"text": "为", "x": 1144, "y": 553, "w": 213, "h": 16}]},
-            {"text": "6 购买", "words": [{"text": "6", "x": 1370, "y": 690, "w": 80, "h": 18}]},
-        ]
-        offs = parse_shop_offers(shop_256_lines, self.db, self.locale_list)
-        self.assertEqual(offs[0].card_id, "inf_ensemble")
-        self.assertEqual(offs[0].edition, "ecstatic")
-        self.assertTrue(offs[0].fated)
-        self.assertEqual(offs[0].price, 10)
-        self.assertEqual(offs[1].card_id, "inf_picky")
-        self.assertEqual(offs[1].price, 4)
-        self.assertEqual(offs[3].card_id, "seal_pretense")
-        self.assertIsNone(offs[3].edition)  # Seal must NOT get false 'cunning' edition!
+        # 2. PAGE_NEXT (01 Red Rose -> 05 Argos, delta=4 > 3 -> clicks (1853, 531))
+        sink_next = FakeInputSink()
+        bot_next = ScarletGambitAssistant(
+            RunnerConfig(opponent_id="argos", difficulty="I", auto_continue=True, save_unknown_cards=False),
+            ScriptedFrameSource([FrameObservation(frame_rgb=None, ocr_lines=rr_left)]),
+            sink_next,
+            card_db=self.db,
+            rules=self.rules,
+            locales=self.locales,
+            logger=lambda _: None,
+        )
+        self.assertEqual(bot_next.step_once(), "opponent_select_switch")
+        self.assertEqual(sink_next.actions[0].coords, (1853, 531))
 
-        # Verify filled Chinese names resolve cleanly
-        for zh_name, expected_id in [
-            ("镜中之冠", "inf_mirror_crown"),
-            ("交易", "inf_the_deal"),
-            ("初衷之冠", "inf_steadfast_crown"),
-            ("跳跃", "inf_leap"),
-            ("全成就者", "inf_completionist"),
-        ]:
-            cdef = self.db.lookup(zh_name)
-            self.assertIsNotNone(cdef, f"Failed to lookup {zh_name}")
-            assert cdef is not None
-            self.assertEqual(cdef.id, expected_id)
+        # 3. PAGE_PREV (05 Argos -> 02 Alf, delta=-3 < 1 -> clicks (65, 531))
+        sink_prev = FakeInputSink()
+        bot_prev = ScarletGambitAssistant(
+            RunnerConfig(opponent_id="alf", difficulty="I", auto_continue=True, save_unknown_cards=False),
+            ScriptedFrameSource([FrameObservation(frame_rgb=None, ocr_lines=argos_left)]),
+            sink_prev,
+            card_db=self.db,
+            rules=self.rules,
+            locales=self.locales,
+            logger=lambda _: None,
+        )
+        self.assertEqual(bot_prev.step_once(), "opponent_select_switch")
+        self.assertEqual(sink_prev.actions[0].coords, (65, 531))
+
+        # 4. Tick-2 switch completion: tick 1 switches Red Rose -> Alf, tick 2 challenges Alf!
+        sink_t2 = FakeInputSink()
+        bot_t2 = ScarletGambitAssistant(
+            RunnerConfig(opponent_id="alf", difficulty="I", auto_progress=True, save_unknown_cards=False),
+            ScriptedFrameSource([
+                FrameObservation(frame_rgb=None, ocr_lines=rr_left),
+                FrameObservation(frame_rgb=None, ocr_lines=alf_left),
+            ]),
+            sink_t2,
+            card_db=self.db,
+            rules=self.rules,
+            locales=self.locales,
+            logger=lambda _: None,
+        )
+        self.assertEqual(bot_t2.step_once(), "opponent_select_switch")
+        self.assertEqual(bot_t2.step_once(), "opponent_challenge")
+        self.assertEqual([a.reason for a in sink_t2.actions if a.kind == "click"], ["opponent_select_switch_alf", "opponent_challenge"])
+
+        # 5. 5-attempt mismatch cap fails closed without launching wrong opponent
+        sink_cap = FakeInputSink()
+        bot_cap = ScarletGambitAssistant(
+            RunnerConfig(opponent_id="alf", difficulty="I", auto_progress=True, save_unknown_cards=False),
+            ScriptedFrameSource([FrameObservation(frame_rgb=None, ocr_lines=rr_left)] * 6),
+            sink_cap,
+            card_db=self.db,
+            rules=self.rules,
+            locales=self.locales,
+            logger=lambda _: None,
+        )
+        for _ in range(5):
+            self.assertEqual(bot_cap.step_once(), "opponent_select_switch")
+        self.assertEqual(bot_cap.step_once(), "opponent_select_mismatch")
+        self.assertNotIn("opponent_challenge", [a.reason for a in sink_cap.actions if a.kind == "click"])
 
 
 if __name__ == "__main__":

@@ -6,7 +6,7 @@ import random
 import unittest
 
 from scarlet_gambit.data_loader import CardDatabase, load_rules
-from scarlet_gambit.engine.deck_tracker import build_initial_deck
+from scarlet_gambit.engine.deck_tracker import DeckTracker, build_initial_deck
 from scarlet_gambit.engine.models import (
     OpponentConfig,
     OwnedInformant,
@@ -258,26 +258,166 @@ class TestEngineSeam(unittest.TestCase):
         rep_gratia = sim.benchmark("VI", "gratia", games=3, base_seed=500)
         self.assertGreaterEqual(rep_gratia.win_rate, 0.66)
 
-    def test_batch1_new_cards_ecstatic_slots_and_cornered_crown_guard(self) -> None:
-        """Batch-1 engine tests: Ensemble, Leap, Completionist, Picky, Ecstatic +1 slot, Cornered Crown guard."""
-        # 1. Ensemble (群像): non-face cards trigger Debut (+6 mult) & Encore (retrigger)!
+    def test_p1_cornered_crown_allows_discard_on_final_play_when_current_play_loses(self) -> None:
+        """P1-3: On final play (plays_left=1), Cornered Crown guard must NOT block discarding when best_play < deficit."""
+        alf = OpponentConfig.from_rules(self.rules, "alf")
+        hand = [
+            PlayingCard("K", "moon"),
+            PlayingCard("K", "rose"),
+            PlayingCard("10", "moon"),
+            PlayingCard("6", "moon"),
+            PlayingCard("2", "moon"),
+            PlayingCard("8", "feather"),
+            PlayingCard("4", "snowflake"),
+            PlayingCard("3", "rose"),
+        ]
+        deck = [
+            c
+            for c in build_initial_deck(alf)
+            if (c.rank, c.suit) not in {(h.rank, h.suit) for h in hand}
+        ]
+        # Pair of Ks + Cornered Crown = (30+20)*(2+15) = 850 < 880 (guaranteed defeat if played!),
+        # while 850 >= 880 * 0.95 = 836. Flush Lv4 (~1950) easily wins if we discard 4 non-moon cards.
+        levels = default_hand_levels()
+        levels["flush"] = 4
+        st = RoundState(
+            hand=hand,
+            deck_remaining=deck,
+            hand_levels=levels,
+            informants=[OwnedInformant("inf_cornered_crown")],
+            score_current=0,
+            score_target=880,
+            plays_left=1,
+            discards_left=2,
+            opponent=alf,
+            difficulty="I",
+        )
+        dec = self.play_planner.choose_action(st, rng=random.Random(7))
+        self.assertEqual(dec.action, "discard")
+
+    def test_p2_leap_ace_low_straight_in_shop_probe_and_discard_chase(self) -> None:
+        """P2-15: ShopPlanner evaluates Ace-low Leap straights (A-2-4-5-6 & Ace-delight tail) and PlayPlanner chases Leap straights."""
+        # 1. Pure Ace-low Leap straight A-2-4-5-6: (40 + 11+2+4+5+6) * 4 = 68 * 4 = 272 (vs High Card 21!)
+        probe_low = [
+            PlayingCard("A", "moon"),
+            PlayingCard("2", "rose"),
+            PlayingCard("4", "feather"),
+            PlayingCard("5", "snowflake"),
+            PlayingCard("6", "moon"),
+        ]
+        power_low = self.shop_planner.evaluate_build_power(
+            [probe_low],
+            default_hand_levels(),
+            [OwnedInformant("inf_leap")],
+            remaining_rounds=5,
+            plays_per_round=1,
+            discards_per_round=4,
+        )
+        # effective_plays = max(1.0, 1 * 0.88) = 1.0 -> exact expected build power == 272.0
+        self.assertAlmostEqual(power_low, 272.0, places=2)
+
+        # 2. Hand with BOTH high straight (10-9-8-7-6 -> 320) AND Ace-low Leap straight with Delight Ace (A-2-4-6-7 -> 420)
+        probe_both = [
+            PlayingCard("A", "moon", insignia="delight"),
+            PlayingCard("10", "rose"),
+            PlayingCard("9", "feather"),
+            PlayingCard("8", "snowflake"),
+            PlayingCard("7", "moon"),
+            PlayingCard("6", "rose"),
+            PlayingCard("4", "feather"),
+            PlayingCard("2", "snowflake"),
+        ]
+        power_both = self.shop_planner.evaluate_build_power(
+            [probe_both],
+            default_hand_levels(),
+            [OwnedInformant("inf_leap")],
+            remaining_rounds=5,
+            plays_per_round=1,
+            discards_per_round=4,
+        )
+        # A(11)+2+4+6+7 = 30 -> (40+30) * (4 * 1.5) = 70 * 6 = 420.0 (NOT 320.0 from early break!)
+        self.assertAlmostEqual(power_both, 420.0, places=2)
+
+        # 3. PlayPlanner chases 4-card Leap straight draw (A-Q-10-8, span 6 > normal 4) instead of playing Two Pair
+        alf = OpponentConfig.from_rules(self.rules, "alf")
+        chase_hand = [
+            PlayingCard("A", "moon"),
+            PlayingCard("Q", "rose"),
+            PlayingCard("10", "feather"),
+            PlayingCard("8", "snowflake"),
+            PlayingCard("2", "moon"),
+            PlayingCard("2", "rose"),
+            PlayingCard("3", "feather"),
+            PlayingCard("3", "snowflake"),
+        ]
+        chase_deck = [
+            c
+            for c in build_initial_deck(alf)
+            if (c.rank, c.suit) not in {(h.rank, h.suit) for h in chase_hand}
+        ]
+        levels = default_hand_levels()
+        levels["straight"] = 6  # Straight Lv6: (40+150+~46)*(4+15) = 236 * 19 = 4484
+        st_chase = RoundState(
+            hand=chase_hand,
+            deck_remaining=chase_deck,
+            hand_levels=levels,
+            informants=[OwnedInformant("inf_leap")],
+            score_current=0,
+            score_target=3000,
+            plays_left=1,
+            discards_left=2,
+            opponent=alf,
+            difficulty="I",
+        )
+        dec_chase = self.play_planner.choose_action(st_chase, rng=random.Random(11))
+        self.assertEqual(dec_chase.action, "discard")
+        # Must keep the A-Q-10-8 Leap straight draw (indices 0,1,2,3) and discard the 2s & 3s (4,5,6,7)
+        self.assertEqual(set(dec_chase.indices), {4, 5, 6, 7})
+
+    # ------------------------------------------------------------------
+    # Batch-1 Focused Engine Slices (#18)
+    # ------------------------------------------------------------------
+
+    def test_ensemble_debut_encore_exact_scores_and_chaos_exclusion(self) -> None:
+        """Ensemble (群像) makes non-face cards trigger Debut & Encore with exact worked scores, excluding Chaos."""
         two_pair_low = [
             PlayingCard("4", "moon"),
             PlayingCard("4", "rose"),
             PlayingCard("2", "feather"),
             PlayingCard("2", "snowflake"),
         ]
-        br_no_ens = self.scoring.score_play(two_pair_low, informants=[OwnedInformant("inf_debut")])
-        br_with_ens = self.scoring.score_play(
+        # Base Two Pair Lv1: 40 + (4+4+2+2) = 52 chips, 2 mult -> 104
+        br_base = self.scoring.score_play(two_pair_low, informants=[OwnedInformant("inf_debut")])
+        self.assertEqual((br_base.chips, br_base.mult, br_base.total_score), (52.0, 2.0, 104))
+
+        # Ensemble + Debut: 4 face triggers * +6 mult -> 52 * (2 + 24) = 1352
+        br_ens = self.scoring.score_play(
             two_pair_low,
             informants=[OwnedInformant("inf_ensemble"), OwnedInformant("inf_debut")],
         )
-        # Without Ensemble: 0 face cards -> base mult 2. With Ensemble: 4 face cards -> 2 + 24 = 26 mult!
-        self.assertEqual(br_no_ens.mult, 2.0)
-        self.assertEqual(br_with_ens.mult, 26.0)
-        self.assertGreater(br_with_ens.total_score, br_no_ens.total_score * 10)
+        self.assertEqual((br_ens.chips, br_ens.mult, br_ens.total_score), (52.0, 26.0, 1352))
 
-        # ShopPlanner buys Ensemble + Ecstatic + Fated (price 10) when owning Debut!
+        # Ensemble + Debut + Encore (retrigger face cards once): chips = 40 + 2*12 = 64, mult = 2 + 8*6 = 50 -> 3200
+        br_encore = self.scoring.score_play(
+            two_pair_low,
+            informants=[
+                OwnedInformant("inf_ensemble"),
+                OwnedInformant("inf_debut"),
+                OwnedInformant("inf_encore"),
+            ],
+        )
+        self.assertEqual((br_encore.chips, br_encore.mult, br_encore.total_score), (64.0, 50.0, 3200))
+
+        # Chaos card adds +50 chips ONLY (excluded from face condition even with Ensemble): 102 * 26 = 2652
+        with_chaos = two_pair_low + [PlayingCard("2", "moon", insignia="chaos")]
+        br_chaos = self.scoring.score_play(
+            with_chaos,
+            informants=[OwnedInformant("inf_ensemble"), OwnedInformant("inf_debut")],
+        )
+        self.assertEqual((br_chaos.chips, br_chaos.mult, br_chaos.total_score), (102.0, 26.0, 2652))
+
+    def test_ensemble_shop_buys_with_debut_and_blocks_duplicate_purchase(self) -> None:
+        """ShopPlanner buys Ensemble (+Ecstatic+Fated) alongside Debut, but refuses buying a duplicate Ensemble."""
         alf = OpponentConfig.from_rules(self.rules, "alf")
         ens_offer = ShopOffer(
             slot_index=0,
@@ -288,7 +428,7 @@ class TestEngineSeam(unittest.TestCase):
             fated=True,
             raw_name="群像",
         )
-        s_ens = ShopState(
+        s_buy = ShopState(
             offers=[ens_offer],
             clues=31,
             informants=[
@@ -304,31 +444,31 @@ class TestEngineSeam(unittest.TestCase):
             difficulty="I",
             fated_chance=0.2,
         )
-        dec_ens = self.shop_planner.choose_action(s_ens)
-        self.assertEqual(dec_ens.action, "buy")
-        self.assertEqual(dec_ens.slot_index, 0)
+        dec_buy = self.shop_planner.choose_action(s_buy)
+        self.assertEqual((dec_buy.action, dec_buy.slot_index), ("buy", 0))
 
-        # Ecstatic offer can ALSO be bought when regular slots are completely full (6/6 on Alf)!
-        full_infs = [OwnedInformant("inf_debut", fated=True)] + [
-            OwnedInformant("inf_twin_crown", fated=True) for _ in range(5)
-        ]
-        s_full_ecstatic = ShopState(
+        # Already owning Ensemble -> duplicate passive rule Informant MUST NOT be bought!
+        s_dup = ShopState(
             offers=[ens_offer],
-            clues=20,
-            informants=full_infs,
+            clues=31,
+            informants=[
+                OwnedInformant("inf_ensemble"),
+                OwnedInformant("inf_debut"),
+                OwnedInformant("inf_twin_crown"),
+            ],
             hand_levels=default_hand_levels(),
             round_completed=6,
             total_rounds=12,
-            next_round_target=5000,
+            next_round_target=3500,
             opponent=alf,
             difficulty="I",
-            max_informant_slots=6,
         )
-        dec_full_ec = self.shop_planner.choose_action(s_full_ecstatic)
-        self.assertEqual(dec_full_ec.action, "buy")
-        self.assertEqual(dec_full_ec.slot_index, 0)
+        dec_dup = self.shop_planner.choose_action(s_dup)
+        self.assertNotEqual(dec_dup.action, "buy")
 
-        # 2. Leap (跳跃): gap-of-1 straight A-Q-10-8-6 and Ace-low A-3-4-6-7
+    def test_leap_shortcut_straight_positive_negative_ace_low_and_clemency(self) -> None:
+        """Leap (跳跃) enables gap-of-1, Ace-low, and 4-card Clemency straights while rejecting gap-of-2 hands."""
+        leap = [OwnedInformant("inf_leap")]
         gapped = [
             PlayingCard("A", "moon"),
             PlayingCard("Q", "rose"),
@@ -337,54 +477,163 @@ class TestEngineSeam(unittest.TestCase):
             PlayingCard("6", "moon"),
         ]
         self.assertEqual(self.scoring.score_play(gapped, informants=[]).hand_type, "high_card")
-        self.assertEqual(
-            self.scoring.score_play(gapped, informants=[OwnedInformant("inf_leap")]).hand_type,
-            "straight",
-        )
-        gapped_low = [
-            PlayingCard("A", "moon"),
-            PlayingCard("3", "rose"),
-            PlayingCard("4", "feather"),
-            PlayingCard("6", "snowflake"),
-            PlayingCard("7", "moon"),
-        ]
-        self.assertEqual(
-            self.scoring.score_play(gapped_low, informants=[OwnedInformant("inf_leap")]).hand_type,
-            "straight",
-        )
+        br_g = self.scoring.score_play(gapped, informants=leap)
+        # (40 + 11+10+10+8+6) * 4 = 85 * 4 = 340
+        self.assertEqual((br_g.hand_type, br_g.total_score), ("straight", 340))
 
-        # 3. Completionist (全成就者): x(1 + 0.3 * distinct insignia types) and sorted to bottom (Tier 3)
+        # Ace-low shortcut straights: A-2-4-5-6 -> (40+28)*4 = 272; A-3-4-6-7 -> straight
+        ace_low = [
+            PlayingCard("A", "moon"),
+            PlayingCard("2", "rose"),
+            PlayingCard("4", "feather"),
+            PlayingCard("5", "snowflake"),
+            PlayingCard("6", "moon"),
+        ]
+        br_low = self.scoring.score_play(ace_low, informants=leap)
+        self.assertEqual((br_low.hand_type, br_low.total_score), ("straight", 272))
+
+        # Gap-of-2 negative: A(14)-J(11)-8-5-2 (diffs 3) MUST remain high_card!
+        gap2 = [
+            PlayingCard("A", "moon"),
+            PlayingCard("J", "rose"),
+            PlayingCard("8", "feather"),
+            PlayingCard("5", "snowflake"),
+            PlayingCard("2", "moon"),
+        ]
+        self.assertEqual(self.scoring.score_play(gap2, informants=leap).hand_type, "high_card")
+
+        # Clemency (4-card) + Leap: A-Q-10-8 -> (40 + 11+10+10+8) * 4 = 79 * 4 = 316
+        four_leap = [
+            PlayingCard("A", "moon"),
+            PlayingCard("Q", "rose"),
+            PlayingCard("10", "feather"),
+            PlayingCard("8", "snowflake"),
+        ]
+        br_4 = self.scoring.score_play(
+            four_leap,
+            informants=[OwnedInformant("inf_clemency"), OwnedInformant("inf_leap")],
+        )
+        self.assertEqual((br_4.hand_type, br_4.total_score), ("straight", 316))
+
+    def test_completionist_exact_worked_score_tier3_order_and_tracker_insignia_dedup(self) -> None:
+        """Completionist (全成就者) scales x(1+0.3*types) with exact score 198, sorts bottom, and DeckTracker dedups insignias."""
+        alf = OpponentConfig.from_rules(self.rules, "alf")
+        self.assertEqual(DeckTracker.for_opponent(alf).insignia_type_count, 0)
+        tracker = DeckTracker(
+            build_initial_deck(alf)
+            + [
+                PlayingCard("A", "moon", insignia="seize"),
+                PlayingCard("K", "rose", insignia="seize"),
+                PlayingCard("Q", "feather", insignia="bellow"),
+            ]
+        )
+        self.assertEqual(tracker.insignia_type_count, 2)
+
+        two_pair_low = [
+            PlayingCard("4", "moon"),
+            PlayingCard("4", "rose"),
+            PlayingCard("2", "feather"),
+            PlayingCard("2", "snowflake"),
+        ]
         comp = OwnedInformant("inf_completionist")
-        br_c0 = self.scoring.score_play(two_pair_low, informants=[comp], deck_insignia_types=0)
-        br_c3 = self.scoring.score_play(two_pair_low, informants=[comp], deck_insignia_types=3)
-        self.assertAlmostEqual(br_c0.mult, 2.0)
-        self.assertAlmostEqual(br_c3.mult, 2.0 * 1.9, places=4)
+        br0 = self.scoring.score_play(two_pair_low, informants=[comp], deck_insignia_types=0)
+        br3 = self.scoring.score_play(two_pair_low, informants=[comp], deck_insignia_types=3)
+        self.assertEqual((br0.chips, br0.mult, br0.total_score), (52.0, 2.0, 104))
+        self.assertAlmostEqual(br3.mult, 3.8, places=4)
+        self.assertEqual(br3.total_score, 198)  # round(52 * 3.8) == 198
         self.assertEqual(
             self.scoring.optimal_informant_order([comp, OwnedInformant("inf_mirror_crown")]),
             [1, 0],
         )
 
-        # 4. Cornered Crown (穷途之冠): protects discards_left == 2 when on pace (+15 mult across remaining plays!)
-        hand_cc = [
+    def test_picky_active_rules_shop_valuation_and_simulator_extra_discard(self) -> None:
+        """Picky (挑剔) grants +1 discard in active_rules, raises ShopPlanner build power, and adds +1 discard in simulator."""
+        mods = self.scoring.active_rules([OwnedInformant("inf_picky")])
+        self.assertEqual(mods["discards_delta"], 1)
+
+        probe = [[PlayingCard("A", "moon"), PlayingCard("A", "rose"), PlayingCard("9", "feather"), PlayingCard("5", "snowflake"), PlayingCard("2", "moon")]]
+        base_p = self.shop_planner.evaluate_build_power(
+            probe, default_hand_levels(), [], remaining_rounds=5, plays_per_round=3, discards_per_round=4
+        )
+        picky_p = self.shop_planner.evaluate_build_power(
+            probe, default_hand_levels(), [OwnedInformant("inf_picky")], remaining_rounds=5, plays_per_round=3, discards_per_round=4
+        )
+        # Utility delta: 45.0 * min(5, 3) = +135.0
+        self.assertAlmostEqual(picky_p - base_p, 135.0, places=2)
+
+        cc_base = self.shop_planner.evaluate_build_power(
+            probe, default_hand_levels(), [OwnedInformant("inf_cornered_crown")], remaining_rounds=5, plays_per_round=3, discards_per_round=4
+        )
+        cc_picky = self.shop_planner.evaluate_build_power(
+            probe,
+            default_hand_levels(),
+            [OwnedInformant("inf_cornered_crown"), OwnedInformant("inf_picky")],
+            remaining_rounds=5,
+            plays_per_round=3,
+            discards_per_round=4,
+        )
+        # Synergy utility delta with Cornered Crown: 110.0 * min(5, 4) = +440.0
+        self.assertAlmostEqual(cc_picky - cc_base, 440.0, places=2)
+
+        # Verify HeadlessSimulator actually starts rounds with +1 discard when Picky is owned
+        observed_max_discards: list[int] = []
+        orig_choose = PlayPlanner.choose_action
+
+        class PickyOnlyDb(CardDatabase):
+            def by_category(self, category: str):
+                if category == "informant":
+                    return [self.get("inf_picky")]
+                return super().by_category(category)
+
+        sim = HeadlessSimulator(PickyOnlyDb(list(self.db.cards)), self.rules, mc_samples=10)
+
+        def spy_choose(self_p, st, rng=None):
+            if any(i.card_id == "inf_picky" for i in st.informants):
+                observed_max_discards.append(st.discards_left)
+            return orig_choose(self_p, st, rng=rng)
+
+        sim.play_planner.choose_action = lambda st, rng=None: spy_choose(sim.play_planner, st, rng=rng)
+        sim.simulate_run("I", "red_rose", seed=3)
+        # Red Rose Diff I has 4 base discards -> owning inf_picky MUST produce discards_left == 5!
+        self.assertTrue(observed_max_discards, "Expected simulator to buy inf_picky during run")
+        self.assertGreaterEqual(max(observed_max_discards), 5)
+
+    def test_steadfast_crown_consecutive_high_card_grants_seven_clues(self) -> None:
+        """Steadfast Crown (初衷之冠) grants +7 clues on consecutive High Card plays and 0 on the first High Card."""
+        infs = [OwnedInformant("inf_steadfast_crown")]
+        br_first = self.scoring.score_play([PlayingCard("A", "moon")], informants=infs, consecutive_high_card=0)
+        br_second = self.scoring.score_play([PlayingCard("A", "moon")], informants=infs, consecutive_high_card=1)
+        self.assertEqual(br_first.clues_gained, 0.0)
+        self.assertEqual(br_second.clues_gained, 7.0)
+
+    def test_cornered_crown_on_pace_multi_play_hurdle_and_three_discards_allow(self) -> None:
+        """Cornered Crown protects discards==2 when on pace or slightly behind across plays, but allows discard at discards==3."""
+        alf = OpponentConfig.from_rules(self.rules, "alf")
+        hand = [
             PlayingCard("K", "moon"),
             PlayingCard("K", "rose"),
-            PlayingCard("9", "moon"),
+            PlayingCard("10", "moon"),
             PlayingCard("6", "moon"),
-            PlayingCard("3", "moon"),
-            PlayingCard("2", "feather"),
+            PlayingCard("2", "moon"),
+            PlayingCard("8", "feather"),
             PlayingCard("4", "snowflake"),
-            PlayingCard("5", "rose"),
+            PlayingCard("3", "rose"),
         ]
-        deck_cc = [
+        deck = [
             c
             for c in build_initial_deck(alf)
-            if (c.rank, c.suit) not in {(h.rank, h.suit) for h in hand_cc}
+            if (c.rank, c.suit) not in {(h.rank, h.suit) for h in hand}
         ]
-        # Pair of Ks with Cornered Crown (+15 mult) scores ~ (30+20) * (2+15) = 850 per play;
-        # across 3 plays = 2550 >= 2200 * 0.95 -> MUST play and keep discards_left == 2!
-        st_cc = RoundState(
-            hand=hand_cc,
-            deck_remaining=deck_cc,
+        # Exact Pair of Ks + Cornered Crown = (30+20) * (2+15) = 850
+        self.assertEqual(
+            self.scoring.score_play([hand[0], hand[1]], informants=[OwnedInformant("inf_cornered_crown")], discards_left=2).total_score,
+            850,
+        )
+
+        # 1. On pace (3 * 850 = 2550 >= 2200 * 0.95) with discards==2 -> MUST play!
+        st_pace = RoundState(
+            hand=hand,
+            deck_remaining=deck,
             hand_levels=default_hand_levels(),
             informants=[OwnedInformant("inf_cornered_crown")],
             score_current=0,
@@ -392,10 +641,108 @@ class TestEngineSeam(unittest.TestCase):
             plays_left=3,
             discards_left=2,
             opponent=alf,
-            difficulty="VI",
+            difficulty="I",
         )
-        dec_cc = self.play_planner.choose_action(st_cc, rng=random.Random(99))
-        self.assertEqual(dec_cc.action, "play")
+        self.assertEqual(self.play_planner.choose_action(st_pace, rng=random.Random(99)).action, "play")
+
+        # 2. Slightly behind pace (3 * 850 = 2550 < 2800 * 0.95 = 2660) with Flush Lv3 (~1380):
+        #    Multi-play hurdle (+2400) prevents throwing away +15 mult for 2 remaining plays -> still plays!
+        lv3 = default_hand_levels()
+        lv3["flush"] = 3
+        st_hurdle = RoundState(
+            hand=hand,
+            deck_remaining=deck,
+            hand_levels=lv3,
+            informants=[OwnedInformant("inf_cornered_crown")],
+            score_current=0,
+            score_target=2800,
+            plays_left=3,
+            discards_left=2,
+            opponent=alf,
+            difficulty="I",
+        )
+        self.assertEqual(self.play_planner.choose_action(st_hurdle, rng=random.Random(99)).action, "play")
+
+        # 3. With discards_left == 3, discarding keeps discards_left == 2 (Cornered Crown stays active!) -> discards!
+        st_disc3 = RoundState(
+            hand=hand,
+            deck_remaining=deck,
+            hand_levels=lv3,
+            informants=[OwnedInformant("inf_cornered_crown")],
+            score_current=0,
+            score_target=2800,
+            plays_left=3,
+            discards_left=3,
+            opponent=alf,
+            difficulty="I",
+        )
+        self.assertEqual(self.play_planner.choose_action(st_disc3, rng=random.Random(99)).action, "discard")
+
+    def test_ecstatic_bought_when_full_and_never_sold_to_free_slot(self) -> None:
+        """Ecstatic (+1 slot) can be bought when slots are full and is NEVER sold when looking to free a slot."""
+        alf = OpponentConfig.from_rules(self.rules, "alf")
+        ens_offer = ShopOffer(
+            slot_index=0,
+            card_id="inf_ensemble",
+            category="informant",
+            price=10,
+            edition="ecstatic",
+            fated=True,
+            raw_name="群像",
+        )
+        full_fated = [OwnedInformant("inf_debut", fated=True)] + [
+            OwnedInformant("inf_twin_crown", fated=True) for _ in range(5)
+        ]
+        s_buy = ShopState(
+            offers=[ens_offer],
+            clues=20,
+            informants=full_fated,
+            hand_levels=default_hand_levels(),
+            round_completed=6,
+            total_rounds=12,
+            next_round_target=5000,
+            opponent=alf,
+            difficulty="I",
+            max_informant_slots=6,
+        )
+        dec_buy = self.shop_planner.choose_action(s_buy)
+        self.assertEqual((dec_buy.action, dec_buy.slot_index), ("buy", 0))
+
+        # 6 fated regulars + 1 non-fated weak Ecstatic (7/7) facing a strong non-Ecstatic offer:
+        # selling the Ecstatic would drop capacity 7 -> 6 and NOT free a slot -> MUST NOT sell!
+        full_with_ec = full_fated + [OwnedInformant("inf_picky", edition="ecstatic", fated=False)]
+        strong_offer = ShopOffer(
+            slot_index=0,
+            card_id="inf_complete_set",
+            category="informant",
+            price=8,
+            edition="delight",
+            fated=False,
+            raw_name="大满贯",
+        )
+        s_no_sell = ShopState(
+            offers=[strong_offer],
+            clues=30,
+            informants=full_with_ec,
+            hand_levels=default_hand_levels(),
+            round_completed=6,
+            total_rounds=12,
+            next_round_target=5000,
+            opponent=alf,
+            difficulty="I",
+            max_informant_slots=7,
+        )
+        dec_no_sell = self.shop_planner.choose_action(s_no_sell, allow_reorder=False)
+        self.assertNotEqual(dec_no_sell.action, "sell")
+
+    def test_headless_simulator_alf_difficulty_i_runs_12_rounds_with_tier_vi_r11_12000(self) -> None:
+        """HeadlessSimulator maps Alf Difficulty 'I' -> Tier VI (12 regular rounds, R11 threshold == 12000)."""
+        self.assertEqual(self.rules["opponents"]["alf"]["name"]["zh"], "阿芙")
+        self.assertEqual(self.rules["difficulties"]["VI"]["thresholds"][10], 12000)
+        sim = HeadlessSimulator(self.db, self.rules, mc_samples=25)
+        res = sim.simulate_run("I", "alf", seed=42)
+        self.assertEqual(res.total_rounds, 12)
+        self.assertGreaterEqual(res.rounds_cleared, 1)
 
 
 if __name__ == "__main__":

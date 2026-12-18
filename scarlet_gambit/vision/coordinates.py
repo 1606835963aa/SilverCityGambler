@@ -211,11 +211,13 @@ def get_informant_slot_center(slot_idx: int, total_owned: int) -> tuple[int, int
     """Return exact logical (x, y) center for owned Informant `slot_idx` in the shop left panel."""
     if slot_idx < 0 or slot_idx >= len(INFORMANT_SLOT_CENTERS):
         return None
+    if total_owned > 0 and slot_idx >= total_owned:
+        return None
     if total_owned <= 5:
         return INFORMANT_SLOT_CENTERS[slot_idx]
     # Compressed layout verified from 6/7 live shop capture (slot 0 center y=278, last slot center y=548)
     span = max(1, min(total_owned, len(INFORMANT_SLOT_CENTERS)) - 1)
-    y = int(round(278 + (270.0 * min(slot_idx, span)) / span))
+    y = int(round(278 + (270.0 * slot_idx) / span))
     return (340, y)
 
 

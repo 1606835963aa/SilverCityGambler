@@ -458,6 +458,9 @@ def parse_shop_offers(
                 break
 
         raw_title = title_candidates[0][1] if title_candidates else ""
+        if len(title_candidates) > 1:
+            # Never drop the first effect-body line if its y sits near the bottom of the title band
+            body_texts = [t for _, t in title_candidates[1:]] + body_texts
         # Guard: if title accidentally got glued with rarity like "辐射 《0一普通", strip right part
         for loc in locales:
             for rwords in loc.rarities.values():
@@ -484,7 +487,10 @@ def parse_shop_offers(
             # Text heuristic fallback when no frame image is supplied (OCR-only offline tests)
             if any(k in full_slot_text for k in ("拉格", "Lager")):
                 category = "lager"
-            elif any(k in full_slot_text for k in ("印记", "转换为", "摧毁最多", "Insignia", "Convert", "Destroy")):
+            elif any(
+                k in full_slot_text
+                for k in ("印记", "转换为", "摧毁最多", "选定传闻", "Insignia", "Convert", "Destroy")
+            ) or ("selected card" in full_slot_text.lower()):
                 category = "seal"
             elif any(k in full_slot_text for k in ("之冠", "知情者", "Crown", "Informant")):
                 category = "informant"
@@ -547,8 +553,9 @@ def parse_shop_offers(
             None,
         )
         if category == "seal":
-            # Wax Seals cannot carry Informant editions (e.g. Pretense's own effect mentions '狡猾')
+            # Wax Seals cannot carry Informant editions or Fated tags (e.g. Pretense's own effect mentions '狡猾')
             scoring_edition = None
+            fated = False
 
         # Price sanity validation against known base_price + edition markup
         if card_def is not None and card_def.base_price is not None:

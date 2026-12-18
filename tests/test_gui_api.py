@@ -121,21 +121,23 @@ class TestGuiServerAndController(unittest.TestCase):
         self.assertEqual(body2["config"]["opponent_id"], "lorin")
         self.assertEqual(body2["config"]["difficulty"], "I")
 
-        # Legacy tier input 'VII' maps gracefully to opponent-local 'II'
-        code3, body3 = _http_json(
-            f"{self.base_url}/api/runner/config",
-            method="POST",
-            payload={"opponent_id": "alf", "difficulty": "VII"},
-            headers=self.auth_headers,
-        )
-        self.assertEqual(code3, 200)
-        self.assertEqual(body3["config"]["opponent_id"], "alf")
-        self.assertEqual(body3["config"]["difficulty"], "II")
+        # Legacy tier inputs VI/VII/VIII map gracefully to opponent-local I/II/III
+        for legacy_tier, expected_local in (("VI", "I"), ("VII", "II"), ("VIII", "III")):
+            with self.subTest(legacy=legacy_tier):
+                code_l, body_l = _http_json(
+                    f"{self.base_url}/api/runner/config",
+                    method="POST",
+                    payload={"opponent_id": "alf", "difficulty": legacy_tier},
+                    headers=self.auth_headers,
+                )
+                self.assertEqual(code_l, 200)
+                self.assertEqual(body_l["config"]["opponent_id"], "alf")
+                self.assertEqual(body_l["config"]["difficulty"], expected_local)
 
     def test_state_meta_cards_and_icons(self) -> None:
         code, state = _http_json(f"{self.base_url}/api/state")
         self.assertEqual(code, 200)
-        self.assertGreaterEqual(state["counts"]["cards_total"], 73)
+        self.assertEqual(state["counts"]["cards_total"], 77)
 
         code, meta = _http_json(f"{self.base_url}/api/meta")
         self.assertEqual(code, 200)
@@ -148,7 +150,7 @@ class TestGuiServerAndController(unittest.TestCase):
 
         code, catalog = _http_json(f"{self.base_url}/api/cards")
         self.assertEqual(code, 200)
-        self.assertGreaterEqual(catalog["total"], 73)
+        self.assertEqual(catalog["total"], 77)
         self.assertGreaterEqual(catalog["with_icons"], 40)
 
         with urllib.request.urlopen(f"{self.base_url}/api/card-icon/lager_solo.png", timeout=5) as resp:
@@ -386,6 +388,73 @@ class TestGuiServerAndController(unittest.TestCase):
             self.assertTrue(live_rcfg.verify_card_selection)
         finally:
             self.controller._active_rcfg = None
+
+    def test_p2_controller_hot_config_preserves_synced_difficulty_and_logs_opponent_stage_range(self) -> None:
+        """P2-12: Unrelated hot config patch preserves runner's auto-synced difficulty; startup log uses opponent's I->III range."""
+        captured_rcfgs: list = []
+        started = threading.Event()
+
+        def _syncing_factory(cfg, hwnd, logger, on_telemetry, stop_event):
+            class _SyncAssistant:
+                def run(self_inner) -> int:
+                    captured_rcfgs.append(cfg)
+                    # Simulate live auto-sync changing active runner difficulty to "II"
+                    cfg.difficulty = "II"
+                    started.set()
+                    stop_event.wait(timeout=3.0)
+                    return 0
+
+            return _SyncAssistant()
+
+        ctrl = GuiController(
+            cards_path=self.cards_copy,
+            pending_dir=self.pending_dir,
+            enable_hotkeys=False,
+            enable_env_monitor=False,
+            runner_factory=_syncing_factory,
+        )
+        srv = LocalGuiServer(ctrl, host="127.0.0.1", port=0)
+        url = srv.start().rstrip("/")
+        hdrs = {"X-SG-Token": srv.token}
+        try:
+            code_cfg, _ = _http_json(
+                f"{url}/api/runner/config",
+                method="POST",
+                payload={"opponent_id": "alf", "difficulty": "I", "auto_progress": True},
+                headers=hdrs,
+            )
+            self.assertEqual(code_cfg, 200)
+            code_start, _ = _http_json(f"{url}/api/runner/start", method="POST", payload={}, headers=hdrs)
+            self.assertEqual(code_start, 200)
+            self.assertTrue(started.wait(timeout=2.0))
+
+            # Startup log must reflect Alf's actual stage range I->III, NOT hardcoded I->VIII
+            _, state = _http_json(f"{url}/api/state")
+            runner_msgs = [entry["message"] for entry in state["logs"] if entry["tag"] == "runner"]
+            self.assertTrue(any("I→III" in m for m in runner_msgs), f"Expected I→III in {runner_msgs}")
+            self.assertFalse(any("I→VIII" in m for m in runner_msgs), f"Unexpected I→VIII in {runner_msgs}")
+
+            # Disable auto_progress then send an UNRELATED hot patch (click_delay_ms) -> must NOT clobber synced difficulty 'II'!
+            _http_json(
+                f"{url}/api/runner/config",
+                method="POST",
+                payload={"auto_progress": False, "click_delay_ms": 180},
+                headers=hdrs,
+            )
+            self.assertEqual(captured_rcfgs[0].click_delay_ms, 180)
+            self.assertEqual(captured_rcfgs[0].difficulty, "II")
+
+            # Explicit difficulty patch DOES update active runner
+            _http_json(
+                f"{url}/api/runner/config",
+                method="POST",
+                payload={"difficulty": "III"},
+                headers=hdrs,
+            )
+            self.assertEqual(captured_rcfgs[0].difficulty, "III")
+        finally:
+            ctrl.shutdown()
+            srv.stop()
 
 
 if __name__ == "__main__":

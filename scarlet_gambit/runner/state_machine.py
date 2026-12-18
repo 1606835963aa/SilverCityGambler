@@ -127,7 +127,7 @@ def classify_screen_state(
         return "stamina_popup"
 
     # 0.75 Pause menu (user pressed ESC / pause icon) -> NEVER click anything!
-    if has_ui("pause_markers") and not has_ui("play"):
+    if has_ui("pause_markers"):
         return "paused_menu"
 
     # 1. Diff IV+ 12/12 dual-button Finale Choice (MUST precede victory!)
@@ -440,6 +440,9 @@ def parse_clue_balance(
     for ln in lines:
         txt = (ln.get("text") or "").strip()
         if not txt or "/" in txt or "ms" in txt.lower() or "x" in txt.lower():
+            continue
+        # Reject signed spend/gain animation deltas ('-4', '-8', '+3', unicode minus)
+        if re.search(r"[+\-−－–]", txt):
             continue
         x0, y0, x1, y1 = _line_bbox(ln)
         cx, cy = (x0 + x1) / 2.0, (y0 + y1) / 2.0

@@ -22,6 +22,7 @@ from scarlet_gambit.data_loader import (
     UnknownQueueDeduper,
     load_all_locales,
     load_rules,
+    normalize_text,
 )
 from scarlet_gambit.engine.deck_tracker import DeckTracker
 from scarlet_gambit.engine.models import (
@@ -58,7 +59,6 @@ from scarlet_gambit.vision.coordinates import (
     BTN_SHOP_REROLL,
     BTN_SKIP_REWARD,
     BTN_START_STAGE,
-    INFORMANT_SLOT_CENTERS,
     NEUTRAL_CURSOR_POS,
     OPPONENT_CARD_CENTERS,
     SHOP_BUY_CLICK_REL,
@@ -228,12 +228,15 @@ class ScarletGambitAssistant:
         self._last_dry_shop_log_key: str = ""
         self._last_dry_play_log_key: str = ""
         self._in_active_run: bool = False
+        self._in_defeat_settlement: bool = False
         self._saw_clear_victory: bool = False
         self._stage_failures: int = 0
         self._last_selected_stage: str = ""
         self._selected_stage_clicks: int = 0
         self._stage_progress: list[dict[str, str]] = []
         self._stuck_selected_ticks: int = 0
+        self._stable_small_hand_sig: tuple[int, int, int] | None = None
+        self._stable_small_hand_ticks: int = 0
         self._opponent_switch_attempts: int = 0
         self._free_time_remaining: int | None = None
         self._rewards_claimed_runs: int = 0
@@ -256,7 +259,8 @@ class ScarletGambitAssistant:
 
     def _default_round_discards(self) -> int:
         delta = int(self.rules["difficulties"].get(self._effective_difficulty_tier(), {}).get("discard_delta", 0))
-        return max(0, self.opponent.discards_per_round + delta)
+        inf_delta = int(self.scoring.active_rules(self.informants).get("discards_delta", 0))
+        return max(0, self.opponent.discards_per_round + delta + inf_delta)
 
     def _reset_round_trackers(self) -> None:
         self._round_target_cache = None
@@ -266,6 +270,8 @@ class ScarletGambitAssistant:
         self._last_play_ts = 0.0
         self._last_play_lethal = False
         self._last_score_change_ts = 0.0
+        self._stable_small_hand_sig = None
+        self._stable_small_hand_ticks = 0
         self.tracker.start_round()
 
     def reset_run_state(self) -> None:
@@ -278,6 +284,7 @@ class ScarletGambitAssistant:
         self.current_round = 1
         self._reset_round_trackers()
         self._saw_clear_victory = False
+        self._in_defeat_settlement = False
         self._hud_informants_max = None
         self._round_end_mutated_round = 0
         self.reroll_cost = int(self.rules["economy"]["reroll_base_cost"])
@@ -413,6 +420,8 @@ class ScarletGambitAssistant:
         """Move cursor to a neutral table area so hovered cards drop back to normal scale."""
         if self.cfg.dry_run:
             return
+        if self._selection_interrupted():
+            return
         move_fn = getattr(self.input_sink, "move_to", None)
         if callable(move_fn):
             move_fn(NEUTRAL_CURSOR_POS[0], NEUTRAL_CURSOR_POS[1], reason="park_cursor_clear_hover")
@@ -481,6 +490,7 @@ class ScarletGambitAssistant:
 
     def _reset_settlement_claim_state(self) -> None:
         self._claimed_this_settlement = False
+        self._in_defeat_settlement = False
         self._reward_adjust_clicks = 0
         self._claim_clicks_this_settlement = 0
         self._reward_unreadable_ticks = 0
@@ -618,7 +628,20 @@ class ScarletGambitAssistant:
             self.deduper.reset_shop_session()
 
         vis_clues = read_clue_balance_visual(obs.frame_rgb, self.digit_bank)
-        clues = self.clue_ledger.observe_ocr(vis_clues if vis_clues is not None else hud.clues)
+        raw_clues = vis_clues if vis_clues is not None else hud.clues
+        # Wait up to 3 ticks when clues are temporarily unreadable (e.g. red '-4' / '-8' spend delta animation)
+        # BEFORE clue_ledger silently reuses pre-spend balance or deferred buys/rerolls misfire!
+        if not self.cfg.dry_run and self.cfg.auto_shop and raw_clues is None:
+            self._shop_clues_unreadable_ticks += 1
+            if self._shop_clues_unreadable_ticks <= 3:
+                self.log(
+                    f"[shop] 线索余额暂不可读（可能处于扣费动画），等待重读 ({self._shop_clues_unreadable_ticks}/3)"
+                )
+                return "shop_waiting_clues"
+            clues = None
+        else:
+            self._shop_clues_unreadable_ticks = 0
+            clues = self.clue_ledger.observe_ocr(raw_clues)
 
         # Verify previous sell action against live HUD informant count or real clue increase (never pop blindly!)
         if not self.cfg.dry_run and self._last_sell_idx is not None:
@@ -778,17 +801,6 @@ class ScarletGambitAssistant:
         if hud.informants_owned is not None:
             self._prev_shop_owned = hud.informants_owned
 
-        # Wait up to 3 ticks when clues are temporarily unreadable (e.g. red '-4' / '-8' spend delta animation)
-        if not self.cfg.dry_run and self.cfg.auto_shop and clues is None:
-            self._shop_clues_unreadable_ticks += 1
-            if self._shop_clues_unreadable_ticks <= 3:
-                self.log(
-                    f"[shop] 线索余额暂不可读（可能处于扣费动画），等待重读 ({self._shop_clues_unreadable_ticks}/3)"
-                )
-                return "shop_waiting_clues"
-        else:
-            self._shop_clues_unreadable_ticks = 0
-
         snap = compute_shop_snapshot(offers, clues, hud.informants_owned)
         if not self.cfg.dry_run:
             if snap == self._last_shop_snapshot:
@@ -903,7 +915,7 @@ class ScarletGambitAssistant:
             # Perform one vertical drag per step and verify slot tiles actually shifted before mutating self.informants!
             cur = list(range(len(self.informants)))
             target = list(dec.new_order)
-            n_owned = len(self.informants)
+            n_owned = max(len(self.informants), hud.informants_owned or 0)
             for dst_idx, src_orig in enumerate(target):
                 cur_pos = cur.index(src_orig)
                 p0 = get_informant_slot_center(cur_pos, n_owned)
@@ -953,7 +965,7 @@ class ScarletGambitAssistant:
 
         if dec.action == "sell" and 0 <= dec.informant_index < len(self.informants):
             idx = dec.informant_index
-            sell_center = get_informant_slot_center(idx, len(self.informants))
+            sell_center = get_informant_slot_center(idx, max(len(self.informants), hud.informants_owned or 0))
             if sell_center is not None and self._shop_sell_attempts < 3:
                 self._shop_sell_attempts += 1
                 sx, sy = sell_center
@@ -1081,6 +1093,8 @@ class ScarletGambitAssistant:
                     return "in_game_reset_hand"
             else:
                 self._stuck_selected_ticks = 0
+            self._stable_small_hand_sig = None
+            self._stable_small_hand_ticks = 0
             return "waiting_clean_hand"
         self._stuck_selected_ticks = 0
 
@@ -1089,17 +1103,45 @@ class ScarletGambitAssistant:
         base_max = max(5, self.opponent.hand_size + int(mods.get("hand_size_delta", 0)))
         expected_max = hud.hand_max if (hud.hand_max is not None and 5 <= hud.hand_max <= 14) else base_max
         deck_has_cards = (hud.deck_left is None) or (hud.deck_left > 0)
-        if hud.hand_count is not None and hud.hand_count < expected_max and deck_has_cards:
-            return "waiting_hand_deal"
-        if hud.hand_count is not None and len(vis_cards) < hud.hand_count:
-            return "waiting_hand_deal"
-        verified_empty_deck_small = (
-            hud.deck_left == 0
-            and hud.hand_count is not None
-            and hud.hand_count == len(vis_cards)
+        clean_geom = meta.get("geom")
+        small_hand_sig = (
+            (len(vis_cards), int(clean_geom.get("left", 0)), int(clean_geom.get("right", 0)))
+            if clean_geom
+            else (len(vis_cards), 0, 0)
         )
-        if len(vis_cards) < expected_max and not verified_empty_deck_small and deck_has_cards:
-            return "waiting_hand_deal"
+        if len(vis_cards) >= expected_max and (hud.hand_count is None or len(vis_cards) >= hud.hand_count):
+            self._stable_small_hand_sig = None
+            self._stable_small_hand_ticks = 0
+        else:
+            # Explicit empty-deck mismatch (e.g. 0/52, HUD says 5/8, visible cards != 5)
+            if hud.deck_left == 0 and hud.hand_count is not None and len(vis_cards) != hud.hand_count:
+                self._stable_small_hand_sig = None
+                self._stable_small_hand_ticks = 0
+                return "waiting_hand_deal"
+            # Fewer cards visible than HUD hand counter -> deal still in progress
+            if hud.hand_count is not None and len(vis_cards) < hud.hand_count:
+                self._stable_small_hand_sig = None
+                self._stable_small_hand_ticks = 0
+                return "waiting_hand_deal"
+            if deck_has_cards and (
+                (hud.hand_count is not None and hud.hand_count < expected_max)
+                or len(vis_cards) < expected_max
+            ):
+                # Bounded escape hatch if OCR dropped '0/52' (deck_left is None) on a genuine endgame small hand
+                if hud.deck_left is None and (hud.hand_count is None or len(vis_cards) == hud.hand_count):
+                    if small_hand_sig == self._stable_small_hand_sig:
+                        self._stable_small_hand_ticks += 1
+                    else:
+                        self._stable_small_hand_sig = small_hand_sig
+                        self._stable_small_hand_ticks = 1
+                    if self._stable_small_hand_ticks < 4:
+                        return "waiting_hand_deal"
+                else:
+                    self._stable_small_hand_sig = None
+                    self._stable_small_hand_ticks = 0
+                    return "waiting_hand_deal"
+            self._stable_small_hand_sig = None
+            self._stable_small_hand_ticks = 0
 
         playing_cards = [PlayingCard(rank=c.rank, suit=c.suit, uid=c.slot) for c in vis_cards]
         self.tracker.mark_observed_hand(playing_cards)
@@ -1186,6 +1228,7 @@ class ScarletGambitAssistant:
                     f"[verify] 出牌前检测到手牌几何变动（{clean_geom.get('estimated_count')} -> "
                     f"{fresh_geom.get('estimated_count') if fresh_geom else None}），取消点击等待稳定"
                 )
+                self._park_cursor_neutral()
                 return "waiting_hand_stable"
 
         # Click each selected card with configurable inter-click pacing (no fake sleeps in dry-run)
@@ -1347,6 +1390,17 @@ class ScarletGambitAssistant:
             has_hand = self.hand_reader.detect_hand_geometry(obs.frame_rgb) is not None
 
         state = classify_screen_state(obs.ocr_lines, self.locale_list, has_hand_cards=has_hand)
+        # P0-2 guard: If WinRT drops stylized '竞秘失败' on post-claim 2-button defeat screen,
+        # keep routing through defeat settlement unless explicit First-Clear marker is present.
+        if state == "clear_first_reward" and self._in_defeat_settlement:
+            ocr_compact = re.sub(r"\s+", "", " ".join((ln.get("text") or "") for ln in obs.ocr_lines)).lower()
+            has_first_clear_kw = any(
+                re.sub(r"\s+", "", kw).lower() in ocr_compact
+                for kw in self._ui_keywords("first_clear")
+                if kw
+            )
+            if not has_first_clear_kw:
+                state = "failure"
         hud = parse_hud_snapshot(obs.ocr_lines, screen_state=state)
         if hud.informants_max is not None and 1 <= hud.informants_max <= 12:
             self._hud_informants_max = hud.informants_max
@@ -1360,6 +1414,8 @@ class ScarletGambitAssistant:
             self._expected_post_claim_ft = None
         if state != "in_game":
             self._stuck_selected_ticks = 0
+            self._stable_small_hand_sig = None
+            self._stable_small_hand_ticks = 0
         if state != "stamina_popup":
             self._stamina_popup_retries = 0
         if state != "opponent_select":
@@ -1453,15 +1509,18 @@ class ScarletGambitAssistant:
         if state == "clear_summary":
             if self.cfg.dry_run:
                 return "clear_summary_dry"
+            summary_txt = " ".join((ln.get("text") or "") for ln in obs.ocr_lines)
+            explicit_win = any(k in summary_txt for k in ("完美通关", "窥秘成功", "竞秘成功", "Perfect Clear", "Victory"))
+            explicit_loss = any(k in summary_txt for k in ("失败", "Defeat", "Failed"))
             if self._in_active_run:
-                summary_txt = " ".join((ln.get("text") or "") for ln in obs.ocr_lines)
-                explicit_win = any(k in summary_txt for k in ("完美通关", "窥秘成功", "竞秘成功", "Perfect Clear", "Victory"))
-                explicit_loss = any(k in summary_txt for k in ("失败", "Defeat", "Failed"))
                 if (self._saw_clear_victory or explicit_win) and not explicit_loss:
                     self._stage_failures = 0
                 else:
                     self._stage_failures += 1
+                    self._in_defeat_settlement = True
                 self._in_active_run = False
+            elif explicit_loss:
+                self._in_defeat_settlement = True
             self.input_sink.click(BTN_CONTINUE[0], BTN_CONTINUE[1], reason="clear_summary_continue")
             return "clear_summary_continue"
 
@@ -1509,7 +1568,7 @@ class ScarletGambitAssistant:
                     return "clear_rewards_skip_unreadable"
                 self._reward_unreadable_ticks = 0
                 if ft < cost:
-                    if self._reward_adjust_clicks < 12:
+                    if self._reward_adjust_clicks < 16:
                         self._reward_adjust_clicks += 1
                         self.log(f"[stamina] 剩余空闲行程 {ft} < 当前批次消耗 {cost}，自动点 [-] 下调份数")
                         self.input_sink.click(BTN_REWARD_MINUS[0], BTN_REWARD_MINUS[1], reason="clear_rewards_minus")
@@ -1583,6 +1642,7 @@ class ScarletGambitAssistant:
         if state == "failure":
             if self.cfg.dry_run:
                 return "failure_dry"
+            self._in_defeat_settlement = True
             if self._in_active_run:
                 self._stage_failures += 1
                 self._in_active_run = False
@@ -1622,7 +1682,7 @@ class ScarletGambitAssistant:
                     else:
                         self._reward_unreadable_ticks = 0
                         if ft < cost:
-                            if self._reward_adjust_clicks < 12:
+                            if self._reward_adjust_clicks < 16:
                                 self._reward_adjust_clicks += 1
                                 self.log(f"[stamina] 失败领奖页空闲行程 {ft} < 消耗 {cost}，自动点 [-] 下调份数")
                                 self.input_sink.click(BTN_REWARD_MINUS[0], BTN_REWARD_MINUS[1], reason="failure_rewards_minus")
@@ -1665,7 +1725,7 @@ class ScarletGambitAssistant:
                     self.log(f"[progress] 难度 {self.cfg.difficulty} 连续失败已达上限 ({self.cfg.max_stage_retries})，安全停止")
                     return "stopped_failure"
                 if self.cfg.auto_continue or self.cfg.auto_progress or self._want_claim_rewards():
-                    forbidden_x = claim_btn[0] - 120
+                    forbidden_x = min(claim_btn[0] - 180, 1130)
                     if retry_btn is not None and retry_btn[0] < forbidden_x:
                         btn = retry_btn
                     elif BTN_FAILURE_RETRY_3BTN[0] < forbidden_x:
@@ -1695,11 +1755,28 @@ class ScarletGambitAssistant:
                 self.log(f"[progress] 难度 {self.cfg.difficulty} 连续失败已达上限 ({self.cfg.max_stage_retries})，安全停止")
                 return "stopped_failure"
             if self.cfg.auto_continue or self.cfg.auto_progress or self._want_claim_rewards():
-                has_reward_cues = any(
-                    k in full_fail_compact
-                    for k in ("领取奖励", "claimrewards", "空闲行程", "freetime", "消耗", "竞秘奖励", "竟秘奖励")
+                info_sub = parse_reward_claim_info(obs.ocr_lines)
+                has_reward_cues = (
+                    any(
+                        k in full_fail_compact
+                        for k in (
+                            "领取奖励",
+                            "claimrewards",
+                            "空闲行程",
+                            "freetime",
+                            "消耗",
+                            "耗费",
+                            "竞秘奖励",
+                            "竟秘奖励",
+                            "cost",
+                            "contention",
+                            "claim",
+                        )
+                    )
+                    or info_sub["selected_chests"] is not None
+                    or (exit_btn is not None and exit_btn[0] < 660)
                 )
-                if retry_btn is not None:
+                if retry_btn is not None and not (has_reward_cues and retry_btn[0] >= 1130):
                     btn = retry_btn
                 elif has_reward_cues:
                     # OCR may have missed Claim Rewards on a 3-button page -> use safe middle fallback, NEVER BTN_RETRY!
@@ -1816,19 +1893,37 @@ class ScarletGambitAssistant:
                 # 1. Prefer directly clicking target opponent's badge/name if OCR'd in right-side cards
                 target_badge = f"{self.opponent.index:02d}"
                 opp_raw = self.rules.get("opponents", {}).get(self.opponent.id, {})
-                target_names = [
-                    str(opp_raw.get("name", {}).get("zh", "")),
-                    str(opp_raw.get("name", {}).get("en", "")),
-                    target_badge,
-                ]
-                card_hit = find_button_center(
-                    obs.ocr_lines,
-                    [k for k in target_names if k],
-                    x_min=1050.0,
-                    x_max=1830.0,
-                    y_min=90.0,
-                    y_max=820.0,
-                )
+                name_zh = normalize_text(str(opp_raw.get("name", {}).get("zh", "")))
+                name_en = str(opp_raw.get("name", {}).get("en", "")).strip()
+                en_rx = re.compile(rf"\b{re.escape(name_en)}\b", re.IGNORECASE) if name_en else None
+                badge_rx = re.compile(rf"^\s*{re.escape(target_badge)}\s*$")
+                card_hit: tuple[int, int] | None = None
+                for ln in obs.ocr_lines:
+                    raw_txt = (ln.get("text") or "").strip()
+                    if not raw_txt:
+                        continue
+                    words = ln.get("words") or []
+                    xs = [w["x"] for w in words if "x" in w]
+                    ys = [w["y"] for w in words if "y" in w]
+                    x2s = [w["x"] + w.get("w", 0) for w in words if "x" in w]
+                    y2s = [w["y"] + w.get("h", 0) for w in words if "y" in w]
+                    if not xs:
+                        continue
+                    cx = (min(xs) + max(x2s)) / 2.0
+                    cy = (min(ys) + max(y2s)) / 2.0
+                    if not (1050.0 <= cx <= 1830.0 and 90.0 <= cy <= 820.0):
+                        continue
+                    norm_txt = normalize_text(raw_txt)
+                    zh_hit = bool(name_zh) and (name_zh in norm_txt)
+                    en_hit = bool(en_rx) and bool(en_rx.search(raw_txt))
+                    # Exact 2-digit badge ONLY (never false-match '0/2', '02/10', or '102'!)
+                    badge_hit = bool(badge_rx.fullmatch(raw_txt)) or (
+                        "/" not in raw_txt
+                        and any(bool(badge_rx.fullmatch((w.get("text") or "").strip())) for w in words)
+                    )
+                    if zh_hit or en_hit or badge_hit:
+                        card_hit = (int(round(cx)), int(round(cy)))
+                        break
                 if card_hit is not None:
                     self.input_sink.click(card_hit[0], 460, reason=f"opponent_select_switch_{self.opponent.id}")
                 else:
