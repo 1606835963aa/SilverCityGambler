@@ -177,7 +177,8 @@ const I18N = {
       finale_choice: "终幕选择", paused_unfocused: "失焦待命", failsafe: "已急停",
       round_banner: "回合过场", clear_summary: "通关结算", clear_rewards: "奖励结算",
       clear_first_reward: "首通/道具", modal_confirm: "玩法弹窗", stamina_popup: "体力弹窗",
-      stamina_done: "体力完成", all_stages_cleared: "全部通关", single_run_done: "本局完成", paused_menu: "游戏已暂停",
+      stamina_done: "体力完成", all_stages_cleared: "全部通关", single_run_done: "本局完成",
+      stopped_unconfirmed: "未确认停机", paused_menu: "游戏已暂停",
       failure: "挑战失败", level_select: "难度选择", opponent_select: "对手选择",
     },
     win_badge: "胜利",
@@ -190,7 +191,7 @@ const I18N = {
     log_tags: {
       system: "系统", runner: "运行", play: "出牌", shop: "商店",
       focus: "焦点", failsafe: "急停", hotkey: "热键", uipi: "权限",
-      unknown: "新卡", ingest: "入库", nav: "导航", verify: "校验", stamina: "体力", progress: "推关", error: "异常",
+      unknown: "新卡", ocr: "识别", ingest: "入库", nav: "导航", verify: "校验", stamina: "体力", progress: "推关", error: "异常",
     },
     action_labels: {
       play: "出牌", discard: "弃牌", shop_buy: "商店购买", shop_sell: "出售线人",
@@ -377,7 +378,8 @@ const I18N = {
       finale_choice: "Finale", paused_unfocused: "Standby", failsafe: "Failsafe",
       round_banner: "Round Intro", clear_summary: "Summary", clear_rewards: "Rewards",
       clear_first_reward: "Items", modal_confirm: "Modal", stamina_popup: "Stamina Guard",
-      stamina_done: "Stamina Done", all_stages_cleared: "All Cleared", single_run_done: "Run Done", paused_menu: "Paused",
+      stamina_done: "Stamina Done", all_stages_cleared: "All Cleared", single_run_done: "Run Done",
+      stopped_unconfirmed: "Stopped (Unconfirmed)", paused_menu: "Paused",
       failure: "Defeat", level_select: "Difficulty", opponent_select: "Opponent",
     },
     win_badge: "Win",
@@ -390,7 +392,7 @@ const I18N = {
     log_tags: {
       system: "SYS", runner: "RUN", play: "PLAY", shop: "SHOP",
       focus: "FOCUS", failsafe: "STOP", hotkey: "KEY", uipi: "ADMIN",
-      unknown: "NEW", ingest: "DB", nav: "NAV", verify: "CHECK", stamina: "FT", progress: "STAGE", error: "ERR",
+      unknown: "NEW", ocr: "OCR", ingest: "DB", nav: "NAV", verify: "CHECK", stamina: "FT", progress: "STAGE", error: "ERR",
     },
     action_labels: {
       play: "Play", discard: "Discard", shop_buy: "Shop Buy", shop_sell: "Sell",

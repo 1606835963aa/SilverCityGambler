@@ -1114,6 +1114,310 @@ console.log(JSON.stringify({ whenActive, whenIdle }));
         self.assertTrue(out["whenActive"])
         self.assertFalse(out["whenIdle"])
 
+    def test_stopped_unconfirmed_i18n_parity_and_warning_log_styling(self) -> None:
+        """stopped_unconfirmed exists in both ZH/EN screen_labels and unconfirmed stop logs style as warning."""
+        import re
+        import subprocess
+
+        with urllib.request.urlopen(f"{self.base_url}/app.js", timeout=5) as resp:
+            self.assertEqual(resp.status, 200)
+            js_src = resp.read().decode("utf-8")
+
+        node_bin = shutil.which("node")
+        self.assertIsNotNone(node_bin, "node is required for I18N check")
+        m_i18n = re.search(r"const I18N\s*=\s*(\{.*?\n\});", js_src, re.DOTALL)
+        self.assertIsNotNone(m_i18n)
+        assert m_i18n is not None
+        proc = subprocess.run(
+            [str(node_bin), "-e", f"const I18N = {m_i18n.group(1)}; console.log(JSON.stringify(I18N));"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=True,
+        )
+        i18n = json.loads(proc.stdout)
+        self.assertTrue(str(i18n["zh"]["screen_labels"].get("stopped_unconfirmed") or "").strip())
+        self.assertTrue(str(i18n["en"]["screen_labels"].get("stopped_unconfirmed") or "").strip())
+        self.assertEqual(set(i18n["zh"]["screen_labels"].keys()), set(i18n["en"]["screen_labels"].keys()))
+        self.assertEqual(set(i18n["zh"]["log_tags"].keys()), set(i18n["en"]["log_tags"].keys()))
+        self.assertIn("ocr", i18n["zh"]["log_tags"])
+
+        # Verify GuiController styles unconfirmed stop messages with level='warning'
+        self.controller.clear_logs()
+        for sample in (
+            "[stamina] 无法确认领奖结果，停止操作，请核对余额",
+            "[stamina] 未识别到领取按钮，停止操作",
+            "[stamina] 失败结算按钮布局不明，安全停止",
+            "[progress] 未确认进入新局，停止重复挑战",
+            "[nav] 难度切换未确认，停止开局",
+        ):
+            self.controller._runner_logger(sample)
+        logs = self.controller.get_state_snapshot()["logs"]
+        self.assertEqual(len(logs), 5)
+        for entry in logs:
+            self.assertEqual(entry["level"], "warning", f"Expected warning level for {entry}")
+
+    def test_portable_cards_preserves_edits_and_migrates_legacy_without_touching_base(self) -> None:
+        """PortableCards stores sparse edits in user_cards.json, migrates cards-v1.0.1.json once, and never modifies base cards.json."""
+        from scarlet_gambit.data_loader import CardDatabase, CardDef
+        from scarlet_gambit.gui.card_storage import PortableCards
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            base_path = root / "base_cards.json"
+            shutil.copy2(DEFAULT_CARDS_PATH, base_path)
+            base_bytes_before = base_path.read_bytes()
+            user_dir = root / "user"
+            user_dir.mkdir()
+
+            pc = PortableCards(base_path, user_dir)
+            base_db = CardDatabase.load(base_path)
+            bandit = base_db.get("inf_bandit")
+            assert bandit is not None
+            edited_bandit = CardDef(
+                id=bandit.id,
+                category=bandit.category,
+                rarity=bandit.rarity,
+                base_price=bandit.base_price,
+                name=dict(bandit.name),
+                ocr_aliases={"zh": [*bandit.ocr_aliases.get("zh", []), "强盜别名"], "en": list(bandit.ocr_aliases.get("en", []))},
+                effect_text=dict(bandit.effect_text),
+                upgrade_hand_type=bandit.upgrade_hand_type,
+                effects=list(bandit.effects),
+                confirmed=dict(bandit.confirmed),
+                notes=bandit.notes,
+            )
+            custom = CardDef(
+                id="inf_portable_custom",
+                category="informant",
+                rarity="rare",
+                base_price=6,
+                name={"en": "Portable Custom", "zh": "便携自定义"},
+                ocr_aliases={"zh": ["便携自定义"], "en": ["Portable Custom"]},
+                effect_text={"en": "+10 Mult", "zh": "+10 完整度"},
+                upgrade_hand_type=None,
+                effects=[],
+                confirmed={"en": True, "zh": True},
+                notes="custom",
+            )
+            pc.save_card(edited_bandit)
+            pc.save_card(custom)
+
+            # Base file must remain byte-for-byte identical
+            self.assertEqual(base_path.read_bytes(), base_bytes_before)
+            self.assertTrue((user_dir / "user_cards.json").is_file())
+
+            reloaded = PortableCards(base_path, user_dir).load()
+            b2 = reloaded.get("inf_bandit")
+            c2 = reloaded.get("inf_portable_custom")
+            assert b2 is not None and c2 is not None
+            self.assertIn("强盜别名", b2.ocr_aliases.get("zh", []))
+            self.assertEqual(c2.name["zh"], "便携自定义")
+
+            # Legacy migration from cards-v1.0.1.json
+            legacy_dir = root / "legacy_user"
+            legacy_dir.mkdir()
+            legacy_file = legacy_dir / "cards-v1.0.1.json"
+            legacy_db = CardDatabase.load(base_path)
+            legacy_db.upsert(custom)
+            legacy_db.save(legacy_file)
+
+            migrated_db = PortableCards(base_path, legacy_dir).load()
+            self.assertIsNotNone(migrated_db.get("inf_portable_custom"))
+            self.assertTrue((legacy_dir / "user_cards.json").is_file())
+            self.assertTrue(legacy_file.is_file(), "Legacy backup must be retained")
+            self.assertEqual(base_path.read_bytes(), base_bytes_before)
+
+    def test_portable_cards_official_promotion_never_erases_official_metadata(self) -> None:
+        """Promoting a user-added card (e.g. inf_double_dealer) into official cards.json never wipes official EN/ZH/effects/confirmed/rarity/price while unioning aliases and filling missing official locales."""
+        from dataclasses import replace as dc_replace
+        from scarlet_gambit.data_loader import CardDatabase, CardDef
+        from scarlet_gambit.gui.card_storage import PortableCards
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            official_db = CardDatabase.load(DEFAULT_CARDS_PATH)
+            official_dd = official_db.get("inf_double_dealer")
+            assert official_dd is not None
+            self.assertTrue(official_dd.name.get("en"))
+            self.assertTrue(official_dd.name.get("zh"))
+            self.assertTrue(official_dd.effects)
+
+            # Base v1 WITHOUT inf_double_dealer
+            base_v1 = root / "cards_v1.json"
+            CardDatabase([c for c in official_db.cards if c.id != "inf_double_dealer"]).save(base_v1)
+            user_dir = root / "user"
+            user_dir.mkdir()
+
+            # User adds inf_double_dealer with empty EN fields, stale rarity/price, empty effects, and custom aliases
+            user_dd = CardDef(
+                id="inf_double_dealer",
+                category="informant",
+                rarity="common",
+                base_price=4,
+                name={"en": "", "zh": "两面派"},
+                ocr_aliases={"zh": ["两面派用户别名"], "en": ["UserDD"]},
+                effect_text={"en": "", "zh": "旧用户描述"},
+                upgrade_hand_type=None,
+                effects=[],
+                confirmed={"en": False, "zh": True},
+                notes="Added via GUI",
+            )
+            PortableCards(base_v1, user_dir).save_card(user_dd)
+
+            # Upgrade to full official Base v2 -> official metadata MUST win completely; user aliases unioned
+            upgraded = PortableCards(DEFAULT_CARDS_PATH, user_dir).load()
+            dd = upgraded.get("inf_double_dealer")
+            assert dd is not None
+            self.assertEqual(dd.name["en"], official_dd.name["en"])
+            self.assertEqual(dd.name["zh"], official_dd.name["zh"])
+            self.assertEqual(dd.effect_text["en"], official_dd.effect_text["en"])
+            self.assertEqual(dd.effect_text["zh"], official_dd.effect_text["zh"])
+            self.assertEqual(dd.confirmed["en"], official_dd.confirmed["en"])
+            self.assertEqual(dd.confirmed["zh"], official_dd.confirmed["zh"])
+            self.assertEqual(dd.rarity, official_dd.rarity)
+            self.assertEqual(dd.base_price, official_dd.base_price)
+            self.assertEqual(dd.effects, official_dd.effects)
+            self.assertIn("两面派用户别名", dd.ocr_aliases.get("zh", []))
+            self.assertIn("UserDD", dd.ocr_aliases.get("en", []))
+            for a in official_dd.ocr_aliases.get("zh", []):
+                self.assertIn(a, dd.ocr_aliases.get("zh", []))
+
+            # Partial official promotion (official has EN filled, ZH missing) -> fills ONLY missing ZH locale!
+            partial_dd = dc_replace(
+                official_dd,
+                name={"en": official_dd.name["en"], "zh": ""},
+                effect_text={"en": official_dd.effect_text["en"], "zh": ""},
+                confirmed={"en": True, "zh": False},
+            )
+            base_v2_partial = root / "cards_v2_partial.json"
+            partial_cards = [partial_dd if c.id == "inf_double_dealer" else c for c in official_db.cards]
+            CardDatabase(partial_cards).save(base_v2_partial)
+
+            merged_partial = PortableCards(base_v2_partial, user_dir).load()
+            dd_p = merged_partial.get("inf_double_dealer")
+            assert dd_p is not None
+            self.assertEqual(dd_p.name["en"], official_dd.name["en"])
+            self.assertEqual(dd_p.name["zh"], "两面派")
+            self.assertEqual(dd_p.effect_text["en"], official_dd.effect_text["en"])
+            self.assertEqual(dd_p.effect_text["zh"], "旧用户描述")
+            self.assertTrue(dd_p.confirmed["en"])
+            self.assertTrue(dd_p.confirmed["zh"])
+
+    def test_portable_cards_corrupt_json_and_malformed_entries_degrade_gracefully_in_gui_controller(self) -> None:
+        """Corrupt user_cards.json, non-dict root, and malformed entries degrade gracefully in GuiController; /api/pending/ingest writes user_cards.json without modifying base."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            base_copy = root / "base_cards.json"
+            shutil.copy2(DEFAULT_CARDS_PATH, base_copy)
+            base_bytes = base_copy.read_bytes()
+
+            # 1. Corrupt JSON -> boots cleanly with full official DB + warning log
+            u1 = root / "u1"
+            u1.mkdir()
+            (u1 / "user_cards.json").write_text("{corrupt", encoding="utf-8")
+            ctrl1 = GuiController(
+                cards_path=base_copy,
+                user_cards_dir=u1,
+                pending_dir=root / "p1",
+                enable_hotkeys=False,
+                enable_env_monitor=False,
+                enable_auto_update_check=False,
+                settings_path=root / "s1.json",
+                feedback_queue_dir=root / "f1",
+            )
+            try:
+                self.assertEqual(len(ctrl1.card_db.cards), 79)
+                self.assertTrue(any(e["level"] == "warning" for e in ctrl1.get_state_snapshot()["logs"]))
+            finally:
+                ctrl1.shutdown()
+
+            # 2. Non-dict root -> boots cleanly with full official DB + warning log
+            u2 = root / "u2"
+            u2.mkdir()
+            (u2 / "user_cards.json").write_text("[]", encoding="utf-8")
+            ctrl2 = GuiController(
+                cards_path=base_copy,
+                user_cards_dir=u2,
+                pending_dir=root / "p2",
+                enable_hotkeys=False,
+                enable_env_monitor=False,
+                enable_auto_update_check=False,
+                settings_path=root / "s2.json",
+                feedback_queue_dir=root / "f2",
+            )
+            try:
+                self.assertEqual(len(ctrl2.card_db.cards), 79)
+                self.assertTrue(any(e["level"] == "warning" for e in ctrl2.get_state_snapshot()["logs"]))
+            finally:
+                ctrl2.shutdown()
+
+            # 3. Malformed entries alongside valid custom entry -> loads valid custom + ignores malformed
+            #    and POST /api/pending/ingest writes user_cards.json without touching base_cards.json!
+            u3 = root / "u3"
+            u3.mkdir()
+            (u3 / "user_cards.json").write_text(
+                json.dumps(
+                    {
+                        "bad_str": "not-a-dict",
+                        "bad_cat": {"id": "bad_cat", "category": "bogus_cat", "unknown_field": 123},
+                        "inf_valid_custom": {
+                            "id": "inf_valid_custom",
+                            "category": "informant",
+                            "rarity": "common",
+                            "base_price": 5,
+                            "name": {"en": "Valid Custom", "zh": "合法自定义"},
+                            "ocr_aliases": {"zh": ["合法自定义"], "en": ["Valid Custom"]},
+                            "effect_text": {"en": "+10 Chips", "zh": "+10 传闻"},
+                            "confirmed": {"en": True, "zh": True},
+                            "unknown_future_key": "ignored_safely",
+                        },
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+            ctrl3 = GuiController(
+                cards_path=base_copy,
+                user_cards_dir=u3,
+                pending_dir=root / "p3",
+                enable_hotkeys=False,
+                enable_env_monitor=False,
+                enable_auto_update_check=False,
+                settings_path=root / "s3.json",
+                feedback_queue_dir=root / "f3",
+            )
+            srv3 = LocalGuiServer(ctrl3, host="127.0.0.1", port=0)
+            url3 = srv3.start().rstrip("/")
+            hdrs3 = {"X-SG-Token": srv3.token}
+            try:
+                self.assertIsNotNone(ctrl3.card_db.get("inf_valid_custom"))
+                self.assertIsNone(ctrl3.card_db.get("bad_cat"))
+                self.assertTrue(any(e["level"] == "warning" for e in ctrl3.get_state_snapshot()["logs"]))
+
+                code, res = _http_json(
+                    f"{url3}/api/pending/ingest",
+                    method="POST",
+                    payload={
+                        "id": "inf_ingested_portable",
+                        "category": "informant",
+                        "rarity": "uncommon",
+                        "base_price": 6,
+                        "name_zh": "便携入库卡",
+                        "name_en": "Portable Ingested",
+                    },
+                    headers=hdrs3,
+                )
+                self.assertEqual(code, 200)
+                self.assertTrue(res["ok"])
+                self.assertIsNotNone(ctrl3.card_db.get("inf_ingested_portable"))
+                saved_json = json.loads((u3 / "user_cards.json").read_text("utf-8"))
+                self.assertIn("inf_ingested_portable", saved_json)
+                self.assertEqual(base_copy.read_bytes(), base_bytes)
+            finally:
+                ctrl3.shutdown()
+                srv3.stop()
+
 
 if __name__ == "__main__":
     unittest.main()

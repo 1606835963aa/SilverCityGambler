@@ -75,6 +75,7 @@ No Python installation required — download the standalone Windows desktop app:
 > - **Administrator Elevation (Windows UIPI)**: If *Silver Palace* runs elevated, click **"Relaunch as Admin"** in the top bar so OS clicks are not blocked. Previewing, browsing the Card Catalog, and running offline simulations work without elevation.
 > - **Instant Failsafes**: **`F9`** Start/Stop · **`F12`** / **`Pause`** Emergency Stop · Flick mouse to **top-left `(0, 0)`** to abort · Alt-tabbing out pauses gently without stealing window focus.
 > - **Checksum Verification**: Because open-source builds are unsigned, Windows SmartScreen may warn on first launch. Verify via `SHA256SUMS.txt` on the release page or build directly from source below.
+> - **Portable Card Edits (`user_cards.json`)**: GUI card edits in portable EXE builds are saved to `user_cards.json` beside the EXE so upgrades never erase your local edits. If you ingested cards in v1.0.1, back up `_internal/data/cards.json` (or `data/cards.json`) as `cards-v1.0.1.json` beside the new EXE before upgrading to auto-migrate differences once while keeping the backup; copy `user_cards.json` with the EXE when moving folders.
 
 ---
 
@@ -167,7 +168,7 @@ python -X utf8 tools/build_release.py --version v1.0.1
 Before opening a Pull Request, run all three checks:
 
 ```powershell
-# 1. Deterministic offline test suite (engine + vision/FSM + updater/feedback security + GUI API + privacy contracts, 140 tests)
+# 1. Deterministic offline test suite (engine + vision/FSM + updater/feedback security + GUI API + privacy contracts, 166 tests)
 python -X utf8 -m unittest discover -s tests -v
 
 # 2. Offline strategy win-rate benchmark

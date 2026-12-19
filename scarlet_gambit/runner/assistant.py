@@ -32,6 +32,7 @@ from scarlet_gambit.engine.models import (
     RoundState,
     ShopOffer,
     ShopState,
+    automated_offers,
 )
 from scarlet_gambit.engine.play_planner import PlayPlanner
 from scarlet_gambit.engine.scoring import ScoringEngine, default_hand_levels
@@ -40,7 +41,6 @@ from scarlet_gambit.paths import app_root
 from scarlet_gambit.vision.cards_vision import HandVisionReader, normalize_to_logical_1080p
 from scarlet_gambit.vision.coordinates import (
     BTN_CHALLENGE,
-    BTN_CLAIM_REWARD,
     BTN_CONTINUE,
     BTN_DISCARD,
     BTN_FAILURE_RETRY_3BTN,
@@ -53,7 +53,6 @@ from scarlet_gambit.vision.coordinates import (
     BTN_OPPONENT_PAGE_PREV,
     BTN_PLAY,
     BTN_RESET_HAND,
-    BTN_RETRY,
     BTN_REWARD_MINUS,
     BTN_SHOP_NEXT_ROUND,
     BTN_SHOP_REROLL,
@@ -253,7 +252,10 @@ class ScarletGambitAssistant:
         self._stamina_exhausted: bool = False
         self._claimed_this_settlement: bool = False
         self._reward_adjust_clicks: int = 0
-        self._claim_clicks_this_settlement: int = 0
+        self._claim_confirm_ticks: int = 0
+        self._retry_layout_ticks: int = 0
+        self._retry_pending: bool = False
+        self._retry_ticks: int = 0
         self._reward_unreadable_ticks: int = 0
         self._stamina_popup_retries: int = 0
         self._expected_post_claim_ft: int | None = None
@@ -287,6 +289,7 @@ class ScarletGambitAssistant:
         self._stable_small_hand_sig = None
         self._stable_small_hand_ticks = 0
         self._pending_score_check = None
+        self.scoring.reset_round_counters(self.informants)
         self.tracker.start_round()
 
     def reset_run_state(self) -> None:
@@ -300,6 +303,10 @@ class ScarletGambitAssistant:
         self._reset_round_trackers()
         self._saw_clear_victory = False
         self._in_defeat_settlement = False
+        self._claim_confirm_ticks = 0
+        self._retry_layout_ticks = 0
+        self._retry_pending = False
+        self._retry_ticks = 0
         self._hud_informants_max = None
         self._round_end_mutated_round = 0
         self.reroll_cost = int(self.rules["economy"]["reroll_base_cost"])
@@ -352,22 +359,19 @@ class ScarletGambitAssistant:
         return self.locales.get(self.active_locale_key, self.locale_list[0])
 
     @staticmethod
-    def _is_difficulty_selected(
-        ocr_lines: list[dict[str, Any]],
-        target_diff: str,
-        opponent_id: str = "red_rose",
-    ) -> bool:
-        """Check whether the right-hand stage detail panel currently displays `target_diff` (exact Roman match)."""
-        want = normalize_opponent_difficulty(opponent_id, target_diff).lower()
+    def _detail_difficulties(ocr_lines: list[dict[str, Any]]) -> set[str]:
+        """Exclude left navigation rows (x < 960). Conflicting detail readings cannot authorize a start."""
+        detail: set[str] = set()
+        unlocated: set[str] = set()
         for ln in ocr_lines:
-            raw = (ln.get("text") or "").strip().lower()
-            compact = re.sub(r"\s+", "", raw)
-            m = re.search(r"(?:难度|difficulty)([ivx1l|丨]+)", compact)
-            if m:
-                token = m.group(1).replace("1", "i").replace("l", "i").replace("|", "i").replace("丨", "i")
-                if token == want:
-                    return True
-        return False
+            compact = re.sub(r"\s+", "", ln.get("text") or "").lower()
+            words = ln.get("words") or []
+            if words and min(w["x"] for w in words if "x" in w) < 960:
+                continue
+            for token in re.findall(r"(?:难度|difficulty)([ivx1l|丨]+)", compact):
+                roman = re.sub(r"[1l|丨]", "i", token).upper()
+                (detail if words else unlocated).add(roman)
+        return detail or unlocated
 
     def _set_active_difficulty(self, difficulty: str) -> None:
         norm_diff = normalize_opponent_difficulty(self.opponent.id, difficulty)
@@ -518,11 +522,90 @@ class ScarletGambitAssistant:
             f"[stamina] 空闲行程已打空（剩余 {ft_str}/300，不足 5 点），打空目标达成，安全停机",
         )
 
+    def _request_claim(self, btn: tuple[int, int], ft: int, cost: int, reason: str) -> str:
+        if not self._want_claim_rewards() or self._claimed_this_settlement:
+            self._emit_telemetry(screen_state="stopped_unconfirmed", last_outcome="stopped_unconfirmed")
+            return "stopped_unconfirmed"
+        self.input_sink.click(btn[0], btn[1], reason=reason)
+        self._expected_post_claim_ft = max(0, ft - cost)
+        self._claim_confirm_ticks = 0
+        self.log(f"[stamina] 已请求领奖，等待结算确认（体力 {ft}，消耗 {cost}）")
+        self._emit_telemetry(screen_state="failure" if reason == "failure_rewards_claim" else "clear_rewards")
+        return reason
+
+    @staticmethod
+    def _has_reward_cues(lines: list[dict[str, Any]]) -> bool:
+        # A Free Time balance can remain visible after claiming.
+        text = normalize_text(" ".join(ln.get("text") or "" for ln in lines))
+        keywords = ("领取奖励", "claim", "消耗", "耗费", "cost", "竞秘奖励", "竟秘奖励", "contentionrewards")
+        return parse_reward_claim_info(lines)["cost"] is not None or any(k in text for k in keywords)
+
+    def _two_button_retry(self, lines: list[dict[str, Any]]) -> tuple[int, int] | None:
+        """Require both buttons at their post-claim positions before clicking on the right."""
+        left = find_button_center(lines, self._ui_keywords("exit"), y_min=880, x_min=660, x_max=800)
+        right = find_button_center(
+            lines,
+            self._ui_keywords("retry") + self._ui_keywords("rechallenge"),
+            y_min=880,
+            x_min=1130,
+            x_max=1370,
+        )
+        if not left or not right or abs(left[1] - right[1]) > 50:
+            return None
+        if self._has_reward_cues(lines):
+            return None
+        return right
+
+    def _post_claim_screen_confirmed(self, state: str, lines: list[dict[str, Any]]) -> bool:
+        if state == "failure":
+            return self._two_button_retry(lines) is not None
+        if state == "clear_first_reward":
+            if self._has_reward_cues(lines):
+                return False
+            if self._two_button_retry(lines) is not None:
+                return True
+            exit_btn = find_button_center(lines, self._ui_keywords("exit"), y_min=880)
+            claim_btn = find_button_center(lines, self._ui_keywords("claim_rewards"), y_min=860)
+            return exit_btn is not None and claim_btn is None
+        return False
+
+    def _check_pending_claim(self, state: str, lines: list[dict[str, Any]], ft: int | None) -> str | None:
+        expected = self._expected_post_claim_ft
+        if expected is None or state == "stamina_popup":
+            return None
+        # Allow +1 natural Free Time regen while claim animation settles; never retry a debit on unchanged UI.
+        ft_matches = ft is not None and expected <= ft <= expected + 1
+        transitioned = self._post_claim_screen_confirmed(state, lines)
+        if (transitioned and (ft is None or ft_matches)) or (
+            state in ("level_select", "opponent_select") and ft_matches
+        ):
+            self._free_time_remaining = ft if ft is not None else expected
+            self._expected_post_claim_ft = None
+            self._claimed_this_settlement = True
+            self._rewards_claimed_runs += 1
+            self._claim_confirm_ticks = 0
+            self.log(f"[stamina] 已确认领取 {self._rewards_claimed_runs} 次")
+            return None
+        self._claim_confirm_ticks += 1
+        if self._claim_confirm_ticks >= 6:
+            self.log("[stamina] 无法确认领奖结果，停止操作，请核对余额")
+            self._emit_telemetry(screen_state="stopped_unconfirmed", last_outcome="stopped_unconfirmed")
+            return "stopped_unconfirmed"
+        return "waiting_claim_confirmation"
+
+    def _request_retry(self, btn: tuple[int, int], reason: str = "failure_retry") -> str:
+        self.input_sink.click(btn[0], btn[1], reason=reason)
+        self._retry_pending = True
+        self._retry_ticks = 0
+        self._retry_layout_ticks = 0
+        return reason
+
     def _reset_settlement_claim_state(self) -> None:
         self._claimed_this_settlement = False
         self._in_defeat_settlement = False
         self._reward_adjust_clicks = 0
-        self._claim_clicks_this_settlement = 0
+        self._claim_confirm_ticks = 0
+        self._retry_layout_ticks = 0
         self._reward_unreadable_ticks = 0
 
     def _enqueue_unknown_offers(
@@ -955,21 +1038,8 @@ class ScarletGambitAssistant:
         )
         # Live runner currently activates Informants & Lagers directly; exclude unactivated Wax Seals
         # (e.g. Data Leak sits in right seal slot until manually clicked) so clues go into Informants/Lagers.
-        planner_offers = [
-            ShopOffer(
-                slot_index=o.slot_index,
-                card_id=o.card_id,
-                category=o.category,
-                price=o.price,
-                edition=o.edition,
-                fated=o.fated,
-                sold_out=True if o.category == "seal" else o.sold_out,
-                raw_name=o.raw_name,
-            )
-            for o in offers
-        ]
         sstate = ShopState(
-            offers=planner_offers,
+            offers=automated_offers(offers),
             clues=clues,
             informants=self.informants,
             hand_levels=self.hand_levels,
@@ -1138,9 +1208,6 @@ class ScarletGambitAssistant:
             self._in_shop = False
             self._reset_shop_settle_state(leaving_shop=True)
             self.clue_ledger.on_leave_shop()
-        if hud.round_num and hud.round_num != self.current_round:
-            self.current_round = hud.round_num
-            self._reset_round_trackers()
         if hud.total_rounds:
             self.total_rounds = hud.total_rounds
         if hud.score_target is not None and hud.score_target >= 100:
@@ -1288,7 +1355,10 @@ class ScarletGambitAssistant:
                         self._anomaly_error_logged = True
                         self.log(f"[feedback] anomaly collector hook skipped: {exc}")
 
-        playing_cards = [PlayingCard(rank=c.rank, suit=c.suit, uid=c.slot) for c in vis_cards]
+        playing_cards = [
+            PlayingCard(rank=c.rank, suit=c.suit, uid=c.slot, insignia=getattr(c, "insignia", None))
+            for c in vis_cards
+        ]
         self.tracker.mark_observed_hand(playing_cards)
 
         target = target_eff if (target_eff is not None and target_eff >= 100) else self._estimate_next_threshold(self.current_round)
@@ -1502,6 +1572,7 @@ class ScarletGambitAssistant:
                 deck_insignia_types=self.tracker.insignia_type_count,
                 mutate_informants=True,
             )
+            self._round_discards_left += br_live.discards_gained
             if br_live.hand_upgrade_triggered:
                 ht = br_live.hand_upgrade_triggered
                 self.hand_levels[ht] = self.hand_levels.get(ht, 1) + 1
@@ -1550,6 +1621,10 @@ class ScarletGambitAssistant:
                 return "ocr_timeout_retry"
             raise
         self._consecutive_ocr_timeouts = 0
+        if self._selection_interrupted():
+            self.log("[focus] 截屏/OCR 期间游戏失焦或收到停止信号，丢弃本帧")
+            self._emit_telemetry(screen_state="paused_unfocused")
+            return "paused_unfocused"
 
         if self.cfg.locale == "auto" and obs.ocr_lines:
             self.active_locale_key = detect_locale_from_ocr(obs.ocr_lines, self.locales, current=self.active_locale_key)
@@ -1598,16 +1673,30 @@ class ScarletGambitAssistant:
                     self._anomaly_error_logged = True
                     self.log(f"[feedback] anomaly collector hook skipped: {exc}")
         hud = parse_hud_snapshot(obs.ocr_lines, screen_state=state)
+        if self._retry_pending:
+            if state in ("in_game", "level_select", "opponent_select") or (
+                state == "round_banner" and hud.round_num in (None, 1)
+            ):
+                self._retry_pending = False
+                self._retry_ticks = 0
+                self.reset_run_state()
+            elif state != "stamina_popup":
+                self._retry_ticks += 1
+                if self._retry_ticks >= 12:
+                    self.log("[progress] 未确认进入新局，停止重复挑战")
+                    self._emit_telemetry(screen_state="stopped_unconfirmed", last_outcome="stopped_unconfirmed")
+                    return "stopped_unconfirmed"
+                return "waiting_retry"
         if hud.informants_max is not None and 1 <= hud.informants_max <= 12:
             self._hud_informants_max = hud.informants_max
         ft_pair = parse_free_time(obs.ocr_lines)
         if ft_pair is not None:
             self._free_time_remaining = ft_pair[0]
-            self._expected_post_claim_ft = None
-        elif state in ("clear_first_reward", "level_select", "opponent_select") and self._expected_post_claim_ft is not None:
-            # OCR missed X/300 right after claiming -> use expected post-claim balance instead of stale pre-claim value
-            self._free_time_remaining = self._expected_post_claim_ft
-            self._expected_post_claim_ft = None
+        pending_claim = self._check_pending_claim(state, obs.ocr_lines, ft_pair[0] if ft_pair else None)
+        if pending_claim:
+            return pending_claim
+        if state != "failure":
+            self._retry_layout_ticks = 0
         if state != "in_game":
             self._stuck_selected_ticks = 0
             self._stable_small_hand_sig = None
@@ -1732,9 +1821,6 @@ class ScarletGambitAssistant:
             # Ironclad guard: NEVER spend crystals/items to refill Free Time!
             self._stamina_exhausted = True
             self._expected_post_claim_ft = None
-            if self._claimed_this_settlement:
-                self._rewards_claimed_runs = max(0, self._rewards_claimed_runs - 1)
-                self._claimed_this_settlement = False
             self._stamina_popup_retries += 1
             if self._stamina_popup_retries > 3:
                 self.log("[stamina] 补充/确认弹窗连续 3 次未能关闭，已安全停机（绝不点确定）")
@@ -1750,7 +1836,7 @@ class ScarletGambitAssistant:
                 return "clear_rewards_dry"
             if self._want_claim_rewards():
                 info = parse_reward_claim_info(obs.ocr_lines)
-                ft = info["free_time"] if info["free_time"] is not None else self._free_time_remaining
+                ft = info["free_time"]
                 cost = info["cost"]
                 if ft is not None and ft < 5:
                     self._stamina_exhausted = True
@@ -1782,34 +1868,18 @@ class ScarletGambitAssistant:
                     btn = find_button_center(obs.ocr_lines, ["跳过", "Skip", "退出", "Exit"], y_min=880) or BTN_SKIP_REWARD
                     self.input_sink.click(btn[0], btn[1], reason="clear_rewards_skip_empty")
                     return "clear_rewards_skip_empty"
-                if self._claim_clicks_this_settlement < 2:
-                    btn = find_button_center(obs.ocr_lines, self._ui_keywords("claim_rewards"), y_min=880) or BTN_CLAIM_REWARD
-                    self.input_sink.click(btn[0], btn[1], reason="clear_rewards_claim")
-                    self._claim_clicks_this_settlement += 1
-                    if not self._claimed_this_settlement:
-                        self._claimed_this_settlement = True
-                        self._rewards_claimed_runs += 1
-                    self._expected_post_claim_ft = max(0, ft - cost)
-                    mode_tag = (
-                        "打到空"
-                        if self.cfg.claim_rewards_mode == "drain"
-                        else f"{self._rewards_claimed_runs}/{self.cfg.claim_rewards_limit}"
-                    )
-                    self.log(
-                        f"[stamina] 自动领取竞秘奖励（{mode_tag}，批次消耗={cost}，当前体力={ft}/300）"
-                    )
-                    self._emit_telemetry(screen_state="clear_rewards")
-                    return "clear_rewards_claim"
-                # Button did not leave page after 2 attempts (e.g. disabled / insufficient stamina)
-                self._stamina_exhausted = True
-                self._expected_post_claim_ft = None
-                if self._claimed_this_settlement:
-                    self._rewards_claimed_runs = max(0, self._rewards_claimed_runs - 1)
-                    self._claimed_this_settlement = False
-                self.log("[stamina] 领取奖励按钮无响应（可能体力不足），安全回退为跳过")
-                btn = find_button_center(obs.ocr_lines, ["跳过", "Skip", "退出", "Exit"], y_min=880) or BTN_SKIP_REWARD
-                self.input_sink.click(btn[0], btn[1], reason="clear_rewards_skip_fallback")
-                return "clear_rewards_skip_empty"
+                btn = find_button_center(
+                    obs.ocr_lines,
+                    self._ui_keywords("claim_rewards"),
+                    y_min=880,
+                    x_min=1130,
+                    x_max=1470,
+                )
+                if btn is None:
+                    self.log("[stamina] 未识别到领取按钮，停止操作")
+                    self._emit_telemetry(screen_state="stopped_unconfirmed", last_outcome="stopped_unconfirmed")
+                    return "stopped_unconfirmed"
+                return self._request_claim(btn, ft, cost, "clear_rewards_claim")
 
             # Default / finished claiming: safely skip without spending Free Time
             btn = find_button_center(obs.ocr_lines, ["跳过", "Skip", "退出", "Exit"], y_min=880) or BTN_SKIP_REWARD
@@ -1826,12 +1896,9 @@ class ScarletGambitAssistant:
             if mode in ("drain", "count") and self._free_time_remaining is not None and self._free_time_remaining < 5:
                 self._stamina_exhausted = True
             if not self.cfg.auto_progress and (self._want_claim_rewards() or self.cfg.auto_continue):
-                re_btn = find_button_center(obs.ocr_lines, self._ui_keywords("rechallenge"), y_min=880)
+                re_btn = self._two_button_retry(obs.ocr_lines)
                 if re_btn is not None:
-                    self.input_sink.click(re_btn[0], re_btn[1], reason="rechallenge_next_run")
-                    self.reset_run_state()
-                    self._in_active_run = True
-                    return "rechallenge_next_run"
+                    return self._request_retry(re_btn, "rechallenge_next_run")
             btn = find_button_center(obs.ocr_lines, self._ui_keywords("exit"), y_min=880) or BTN_FIRST_CLEAR_EXIT
             self.input_sink.click(btn[0], btn[1], reason="first_clear_exit")
             if not self.cfg.auto_progress and not self.cfg.auto_continue and self._stamina_goal_finished():
@@ -1870,7 +1937,7 @@ class ScarletGambitAssistant:
             if claim_btn is not None:
                 if self._want_claim_rewards():
                     info = parse_reward_claim_info(obs.ocr_lines)
-                    ft = info["free_time"] if info["free_time"] is not None else self._free_time_remaining
+                    ft = info["free_time"]
                     cost = info["cost"]
                     if ft is not None and ft < 5:
                         self._stamina_exhausted = True
@@ -1892,30 +1959,8 @@ class ScarletGambitAssistant:
                                 return "failure_rewards_adjust_minus"
                             self._stamina_exhausted = True
                             self.log(f"[stamina] 多次下调份数后体力仍不足（{ft} < {cost}），拒绝盲领")
-                        elif self._claim_clicks_this_settlement < 2:
-                            self.input_sink.click(claim_btn[0], claim_btn[1], reason="failure_rewards_claim")
-                            self._claim_clicks_this_settlement += 1
-                            if not self._claimed_this_settlement:
-                                self._claimed_this_settlement = True
-                                self._rewards_claimed_runs += 1
-                            self._expected_post_claim_ft = max(0, ft - cost)
-                            mode_tag = (
-                                "打到空"
-                                if self.cfg.claim_rewards_mode == "drain"
-                                else f"{self._rewards_claimed_runs}/{self.cfg.claim_rewards_limit}"
-                            )
-                            self.log(
-                                f"[stamina] 失败结算自动领取竞秘奖励（{mode_tag}，批次消耗={cost}，当前体力={ft}/300）"
-                            )
-                            self._emit_telemetry(screen_state="failure")
-                            return "failure_rewards_claim"
-                        else:
-                            self._stamina_exhausted = True
-                            self._expected_post_claim_ft = None
-                            if self._claimed_this_settlement:
-                                self._rewards_claimed_runs = max(0, self._rewards_claimed_runs - 1)
-                                self._claimed_this_settlement = False
-                            self.log("[stamina] 失败结算页领取奖励按钮无响应，停止领奖")
+                        elif 1130 <= claim_btn[0] <= 1470:
+                            return self._request_claim(claim_btn, ft, cost, "failure_rewards_claim")
 
                 # Not claiming (off / exhausted / limit reached / unreadable): NEVER click Claim Rewards!
                 if not self.cfg.auto_progress and not self.cfg.auto_continue and self._stamina_goal_finished():
@@ -1928,23 +1973,17 @@ class ScarletGambitAssistant:
                     return "stopped_failure"
                 if self.cfg.auto_continue or self.cfg.auto_progress or self._want_claim_rewards():
                     forbidden_x = min(claim_btn[0] - 180, 1130)
-                    if retry_btn is not None and retry_btn[0] < forbidden_x:
+                    if retry_btn is not None and 840 <= retry_btn[0] < forbidden_x:
                         btn = retry_btn
                     elif BTN_FAILURE_RETRY_3BTN[0] < forbidden_x:
                         btn = BTN_FAILURE_RETRY_3BTN
                     else:
                         self.log("[stamina] 失败 3 按钮页未找到安全重新挑战坐标（避开领取奖励），安全停止")
                         return "stopped_failure"
-                    self.input_sink.click(btn[0], btn[1], reason="failure_retry")
-                    self.reset_run_state()
-                    self._in_active_run = True
-                    return "failure_retry"
+                    return self._request_retry(btn)
                 return "stopped_failure"
 
             # Sub-screen 3: Defeat Post-Claim / 2-button screen (Exit | Rechallenge, NO Claim Rewards)
-            if ft_pair is None and self._expected_post_claim_ft is not None:
-                self._free_time_remaining = self._expected_post_claim_ft
-                self._expected_post_claim_ft = None
             mode = str(self.cfg.claim_rewards_mode or "off").lower()
             if mode in ("drain", "count") and self._free_time_remaining is not None and self._free_time_remaining < 5:
                 self._stamina_exhausted = True
@@ -1957,38 +1996,20 @@ class ScarletGambitAssistant:
                 self.log(f"[progress] 难度 {self.cfg.difficulty} 连续失败已达上限 ({self.cfg.max_stage_retries})，安全停止")
                 return "stopped_failure"
             if self.cfg.auto_continue or self.cfg.auto_progress or self._want_claim_rewards():
-                info_sub = parse_reward_claim_info(obs.ocr_lines)
-                has_reward_cues = (
-                    any(
-                        k in full_fail_compact
-                        for k in (
-                            "领取奖励",
-                            "claimrewards",
-                            "空闲行程",
-                            "freetime",
-                            "消耗",
-                            "耗费",
-                            "竞秘奖励",
-                            "竟秘奖励",
-                            "cost",
-                            "contentionrewards",
-                            "claim",
-                        )
-                    )
-                    or info_sub["selected_chests"] is not None
-                    or (exit_btn is not None and exit_btn[0] < 660)
-                )
-                if retry_btn is not None and not (has_reward_cues and retry_btn[0] >= 1130):
-                    btn = retry_btn
-                elif has_reward_cues:
-                    # OCR may have missed Claim Rewards on a 3-button page -> use safe middle fallback, NEVER BTN_RETRY!
-                    btn = BTN_FAILURE_RETRY_3BTN
-                else:
-                    btn = BTN_RETRY
-                self.input_sink.click(btn[0], btn[1], reason="failure_retry")
-                self.reset_run_state()
-                self._in_active_run = True
-                return "failure_retry"
+                has_reward_cues = self._has_reward_cues(obs.ocr_lines) or (exit_btn is not None and exit_btn[0] < 660)
+                if retry_btn is not None and 840 <= retry_btn[0] < 1130:
+                    return self._request_retry(retry_btn)
+                if has_reward_cues:
+                    return self._request_retry(BTN_FAILURE_RETRY_3BTN)
+                right = self._two_button_retry(obs.ocr_lines)
+                if right is not None:
+                    return self._request_retry(right)
+                self._retry_layout_ticks += 1
+                if self._retry_layout_ticks >= 3:
+                    self.log("[stamina] 失败结算按钮布局不明，安全停止")
+                    self._emit_telemetry(screen_state="stopped_unconfirmed", last_outcome="stopped_unconfirmed")
+                    return "stopped_unconfirmed"
+                return "waiting_retry_layout"
             return "stopped_failure"
 
         if state == "level_select":
@@ -2012,58 +2033,70 @@ class ScarletGambitAssistant:
                 self.log(f"[progress] 难度 {self.cfg.difficulty} 连续失败已达上限 ({self.cfg.max_stage_retries})，安全停止")
                 return "stopped_failure"
 
+            selected_visually = False
             if self.cfg.auto_progress:
-                all_cleared_continue_stamina = False
-                if obs.frame_rgb is not None:
-                    stages = inspect_level_select_stages(obs.frame_rgb, opponent_id=self.opponent.id)
-                    self._stage_progress = [{"difficulty": s.difficulty, "status": s.status} for s in stages]
-                    self._emit_telemetry(screen_state="level_select")
-                    self.log(f"[progress] 关卡状态: {format_stage_progress_bar(stages)}")
-                    if stages and all(s.status == "cleared" for s in stages):
-                        if not self._want_claim_rewards():
-                            self.log(f"[progress] 全部 {len(stages)} 个难度已通关，自动停止！")
-                            self._emit_telemetry(screen_state="all_stages_cleared", last_outcome="all_stages_cleared")
-                            return "all_stages_cleared"
-                        self.log(f"[stamina] 全部 {len(stages)} 个难度已通关，继续在难度 {self.cfg.difficulty} 完成体力消耗目标")
-                        all_cleared_continue_stamina = True
-                    else:
-                        nxt = pick_next_uncleared_stage(stages)
-                        if nxt is None:
-                            self.log("[progress] 未检测到可挑战的未通关关卡（均处于锁定状态）")
-                            return "stage_locked"
-                        self._set_active_difficulty(nxt.difficulty)
-                        if not (nxt.selected or self._is_difficulty_selected(obs.ocr_lines, nxt.difficulty, self.opponent.id)):
-                            if self._last_selected_stage != nxt.difficulty:
-                                self._last_selected_stage = nxt.difficulty
-                                self._selected_stage_clicks = 0
-                            if self._selected_stage_clicks < 2:
-                                self._selected_stage_clicks += 1
-                                self.input_sink.click(nxt.center[0], nxt.center[1], reason=f"select_difficulty_{nxt.difficulty}")
-                                self.input_sink.sleep(0.45)
-                                return "select_stage"
-                        self._selected_stage_clicks = 0
-                if not all_cleared_continue_stamina:
-                    if is_stage_locked(obs.ocr_lines, self.locale_list):
-                        self.log(f"[nav] difficulty {self.cfg.difficulty} is locked")
+                if obs.frame_rgb is None:
+                    return "waiting_frame"
+                stages = inspect_level_select_stages(obs.frame_rgb, opponent_id=self.opponent.id)
+                self._stage_progress = [{"difficulty": s.difficulty, "status": s.status} for s in stages]
+                self._emit_telemetry(screen_state="level_select")
+                self.log(f"[progress] 关卡状态: {format_stage_progress_bar(stages)}")
+                if stages and all(s.status == "cleared" for s in stages):
+                    if not self._want_claim_rewards():
+                        self.log(f"[progress] 全部 {len(stages)} 个难度已通关，自动停止！")
+                        self._emit_telemetry(screen_state="all_stages_cleared", last_outcome="all_stages_cleared")
+                        return "all_stages_cleared"
+                    self.log(f"[stamina] 全部 {len(stages)} 个难度已通关，继续在难度 {self.cfg.difficulty} 完成体力消耗目标")
+                else:
+                    nxt = pick_next_uncleared_stage(stages)
+                    if nxt is None:
+                        self.log("[progress] 未检测到可挑战的未通关关卡（均处于锁定状态）")
                         return "stage_locked"
-                    btn = find_button_center(obs.ocr_lines, self._ui_keywords("start_game"), y_min=880) or BTN_START_STAGE
-                    self.input_sink.click(btn[0], btn[1], reason=f"start_stage_{self.cfg.difficulty}")
-                    self.reset_run_state()
-                    self._in_active_run = True
-                    return "level_start"
+                    self._set_active_difficulty(nxt.difficulty)
+                selected_visually = [s.difficulty for s in stages if s.selected] == [self.cfg.difficulty]
+            elif obs.frame_rgb is not None:
+                stages = inspect_level_select_stages(obs.frame_rgb, opponent_id=self.opponent.id)
+                norm_cfg = normalize_opponent_difficulty(self.opponent.id, self.cfg.difficulty)
+                selected_visually = [s.difficulty for s in stages if s.selected] == [norm_cfg]
+
+            # Always observe another frame after clicking a row. A mismatched
+            # right-detail pane takes precedence over a transient left highlight.
+            target = normalize_opponent_difficulty(self.opponent.id, self.cfg.difficulty)
+            details = self._detail_difficulties(obs.ocr_lines)
+            det_tier = detect_lounge_tier_from_ocr(obs.ocr_lines)
+            lounge_stage: str | None = None
+            if det_tier is not None:
+                if self.opponent.id == "red_rose":
+                    lounge_stage = det_tier
+                else:
+                    lounge_stage = {"VI": "I", "VII": "II", "VIII": "III"}.get(det_tier)
+            if details:
+                selected = details == {target}
+            elif lounge_stage is not None:
+                selected = lounge_stage == target
+            else:
+                selected = selected_visually
+
+            if not selected:
+                row_center = get_difficulty_row_center(self.opponent.id, target)
+                if self._last_selected_stage != target:
+                    self._last_selected_stage = target
+                    self._selected_stage_clicks = 0
+                if row_center is None or self._selected_stage_clicks >= 2:
+                    self.log("[nav] 难度切换未确认，停止开局")
+                    self._emit_telemetry(screen_state="stopped_unconfirmed", last_outcome="stopped_unconfirmed")
+                    return "stopped_unconfirmed"
+                self._selected_stage_clicks += 1
+                self.input_sink.click(row_center[0], row_center[1], reason=f"select_difficulty_{target}")
+                self.input_sink.sleep(0.45)
+                return "select_stage"
+            self._selected_stage_clicks = 0
 
             if is_stage_locked(obs.ocr_lines, self.locale_list):
-                self.log(f"[nav] difficulty {self.cfg.difficulty} is locked")
+                self.log(f"[nav] difficulty {target} is locked")
                 return "stage_locked"
-            # Only click left difficulty row if the right detail pane isn't already showing target difficulty
-            if not self._is_difficulty_selected(obs.ocr_lines, self.cfg.difficulty, self.opponent.id):
-                row_center = get_difficulty_row_center(self.opponent.id, self.cfg.difficulty)
-                if row_center is not None:
-                    rx, ry = row_center
-                    self.input_sink.click(rx, ry, reason=f"select_difficulty_{self.cfg.difficulty}")
-                    self.input_sink.sleep(0.4)
             btn = find_button_center(obs.ocr_lines, self._ui_keywords("start_game"), y_min=880) or BTN_START_STAGE
-            self.input_sink.click(btn[0], btn[1], reason="start_stage")
+            self.input_sink.click(btn[0], btn[1], reason=f"start_stage_{target}" if self.cfg.auto_progress else "start_stage")
             self.reset_run_state()
             self._in_active_run = True
             return "level_start"
@@ -2201,6 +2234,7 @@ class ScarletGambitAssistant:
                 steps += 1
                 if outcome in (
                     "stopped_failure",
+                    "stopped_unconfirmed",
                     "stage_locked",
                     "all_stages_cleared",
                     "stopped_stamina_empty",

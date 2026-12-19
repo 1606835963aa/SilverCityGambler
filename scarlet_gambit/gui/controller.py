@@ -24,6 +24,7 @@ from scarlet_gambit.data_loader import (
 )
 from scarlet_gambit.engine.simulator import HeadlessSimulator
 from scarlet_gambit.feedback.collector import AnomalyCollector, GITHUB_REPO
+from scarlet_gambit.gui.card_storage import PortableCards
 from scarlet_gambit.paths import app_root, is_frozen, resource_path
 from scarlet_gambit.runner.assistant import (
     LiveWindowFrameSource,
@@ -202,6 +203,7 @@ class GuiController:
         self,
         *,
         cards_path: Path = DEFAULT_CARDS_PATH,
+        user_cards_dir: Path | None = None,
         pending_dir: Path = DEFAULT_PENDING_DIR,
         icons_dir: Path = ICONS_DIR,
         enable_hotkeys: bool = True,
@@ -242,7 +244,13 @@ class GuiController:
                 on_state_change=lambda _st: self._bump_safe(),
             )
 
-        self.card_db = CardDatabase.load(self.cards_path)
+        if user_cards_dir is not None:
+            self._portable_cards: PortableCards | None = PortableCards(cards_path, Path(user_cards_dir))
+        elif is_frozen() and cards_path == DEFAULT_CARDS_PATH:
+            self._portable_cards = PortableCards(cards_path, app_root())
+        else:
+            self._portable_cards = None
+        self.card_db = self._load_cards()
         self.rules = load_rules()
 
         self._is_admin = is_process_admin()
@@ -307,6 +315,9 @@ class GuiController:
         }
 
         self._append_log("info", "system", "控制中心已就绪 · F9 启停 / F12 急停")
+        if self._portable_cards is not None:
+            for warn_msg in self._portable_cards.last_warnings:
+                self._append_log("warning", "system", warn_msg)
 
         self._hotkey_thread: threading.Thread | None = None
         if enable_hotkeys and sys.platform == "win32":
@@ -413,6 +424,8 @@ class GuiController:
             tag = "nav"
             if "安全停机" in msg:
                 level = "success"
+            elif "未确认" in msg or "停止" in msg or "拒绝" in msg:
+                level = "warning"
         elif "[verify]" in msg:
             tag = "verify"
             if "不一致" in msg or "未通过" in msg or "残留" in msg:
@@ -423,12 +436,23 @@ class GuiController:
             tag = "stamina"
             if "打空目标达成" in msg or "已打空" in msg or "领满" in msg or "已完成" in msg:
                 level = "success"
-            elif "不足" in msg or "弹窗" in msg or "无响应" in msg or "拒绝" in msg:
+            elif (
+                "不足" in msg
+                or "弹窗" in msg
+                or "无响应" in msg
+                or "拒绝" in msg
+                or "无法确认" in msg
+                or "未识别" in msg
+                or "不明" in msg
+                or "停止" in msg
+            ):
                 level = "warning"
         elif "[progress]" in msg:
             tag = "progress"
             if "已通关" in msg or "已全部通关" in msg:
                 level = "success"
+            elif "未确认" in msg or "停止" in msg or "上限" in msg:
+                level = "warning"
         self._append_log(level, tag, msg)
 
     def _on_telemetry(self, data: dict[str, Any]) -> None:
@@ -886,6 +910,9 @@ class GuiController:
             "items": pending,
         }
 
+    def _load_cards(self) -> CardDatabase:
+        return self._portable_cards.load() if self._portable_cards is not None else CardDatabase.load(self.cards_path)
+
     def ingest_pending_card(self, payload: dict[str, Any]) -> dict[str, Any]:
         cid = str(payload.get("id") or "").strip()
         if not cid:
@@ -916,7 +943,7 @@ class GuiController:
         queue_id = str(payload.get("queue_id") or "").strip()
 
         with self._lock:
-            db = CardDatabase.load(self.cards_path)
+            db = self._load_cards()
             existing = db.get(cid)
             if existing is not None:
                 merged_aliases_zh = list(dict.fromkeys([*(existing.ocr_aliases.get("zh") or []), *aliases_zh]))
@@ -958,7 +985,11 @@ class GuiController:
                     notes=f"Ingested via GUI from {queue_id}" if queue_id else "Added via GUI",
                 )
             action = db.upsert(card)
-            db.save(self.cards_path)
+            if self._portable_cards is not None:
+                self._portable_cards.save_card(card)
+                db = self._load_cards()
+            else:
+                db.save(self.cards_path)
             self.card_db = db
 
             if queue_id:
