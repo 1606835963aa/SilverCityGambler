@@ -673,12 +673,14 @@ class GuiController:
 
         hwnd = int(gw["hwnd"]) if gw.get("hwnd") else 0
 
-        if gw.get("found") and hwnd > 0 and not rcfg.dry_run and rcfg.auto_focus_game:
+        if gw.get("found") and hwnd > 0 and not gw.get("focused") and not rcfg.dry_run and rcfg.auto_focus_game:
             focus_fn = self._focus_window_fn or focus_game_window
             try:
                 focused_ok = bool(focus_fn(hwnd))
             except Exception:
                 focused_ok = False
+            if stop_ev.is_set():
+                return {"ok": False, "error": "cancelled"}
             if focused_ok:
                 self._append_log("info", "focus", "已自动切回游戏窗口，准备开始执行")
                 with self._lock:
@@ -695,6 +697,9 @@ class GuiController:
                     "focus",
                     "未能自动置顶游戏窗口（可能被系统拦截），请手动切回游戏窗口",
                 )
+
+        if stop_ev.is_set():
+            return {"ok": False, "error": "cancelled"}
 
         if not rcfg.dry_run and not env["is_admin"] and self._runner_factory is None:
             self._append_log(

@@ -727,6 +727,37 @@ for raw in sys.stdin:
             self.assertFalse(focus_game_window(4242))
         self.assertEqual(gui_linux.calls, [])
 
+        # 8. Already-foreground non-iconic UnrealWindow returns True early without calling SetForegroundWindow
+        gui_already_fg = _FakeFocusWin32Gui()
+        gui_already_fg.fg_hwnd = 4242
+        with (
+            mock.patch.dict(sys.modules, {"win32gui": gui_already_fg}),
+            mock.patch("scarlet_gambit.runner.input_driver.sys.platform", "win32"),
+        ):
+            self.assertTrue(focus_game_window(4242))
+        self.assertEqual(
+            [c for c in gui_already_fg.calls if c[0] in ("ShowWindow", "BringWindowToTop", "SetForegroundWindow")],
+            [],
+        )
+
+        # 9. SetForegroundWindow raises OSError while GetForegroundWindow() confirms target owns focus -> True
+        gui_fg_race = _FakeFocusWin32Gui()
+        gui_fg_race.fg_hwnd = 999
+
+        def _err_then_focused_fg() -> int:
+            gui_fg_race.calls.append(("GetForegroundWindow",))
+            # First call (pre-check) sees another window; second call (post-SetForegroundWindow) sees 4242
+            fg_calls = sum(1 for c in gui_fg_race.calls if c[0] == "GetForegroundWindow")
+            return 999 if fg_calls == 1 else 4242
+
+        gui_fg_race.GetForegroundWindow = _err_then_focused_fg  # type: ignore[method-assign]
+        gui_fg_race.raise_in["SetForegroundWindow"] = OSError("spurious access error")
+        with (
+            mock.patch.dict(sys.modules, {"win32gui": gui_fg_race}),
+            mock.patch("scarlet_gambit.runner.input_driver.sys.platform", "win32"),
+        ):
+            self.assertTrue(focus_game_window(4242))
+
 
 if __name__ == "__main__":
     unittest.main()

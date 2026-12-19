@@ -362,7 +362,10 @@ class TestReplayRecorderSeam(unittest.TestCase):
         self.assertIsNone(s1["video_path"])
         self.assertEqual(s1["fallback_frames_dir"], "frames")
         self.assertEqual(s1["manifest_path"], "manifest.json")
-        jpg_img = cv2.imread(str(d1 / "frames" / "frame_0000.jpg"))
+        jpg_img = cv2.imdecode(
+            np.fromfile(str(d1 / "frames" / "frame_0000.jpg"), dtype=np.uint8),
+            cv2.IMREAD_COLOR,
+        )
         self.assertIsNotNone(jpg_img)
         assert jpg_img is not None
         self.assertEqual(int(jpg_img[512:538, 16:224].max()), 0)
@@ -764,20 +767,21 @@ class TestReplayRecorderSeam(unittest.TestCase):
         # 6. CLI flags --replay-seconds, --replay-dir, --replay-always in assistant.py::main()
         cli_out = self._tmpdir / "cli_main_replays"
         cli_src = _SeqSource([FrameObservation(frame_rgb=None, ocr_lines=failure_ocr)])
+        clean_env = {k: v for k, v in os.environ.items() if not k.startswith("SCARLET_GAMBIT_REPLAY")}
         with (
             mock.patch.object(asst_mod, "_enable_dpi_awareness", return_value=None),
             mock.patch.object(asst_mod, "_find_game_window", return_value=4242),
             mock.patch.object(asst_mod, "LiveWindowFrameSource", return_value=cli_src),
             mock.patch.object(asst_mod, "Win32InputDriver", return_value=FakeInputSink()),
-            mock.patch.dict(os.environ, {}, clear=False),
+            mock.patch.dict(os.environ, clean_env, clear=True),
         ):
             rc = asst_mod.main(
                 ["--replay-seconds", "90", "--replay-dir", str(cli_out), "--replay-always"]
             )
         self.assertEqual(rc, 0)
         cli_dumps = [p for p in cli_out.iterdir() if p.is_dir()]
-        self.assertGreaterEqual(len(cli_dumps), 1)
-        self.assertTrue(any("run_complete" in p.name or "stopped_failure" in p.name for p in cli_dumps))
+        self.assertEqual(len(cli_dumps), 1)
+        self.assertIn("stopped_failure", cli_dumps[0].name)
 
     def test_gui_controller_activates_replay_from_env_vars_with_zero_ui_changes(self) -> None:
         """GuiController wires ReplayRecorder solely via env vars, stays no-op when unset, and exposes zero replay* config keys."""
@@ -891,6 +895,279 @@ class TestReplayRecorderSeam(unittest.TestCase):
             self.assertFalse(unused_dir.exists())
         finally:
             ctrl_off.shutdown()
+
+    def test_bounds_clamping_same_second_prune_order_json_fallback_and_orphan_cleanup(self) -> None:
+        """Env/CLI upper bounds clamp safely; same-second prune honors max_dumps even when keep_dir sorts first; non-JSON meta scrubs & mid-write failure leaves zero orphan dirs."""
+        from datetime import datetime as real_datetime
+        from scarlet_gambit.runner.replay_recorder import (
+            ReplayConfig,
+            ReplayRecorder,
+            resolve_cli_replay_config,
+        )
+
+        # 1. Upper-bound clamping in env & CLI
+        c_env = ReplayConfig.from_env(
+            {
+                "SCARLET_GAMBIT_REPLAY": "1",
+                "SCARLET_GAMBIT_REPLAY_SEC": "1e300",
+                "SCARLET_GAMBIT_REPLAY_MAX_FRAMES": "999999999",
+                "SCARLET_GAMBIT_REPLAY_MAX_DUMPS": "999999999",
+            }
+        )
+        self.assertEqual(c_env.window_seconds, 3600.0)
+        self.assertEqual(c_env.max_frames, 3600)
+        self.assertEqual(c_env.max_dumps, 50)
+
+        c_cli = resolve_cli_replay_config(replay_seconds=1e300, env={})
+        self.assertTrue(c_cli.enabled)
+        self.assertEqual(c_cli.window_seconds, 3600.0)
+
+        # 2. Unsafe trigger path traversal sanitized strictly inside output_dir
+        class _ClosedWriter:
+            def isOpened(self) -> bool:
+                return False
+
+            def write(self, img) -> None:
+                pass
+
+            def release(self) -> None:
+                pass
+
+        out_safe = self._tmpdir / "safe_reason"
+        rec_safe = ReplayRecorder(
+            ReplayConfig(enabled=True, output_dir=out_safe),
+            video_writer_factory=lambda p, fps, sz: _ClosedWriter(),
+        )
+        rec_safe.record_tick(frame_rgb=None, ocr_lines=[], screen_state="in_game", outcome="ok")
+        d_safe = rec_safe.dump("../../evil\x00")
+        self.assertIsNotNone(d_safe)
+        assert d_safe is not None
+        self.assertEqual(d_safe.parent.resolve(), out_safe.resolve())
+        self.assertRegex(d_safe.name, r"^\d{8}_\d{6}_evil$")
+
+        # 3. Same-second prune with max_dumps=2 when newest dump ("run_complete") sorts BEFORE older ("stopped_*")
+        class _FrozenDatetime(real_datetime):
+            @classmethod
+            def now(cls, tz=None):
+                if tz is not None:
+                    return real_datetime(2026, 6, 1, 12, 0, 0, tzinfo=tz)
+                return real_datetime(2026, 6, 1, 12, 0, 0)
+
+        out_prune = self._tmpdir / "same_sec_order"
+        rec_prune = ReplayRecorder(
+            ReplayConfig(enabled=True, max_dumps=2, output_dir=out_prune),
+            video_writer_factory=lambda p, fps, sz: _ClosedWriter(),
+        )
+        rec_prune.record_tick(frame_rgb=None, ocr_lines=[], screen_state="in_game", outcome="ok")
+        with mock.patch("scarlet_gambit.runner.replay_recorder.datetime", _FrozenDatetime):
+            d_fail = rec_prune.dump("stopped_failure")
+            d_unconf = rec_prune.dump("stopped_unconfirmed")
+            d_comp = rec_prune.dump("run_complete")
+
+        assert d_fail is not None and d_unconf is not None and d_comp is not None
+        remaining = sorted(p.name for p in out_prune.iterdir() if p.is_dir())
+        self.assertLessEqual(len(remaining), 2)
+        self.assertIn(d_comp.name, remaining)
+        self.assertTrue(d_comp.is_dir())
+
+        # 4. Non-JSON-native object in meta/extra serializes cleanly with UID scrubbed
+        synth_uid = "100" + "110" + "3296"
+        out_json = self._tmpdir / "json_fallback"
+        rec_json = ReplayRecorder(
+            ReplayConfig(enabled=True, output_dir=out_json),
+            video_writer_factory=lambda p, fps, sz: _ClosedWriter(),
+        )
+        rec_json.record_tick(
+            frame_rgb=None,
+            ocr_lines=[],
+            screen_state="in_game",
+            outcome="ok",
+            extra={"path_obj": Path(f"UID_{synth_uid}.png"), "bag": {f"UID:{synth_uid}"}},
+        )
+        d_json = rec_json.dump("meta_test", meta={"custom_path": Path(f"U丨D：{synth_uid}")})
+        self.assertIsNotNone(d_json)
+        assert d_json is not None
+        sum_text = (d_json / "summary.json").read_text(encoding="utf-8")
+        tl_text = (d_json / "timeline.jsonl").read_text(encoding="utf-8")
+        self.assertNotIn(synth_uid, sum_text)
+        self.assertNotIn(synth_uid, tl_text)
+        self.assertIn("[UID_REDACTED]", sum_text)
+        self.assertIn("[UID_REDACTED]", tl_text)
+
+        # 5. Mid-write exception cleans up freshly allocated dump_dir (zero orphan directories)
+        out_orphan = self._tmpdir / "orphan_check"
+        rec_orphan = ReplayRecorder(
+            ReplayConfig(enabled=True, output_dir=out_orphan),
+            video_writer_factory=lambda p, fps, sz: _ClosedWriter(),
+        )
+        rec_orphan.record_tick(frame_rgb=None, ocr_lines=[], screen_state="in_game", outcome="ok")
+        with mock.patch("pathlib.Path.write_text", side_effect=OSError("simulated disk full")):
+            self.assertIsNone(rec_orphan.dump("disk_full"))
+        leftovers = [p for p in out_orphan.iterdir()] if out_orphan.exists() else []
+        self.assertEqual(leftovers, [])
+
+    def test_failure_then_stopped_unconfirmed_post_capture_exception_and_no_redundant_run_complete(self) -> None:
+        """failure->stopped_unconfirmed yields distinct dumps; post-capture crash frame & actions survive in exception dump; always_dump skips redundant run_complete."""
+        from scarlet_gambit.data_loader import CardDatabase, DEFAULT_CARDS_PATH, load_all_locales, load_rules
+        from scarlet_gambit.runner.assistant import FrameObservation, RunnerConfig, ScarletGambitAssistant
+        from scarlet_gambit.runner.input_driver import FakeInputSink
+        from scarlet_gambit.runner.replay_recorder import ReplayConfig, ReplayRecorder
+        from tests.test_runner_vision_seam import make_readable_hand_frame
+
+        db = CardDatabase.load(DEFAULT_CARDS_PATH)
+        rules = load_rules()
+        locales = load_all_locales()
+
+        class _ClosedWriter:
+            def isOpened(self) -> bool:
+                return False
+
+            def write(self, img) -> None:
+                pass
+
+            def release(self) -> None:
+                pass
+
+        class _SeqSource:
+            def __init__(self, items):
+                self._items = list(items)
+
+            def capture(self, lang: str) -> FrameObservation:
+                return self._items.pop(0)
+
+            def close(self) -> None:
+                pass
+
+        # 1. Tick 1 (failure -> waiting_retry_layout -> dumps "failure"), then Tick 3 (failure -> stopped_unconfirmed -> dumps "stopped_unconfirmed")
+        ambiguous_failure_ocr = [
+            {"text": "竞秘失败", "words": [{"text": "竞秘失败", "x": 860, "y": 240, "w": 180, "h": 40}]},
+            {"text": "退出", "words": [{"text": "退出", "x": 700, "y": 920, "w": 60, "h": 28}]},
+        ]
+        out1 = self._tmpdir / "fail_then_unconfirmed"
+        rec1 = ReplayRecorder(
+            ReplayConfig(enabled=True, max_dumps=10, output_dir=out1),
+            video_writer_factory=lambda p, fps, sz: _ClosedWriter(),
+        )
+        asst1 = ScarletGambitAssistant(
+            RunnerConfig(
+                dry_run=False,
+                auto_continue=True,
+                poll_interval_s=0.0,
+                save_unknown_cards=False,
+            ),
+            _SeqSource([FrameObservation(frame_rgb=None, ocr_lines=ambiguous_failure_ocr) for _ in range(3)]),
+            FakeInputSink(),
+            card_db=db,
+            rules=rules,
+            locales=locales,
+            logger=lambda _: None,
+            replay_recorder=rec1,
+        )
+        self.assertEqual(asst1.step_once(), "waiting_retry_layout")
+        self.assertEqual(asst1.step_once(), "waiting_retry_layout")
+        self.assertEqual(asst1.step_once(), "stopped_unconfirmed")
+        dump_names_1 = sorted(p.name for p in out1.iterdir() if p.is_dir())
+        self.assertEqual(len(dump_names_1), 2)
+        self.assertTrue(any(n.endswith("_failure") for n in dump_names_1))
+        self.assertTrue(any("stopped_unconfirmed" in n for n in dump_names_1))
+
+        # 2. Post-capture unhandled RuntimeError inside in_game preserves crashing frame + pre-crash click in "exception" dump
+        hand_8 = [
+            ("A", "rose"), ("K", "rose"), ("Q", "rose"), ("J", "rose"), ("9", "rose"),
+            ("2", "moon"), ("3", "feather"), ("4", "snowflake"),
+        ]
+        in_game_frame = make_readable_hand_frame(hand_8)
+        in_game_ocr = [
+            {"text": "回合 1/8", "words": [{"x": 1620, "y": 55, "w": 90, "h": 24}]},
+            {"text": "目标：600", "words": [{"x": 1620, "y": 100, "w": 100, "h": 24}]},
+            {"text": "我方：0", "words": [{"x": 1620, "y": 145, "w": 90, "h": 24}]},
+            {"text": "出牌", "words": [{"x": 1200, "y": 680, "w": 60, "h": 28}]},
+            {"text": "弃牌", "words": [{"x": 665, "y": 672, "w": 60, "h": 28}]},
+            {"text": "8/8", "words": [{"x": 930, "y": 1020, "w": 55, "h": 24}]},
+            {"text": "44/52", "words": [{"x": 1700, "y": 1020, "w": 70, "h": 24}]},
+        ]
+
+        class _CrashOnSecondClickSink(FakeInputSink):
+            def __init__(self) -> None:
+                super().__init__()
+                self._clicks = 0
+
+            def click(self, lx: float, ly: float, reason: str = "") -> None:
+                self._clicks += 1
+                if self._clicks == 2:
+                    raise RuntimeError("driver crashed mid-play")
+                super().click(lx, ly, reason=reason)
+
+        out2 = self._tmpdir / "post_capture_crash"
+        rec2 = ReplayRecorder(
+            ReplayConfig(enabled=True, max_dumps=5, output_dir=out2),
+            video_writer_factory=lambda p, fps, sz: _ClosedWriter(),
+        )
+        asst2 = ScarletGambitAssistant(
+            RunnerConfig(
+                dry_run=False,
+                verify_card_selection=False,
+                click_delay_ms=0,
+                poll_interval_s=0.0,
+                max_steps=3,
+                save_unknown_cards=False,
+            ),
+            _SeqSource([FrameObservation(frame_rgb=in_game_frame, ocr_lines=in_game_ocr)]),
+            _CrashOnSecondClickSink(),
+            card_db=db,
+            rules=rules,
+            locales=locales,
+            logger=lambda _: None,
+            replay_recorder=rec2,
+        )
+        with self.assertRaisesRegex(RuntimeError, "driver crashed mid-play"):
+            asst2.run()
+        dumps2 = [p for p in out2.iterdir() if p.is_dir()]
+        self.assertEqual(len(dumps2), 1)
+        self.assertIn("exception", dumps2[0].name)
+        tl2 = [
+            json.loads(ln)
+            for ln in (dumps2[0] / "timeline.jsonl").read_text(encoding="utf-8").splitlines()
+            if ln.strip()
+        ]
+        self.assertEqual(len(tl2), 1)
+        self.assertEqual(tl2[-1]["screen_state"], "in_game")
+        self.assertEqual(tl2[-1]["outcome"], "exception:RuntimeError")
+        self.assertTrue(tl2[-1]["has_frame"])
+        self.assertEqual(len(tl2[-1]["actions"]), 1)
+        self.assertEqual(tl2[-1]["actions"][0]["kind"], "click")
+
+        # 3. always_dump=True exiting on terminal stopped_failure skips redundant run_complete dump
+        failure_ocr = [
+            {"text": "竞秘失败"},
+            {"text": "退出", "words": [{"x": 700, "y": 920, "w": 60, "h": 28}]},
+            {"text": "重新挑战", "words": [{"x": 1150, "y": 920, "w": 90, "h": 28}]},
+        ]
+        out3 = self._tmpdir / "no_redundant_complete"
+        rec3 = ReplayRecorder(
+            ReplayConfig(enabled=True, always_dump=True, max_dumps=5, output_dir=out3),
+            video_writer_factory=lambda p, fps, sz: _ClosedWriter(),
+        )
+        asst3 = ScarletGambitAssistant(
+            RunnerConfig(
+                dry_run=False,
+                auto_continue=False,
+                poll_interval_s=0.0,
+                max_steps=5,
+                save_unknown_cards=False,
+            ),
+            _SeqSource([FrameObservation(frame_rgb=None, ocr_lines=failure_ocr)]),
+            FakeInputSink(),
+            card_db=db,
+            rules=rules,
+            locales=locales,
+            logger=lambda _: None,
+            replay_recorder=rec3,
+        )
+        self.assertEqual(asst3.run(), 0)
+        dumps3 = [p for p in out3.iterdir() if p.is_dir()]
+        self.assertEqual(len(dumps3), 1)
+        self.assertIn("stopped_failure", dumps3[0].name)
 
 
 if __name__ == "__main__":

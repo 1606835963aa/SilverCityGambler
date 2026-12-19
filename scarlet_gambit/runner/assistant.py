@@ -280,6 +280,7 @@ class ScarletGambitAssistant:
         self._anomaly_error_logged: bool = False
         self._replay_error_logged: bool = False
         self._replay_failure_dumped: bool = False
+        self._replay_dumped_on_last_tick: bool = False
         self._tick_obs: FrameObservation | None = None
         self._tick_state: str | None = None
         self._consecutive_ocr_timeouts: int = 0
@@ -1648,13 +1649,13 @@ class ScarletGambitAssistant:
                 self.log(f"[replay] 回放录像写入跳过: {exc}")
             return None
 
-    def _record_replay_tick_after_step(self, outcome: str) -> None:
+    def _record_replay_tick_after_step(self, outcome: str, *, trigger_dumps: bool = True) -> None:
         actions = self._recording_sink.consume_tick_actions() if self._recording_sink is not None else []
         obs = self._tick_obs
-        state = self._tick_state
+        state = self._tick_state or "unknown"
         self._tick_obs = None
         self._tick_state = None
-        if not self._replay_enabled() or obs is None or state is None:
+        if not self._replay_enabled() or obs is None:
             return
         try:
             tel = self._last_telemetry
@@ -1681,15 +1682,21 @@ class ScarletGambitAssistant:
                 self._replay_error_logged = True
                 self.log(f"[replay] 回放帧记录跳过: {exc}")
 
+        if not trigger_dumps:
+            return
         if state in ("round_banner", "in_game", "level_select"):
             self._replay_failure_dumped = False
-        if state == "failure" or outcome == "stopped_failure":
+        if outcome == "stopped_unconfirmed":
+            if state == "failure":
+                self._replay_failure_dumped = True
+            self._safe_replay_dump("stopped_unconfirmed")
+            self._replay_dumped_on_last_tick = True
+        elif state == "failure" or outcome == "stopped_failure":
             if not self._replay_failure_dumped:
                 self._replay_failure_dumped = True
                 dump_reason = "stopped_failure" if outcome == "stopped_failure" else "failure"
                 self._safe_replay_dump(dump_reason)
-        elif outcome == "stopped_unconfirmed":
-            self._safe_replay_dump("stopped_unconfirmed")
+                self._replay_dumped_on_last_tick = True
 
     def step_once(self) -> str:
         """Execute a single perceive -> decide -> act cycle. Ideal entry point for Seam 2 tests."""
@@ -1697,6 +1704,7 @@ class ScarletGambitAssistant:
             self._recording_sink.begin_tick()
         self._tick_obs = None
         self._tick_state = None
+        self._replay_dumped_on_last_tick = False
         try:
             outcome = self._step_once_inner()
         except FocusLost:
@@ -1704,11 +1712,26 @@ class ScarletGambitAssistant:
             self._emit_telemetry(screen_state="paused_unfocused")
             if self._recording_sink is not None:
                 self._recording_sink.consume_tick_actions()
+            return "paused_unfocused"
+        except (InterruptedError, FailsafeTriggered):
+            if self._recording_sink is not None:
+                self._recording_sink.consume_tick_actions()
+            raise
+        except Exception as exc:
+            if self._tick_obs is not None:
+                self._record_replay_tick_after_step(
+                    f"exception:{type(exc).__name__}",
+                    trigger_dumps=False,
+                )
+            elif self._recording_sink is not None:
+                self._recording_sink.consume_tick_actions()
+            raise
+        else:
+            self._record_replay_tick_after_step(outcome, trigger_dumps=True)
+            return outcome
+        finally:
             self._tick_obs = None
             self._tick_state = None
-            return "paused_unfocused"
-        self._record_replay_tick_after_step(outcome)
-        return outcome
 
     def _step_once_inner(self) -> str:
         self.input_sink.check_failsafe()
@@ -1732,6 +1755,8 @@ class ScarletGambitAssistant:
             self.log("[focus] 截屏/OCR 期间游戏失焦或收到停止信号，丢弃本帧")
             self._emit_telemetry(screen_state="paused_unfocused")
             return "paused_unfocused"
+        self._tick_obs = obs
+        self._tick_state = "unknown"
 
         if self.cfg.locale == "auto" and obs.ocr_lines:
             self.active_locale_key = detect_locale_from_ocr(obs.ocr_lines, self.locales, current=self.active_locale_key)
@@ -2339,6 +2364,7 @@ class ScarletGambitAssistant:
 
     def run(self) -> int:
         steps = 0
+        self._replay_dumped_on_last_tick = False
         try:
             while self.cfg.max_steps <= 0 or steps < self.cfg.max_steps:
                 if self.stop_event is not None and self.stop_event.is_set():
@@ -2363,7 +2389,7 @@ class ScarletGambitAssistant:
                     self._interruptible_sleep(min(anim_wait, self.cfg.post_play_timeout_s))
                 else:
                     self._interruptible_sleep(self.cfg.poll_interval_s)
-            if self._replay_always_dump():
+            if self._replay_always_dump() and not self._replay_dumped_on_last_tick:
                 self._safe_replay_dump("run_complete")
             return 0
         except InterruptedError:

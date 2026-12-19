@@ -1859,7 +1859,6 @@ console.log(JSON.stringify({ whenActive, whenIdle }));
 
     def test_auto_focus_game_web_ui_switch_i18n_and_config_sync(self) -> None:
         """index.html and app.js render, localize, sync, and persist #cfg-auto-focus-game."""
-        import re
         import subprocess
 
         with urllib.request.urlopen(f"{self.base_url}/", timeout=5) as resp:
@@ -1999,6 +1998,115 @@ console.log(JSON.stringify({
                 {"path": "/api/runner/config", "method": "POST", "body": {"auto_focus_game": True}},
             ],
         )
+
+    def test_auto_focus_skips_when_already_focused_and_cancel_during_focus_emits_no_stale_logs(self) -> None:
+        """Already-focused window skips auto-focus & settle wait; cancel during focus_fn aborts with zero stale logs."""
+        from unittest import mock
+
+        # Case 1: gw["focused"] == True -> skips focus_window_fn completely, zero focus logs, fast launch
+        focus_calls: list[int] = []
+        started = threading.Event()
+
+        def _factory(rcfg, hwnd, logger, on_telemetry, stop_event):
+            class _A:
+                def run(self_inner):
+                    started.set()
+                    stop_event.wait(timeout=3.0)
+                    return 0
+
+            return _A()
+
+        ctrl1 = GuiController(
+            cards_path=self.cards_copy,
+            pending_dir=self.pending_dir,
+            enable_hotkeys=False,
+            enable_env_monitor=False,
+            enable_auto_update_check=False,
+            runner_factory=_factory,
+            settings_path=self._tmpdir / "settings_af_already_fg.json",
+            feedback_queue_dir=self._tmpdir / "fb_af_already_fg",
+            focus_window_fn=lambda h: focus_calls.append(h) or True,
+        )
+        try:
+            ctrl1.clear_logs()
+            ctrl1.update_config({"dry_run": False, "auto_focus_game": True})
+            focused_gw = {
+                "found": True,
+                "title": "SilverPalace",
+                "hwnd": 4242,
+                "width": 1920,
+                "height": 1080,
+                "focused": True,
+            }
+            t0 = time.monotonic()
+            with mock.patch("scarlet_gambit.gui.controller.detect_game_window", return_value=focused_gw):
+                res1 = ctrl1.start_runner()
+            elapsed = time.monotonic() - t0
+            self.assertEqual(res1, {"ok": True, "status": "running"})
+            self.assertTrue(started.wait(timeout=2.0))
+            self.assertEqual(focus_calls, [])
+            self.assertLess(elapsed, 0.20)
+            snap1 = ctrl1.get_state_snapshot()
+            self.assertEqual([e for e in snap1["logs"] if e["tag"] == "focus"], [])
+        finally:
+            ctrl1.shutdown()
+
+        # Case 2: stop_runner called DURING focus_window_fn -> aborts with zero focus/UIPI/started logs
+        in_focus = threading.Event()
+        release_focus = threading.Event()
+        factory_calls: list = []
+
+        def _factory_never(rcfg, hwnd, logger, on_telemetry, stop_event):
+            factory_calls.append(rcfg)
+
+            class _A:
+                def run(self_inner):
+                    return 0
+
+            return _A()
+
+        def _blocking_focus(_hwnd: int) -> bool:
+            in_focus.set()
+            release_focus.wait(timeout=3.0)
+            return False
+
+        ctrl2 = GuiController(
+            cards_path=self.cards_copy,
+            pending_dir=self.pending_dir,
+            enable_hotkeys=False,
+            enable_env_monitor=False,
+            enable_auto_update_check=False,
+            runner_factory=_factory_never,
+            settings_path=self._tmpdir / "settings_af_cancel_mid.json",
+            feedback_queue_dir=self._tmpdir / "fb_af_cancel_mid",
+            focus_window_fn=_blocking_focus,
+        )
+        try:
+            ctrl2.clear_logs()
+            ctrl2.update_config({"dry_run": False, "auto_focus_game": True})
+            unfocused_gw = {
+                "found": True,
+                "title": "SilverPalace",
+                "hwnd": 4242,
+                "width": 1920,
+                "height": 1080,
+                "focused": False,
+            }
+            res_holder: list[dict] = []
+            with mock.patch("scarlet_gambit.gui.controller.detect_game_window", return_value=unfocused_gw):
+                th = threading.Thread(target=lambda: res_holder.append(ctrl2.start_runner()))
+                th.start()
+                self.assertTrue(in_focus.wait(timeout=2.0))
+                ctrl2.stop_runner()
+                release_focus.set()
+                th.join(timeout=3.0)
+            self.assertEqual(res_holder, [{"ok": False, "error": "cancelled"}])
+            self.assertEqual(factory_calls, [])
+            self.assertFalse(ctrl2.is_runner_active())
+            msgs = [e["message"] for e in ctrl2.get_state_snapshot()["logs"]]
+            self.assertFalse(any("未能自动置顶" in m or "已自动切回" in m or "已启动" in m for m in msgs))
+        finally:
+            ctrl2.shutdown()
 
 
 if __name__ == "__main__":

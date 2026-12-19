@@ -142,7 +142,10 @@ def focus_game_window(hwnd: int) -> bool:
             return False
         if win32gui.GetClassName(target) != "UnrealWindow":
             return False
-        if win32gui.IsIconic(target):
+        iconic = bool(win32gui.IsIconic(target))
+        if not iconic and int(win32gui.GetForegroundWindow()) == target:
+            return True
+        if iconic:
             win32gui.ShowWindow(target, SW_RESTORE)
     except win32_errors:
         return False
@@ -152,6 +155,9 @@ def focus_game_window(hwnd: int) -> bool:
         pass
     try:
         win32gui.SetForegroundWindow(target)
+    except win32_errors:
+        pass
+    try:
         return int(win32gui.GetForegroundWindow()) == target
     except win32_errors:
         return False

@@ -34,6 +34,9 @@ _FALSY = {"0", "false", "no", "off"}
 DEFAULT_WINDOW_SECONDS = 240.0
 DEFAULT_MAX_FRAMES = 900
 DEFAULT_MAX_DUMPS = 5
+MAX_WINDOW_SECONDS = 3600.0
+MAX_REPLAY_FRAMES = 3600
+MAX_REPLAY_DUMPS = 50
 DEFAULT_REPLAY_WIDTH = 960
 DEFAULT_REPLAY_HEIGHT = 540
 DEFAULT_REPLAY_FPS = 2.0
@@ -103,9 +106,13 @@ class ReplayConfig:
         else:
             enabled = sec_override is not None
 
-        window_seconds = sec_override if sec_override is not None else DEFAULT_WINDOW_SECONDS
-        max_dumps = max_dumps_override if max_dumps_override is not None else DEFAULT_MAX_DUMPS
-        max_frames = max_frames_override if max_frames_override is not None else DEFAULT_MAX_FRAMES
+        window_seconds = (
+            min(MAX_WINDOW_SECONDS, sec_override) if sec_override is not None else DEFAULT_WINDOW_SECONDS
+        )
+        max_dumps = min(MAX_REPLAY_DUMPS, max_dumps_override) if max_dumps_override is not None else DEFAULT_MAX_DUMPS
+        max_frames = (
+            min(MAX_REPLAY_FRAMES, max_frames_override) if max_frames_override is not None else DEFAULT_MAX_FRAMES
+        )
         always_dump = bool(always_flag) if always_flag is not None else False
         output_dir = Path(dir_raw) if dir_raw else (app_root() / "tmp" / "replays")
 
@@ -136,9 +143,12 @@ def resolve_cli_replay_config(
         if math.isfinite(sec_val):
             if sec_val > 0.0:
                 cfg.enabled = True
-                cfg.window_seconds = sec_val
+                cfg.window_seconds = min(MAX_WINDOW_SECONDS, sec_val)
             else:
                 cfg.enabled = False
+    cfg.window_seconds = min(MAX_WINDOW_SECONDS, max(0.0, float(cfg.window_seconds)))
+    cfg.max_frames = min(MAX_REPLAY_FRAMES, max(1, int(cfg.max_frames)))
+    cfg.max_dumps = min(MAX_REPLAY_DUMPS, max(1, int(cfg.max_dumps)))
     if replay_dir is not None and str(replay_dir).strip():
         cfg.output_dir = Path(str(replay_dir).strip())
     if replay_always:
@@ -198,6 +208,15 @@ class RecordingInputSink:
 
 _UNSAFE_REASON_RE = re.compile(r"[^A-Za-z0-9_-]+")
 _MANAGED_DUMP_DIR_RE = re.compile(r"^\d{8}_\d{6}_")
+
+
+def _json_dumps_safe(obj: Any, *, indent: int | None = None) -> str:
+    return json.dumps(
+        scrub_metadata(obj),
+        ensure_ascii=False,
+        indent=indent,
+        default=lambda val: scrub_uid_text(str(val)),
+    )
 
 
 def _sanitize_reason(reason: str) -> str:
@@ -492,14 +511,19 @@ class ReplayRecorder:
 
         if not has_base and max_suffix < 0:
             candidate = base_dir / prefix
-            candidate.mkdir(parents=False, exist_ok=False)
-            return candidate
+            try:
+                candidate.mkdir(parents=False, exist_ok=False)
+                return candidate
+            except FileExistsError:
+                max_suffix = 0
         start = max(1, max_suffix + 1)
         for suffix in range(start, start + 100):
             alt = base_dir / f"{prefix}_{suffix:02d}"
-            if not alt.exists():
+            try:
                 alt.mkdir(parents=False, exist_ok=False)
                 return alt
+            except FileExistsError:
+                continue
         raise OSError("Unable to allocate unique replay dump directory")
 
     def _open_video_writer(self, mp4_path: Path, fps: float, size: tuple[int, int]) -> Any:
@@ -533,10 +557,6 @@ class ReplayRecorder:
         width = int(self.config.width)
         height = int(self.config.height)
         fps = max(0.5, float(self.config.fps))
-        rendered = [
-            _render_tick_frame(tk, idx, max(0.0, tk.monotonic_s - t0), width, height)
-            for idx, tk in enumerate(ticks)
-        ]
 
         mp4_path = dump_dir / "replay.mp4"
         writer = None
@@ -544,7 +564,8 @@ class ReplayRecorder:
         try:
             writer = self._open_video_writer(mp4_path, fps, (width, height))
             if writer is not None and writer.isOpened():
-                for frame in rendered:
+                for idx, tk in enumerate(ticks):
+                    frame = _render_tick_frame(tk, idx, max(0.0, tk.monotonic_s - t0), width, height)
                     writer.write(frame)
                 writer.release()
                 writer = None
@@ -569,7 +590,8 @@ class ReplayRecorder:
         frames_dir = dump_dir / "frames"
         frames_dir.mkdir(parents=True, exist_ok=True)
         manifest_frames: list[dict[str, Any]] = []
-        for idx, (tk, frame) in enumerate(zip(ticks, rendered)):
+        for idx, tk in enumerate(ticks):
+            frame = _render_tick_frame(tk, idx, max(0.0, tk.monotonic_s - t0), width, height)
             fname = f"frame_{idx:04d}.jpg"
             ok, buf = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), 90])
             if ok:
@@ -583,17 +605,15 @@ class ReplayRecorder:
                     "outcome": tk.outcome,
                 }
             )
-        manifest = scrub_metadata(
-            {
-                "schema_version": 1,
-                "reason": reason_slug,
-                "frame_count": len(rendered),
-                "resolution": [width, height],
-                "frames": manifest_frames,
-            }
-        )
+        manifest = {
+            "schema_version": 1,
+            "reason": reason_slug,
+            "frame_count": len(ticks),
+            "resolution": [width, height],
+            "frames": manifest_frames,
+        }
         (dump_dir / "manifest.json").write_text(
-            json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
+            _json_dumps_safe(manifest, indent=2) + "\n",
             encoding="utf-8",
         )
         return None, "frames", "manifest.json"
@@ -610,15 +630,17 @@ class ReplayRecorder:
         except OSError:
             return
         candidates.sort(key=lambda p: p.name)
-        while len(candidates) > max_dumps:
-            oldest = candidates.pop(0)
-            if keep_dir is not None and oldest == keep_dir:
-                continue
+        excess = len(candidates) - max_dumps
+        if excess <= 0:
+            return
+        removable = [p for p in candidates if keep_dir is None or p != keep_dir]
+        for oldest in removable[:excess]:
             shutil.rmtree(oldest, ignore_errors=True)
 
     def dump(self, reason: str, *, meta: dict[str, Any] | None = None) -> Path | None:
         if not self.enabled:
             return None
+        dump_dir: Path | None = None
         try:
             with self._lock:
                 ticks = list(self._ticks)
@@ -627,32 +649,30 @@ class ReplayRecorder:
             t0 = ticks[0].monotonic_s if ticks else 0.0
             timeline_rows: list[str] = []
             for idx, tk in enumerate(ticks):
-                row = scrub_metadata(
-                    {
-                        "index": idx,
-                        "ts_utc": tk.ts_utc,
-                        "monotonic_s": round(tk.monotonic_s, 4),
-                        "elapsed_s": round(max(0.0, tk.monotonic_s - t0), 4),
-                        "screen_state": tk.screen_state,
-                        "outcome": tk.outcome,
-                        "round_num": tk.round_num,
-                        "total_rounds": tk.total_rounds,
-                        "opponent_id": tk.opponent_id,
-                        "difficulty": tk.difficulty,
-                        "locale": tk.locale,
-                        "score_current": tk.score_current,
-                        "score_target": tk.score_target,
-                        "plays_left": tk.plays_left,
-                        "discards_left": tk.discards_left,
-                        "clues": tk.clues,
-                        "has_frame": tk.frame_jpeg is not None,
-                        "ocr_summary": tk.ocr_summary,
-                        "actions": tk.actions,
-                        "decision": tk.decision,
-                        "extra": tk.extra,
-                    }
-                )
-                timeline_rows.append(json.dumps(row, ensure_ascii=False))
+                row = {
+                    "index": idx,
+                    "ts_utc": tk.ts_utc,
+                    "monotonic_s": round(tk.monotonic_s, 4),
+                    "elapsed_s": round(max(0.0, tk.monotonic_s - t0), 4),
+                    "screen_state": tk.screen_state,
+                    "outcome": tk.outcome,
+                    "round_num": tk.round_num,
+                    "total_rounds": tk.total_rounds,
+                    "opponent_id": tk.opponent_id,
+                    "difficulty": tk.difficulty,
+                    "locale": tk.locale,
+                    "score_current": tk.score_current,
+                    "score_target": tk.score_target,
+                    "plays_left": tk.plays_left,
+                    "discards_left": tk.discards_left,
+                    "clues": tk.clues,
+                    "has_frame": tk.frame_jpeg is not None,
+                    "ocr_summary": tk.ocr_summary,
+                    "actions": tk.actions,
+                    "decision": tk.decision,
+                    "extra": tk.extra,
+                }
+                timeline_rows.append(_json_dumps_safe(row))
             (dump_dir / "timeline.jsonl").write_text(
                 ("\n".join(timeline_rows) + "\n") if timeline_rows else "",
                 encoding="utf-8",
@@ -664,28 +684,28 @@ class ReplayRecorder:
                 reason_slug,
             )
             duration_s = round(max(0.0, ticks[-1].monotonic_s - ticks[0].monotonic_s), 3) if len(ticks) >= 2 else 0.0
-            summary = scrub_metadata(
-                {
-                    "schema_version": 1,
-                    "reason": reason_slug,
-                    "created_at_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-                    "frame_count": len(ticks),
-                    "duration_s": duration_s,
-                    "fps": float(self.config.fps),
-                    "resolution": [int(self.config.width), int(self.config.height)],
-                    "video_path": video_path,
-                    "fallback_frames_dir": fallback_frames_dir,
-                    "timeline_path": "timeline.jsonl",
-                    "manifest_path": manifest_path,
-                    "uid_redacted": True,
-                    "meta": dict(meta or {}),
-                }
-            )
+            summary = {
+                "schema_version": 1,
+                "reason": reason_slug,
+                "created_at_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "frame_count": len(ticks),
+                "duration_s": duration_s,
+                "fps": float(self.config.fps),
+                "resolution": [int(self.config.width), int(self.config.height)],
+                "video_path": video_path,
+                "fallback_frames_dir": fallback_frames_dir,
+                "timeline_path": "timeline.jsonl",
+                "manifest_path": manifest_path,
+                "uid_redacted": True,
+                "meta": dict(meta or {}),
+            }
             (dump_dir / "summary.json").write_text(
-                json.dumps(summary, ensure_ascii=False, indent=2) + "\n",
+                _json_dumps_safe(summary, indent=2) + "\n",
                 encoding="utf-8",
             )
             self._prune_old_dumps(keep_dir=dump_dir)
             return dump_dir
         except Exception:
+            if dump_dir is not None:
+                shutil.rmtree(dump_dir, ignore_errors=True)
             return None
