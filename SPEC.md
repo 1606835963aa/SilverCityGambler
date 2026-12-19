@@ -1,3 +1,7 @@
+> [!NOTE]
+> **历史归档草稿（Historical Design Draft）**：本文档记录早期重构构想，**不代表当前代码架构与实机实现**。
+> 请以 [AGENTS.md](AGENTS.md) 与 [docs/ARCHITECTURE_MAP.md](docs/ARCHITECTURE_MAP.md) 为准。
+
 # 红藤秘弈（Scarlet Gambit）开源自动化与策略重构规格说明
 
 > 本文档综合当前项目诊断、架构设计与开源准备讨论，作为后续分阶段重构与发布的正式规格说明（Spec）。

@@ -225,44 +225,228 @@ def check_git_history(
     return issues
 
 
+def _check_card_icons_contract(
+    repo_root: Path,
+    cards_by_id: dict[str, str] | None,
+    cards_exists: bool,
+) -> list[str]:
+    """Validate 1-to-1 sync between data/card_icons/*.png, card_icons_index.json, card_icons.npz, and cards.json."""
+    icons_dir = repo_root / "data" / "card_icons"
+    index_path = repo_root / "data" / "templates" / "card_icons_index.json"
+    npz_path = repo_root / "data" / "templates" / "card_icons.npz"
+
+    if not (icons_dir.exists() or index_path.exists() or npz_path.exists()):
+        return []
+
+    issues: list[str] = []
+    if not icons_dir.is_dir():
+        issues.append("[SCHEMA] data/card_icons directory is missing")
+    if not index_path.is_file():
+        issues.append("[SCHEMA] data/templates/card_icons_index.json is missing")
+    if not npz_path.is_file():
+        issues.append("[SCHEMA] data/templates/card_icons.npz is missing")
+
+    png_stems: set[str] | None = (
+        {p.stem for p in icons_dir.glob("*.png")} if icons_dir.is_dir() else None
+    )
+
+    index_ids: list[str] | None = None
+    index_categories: list[str] | None = None
+    if index_path.is_file():
+        try:
+            index_raw = json.loads(index_path.read_text(encoding="utf-8"))
+        except Exception as exc:
+            issues.append(f"[SCHEMA] Invalid JSON in data/templates/card_icons_index.json: {exc}")
+            index_raw = None
+
+        if index_raw is not None:
+            if not isinstance(index_raw, list):
+                issues.append("[SCHEMA] data/templates/card_icons_index.json must be a list of objects")
+            else:
+                parsed_ids: list[str] = []
+                parsed_cats: list[str] = []
+                seen_index_ids: set[str] = set()
+                for idx, entry in enumerate(index_raw):
+                    if not isinstance(entry, dict):
+                        issues.append(f"[SCHEMA] card_icons_index[{idx}] must be an object")
+                        continue
+                    cid = entry.get("id")
+                    cat = entry.get("category")
+                    icon = entry.get("icon")
+                    if not isinstance(cid, str) or not cid.strip():
+                        issues.append(f"[SCHEMA] card_icons_index[{idx}] missing non-empty string id")
+                        continue
+                    if cid in seen_index_ids:
+                        issues.append(f"[SCHEMA] card_icons_index duplicate id: {cid}")
+                    else:
+                        seen_index_ids.add(cid)
+                    if not isinstance(cat, str) or not cat.strip():
+                        issues.append(f"[SCHEMA] card_icons_index[{idx}] ({cid}) missing non-empty string category")
+                        cat = ""
+                    expected_icon = f"data/card_icons/{cid}.png"
+                    if not isinstance(icon, str) or icon.replace("\\", "/") != expected_icon:
+                        issues.append(
+                            f"[SCHEMA] card_icons_index[{idx}] ({cid}) icon {icon!r} must match {expected_icon!r}"
+                        )
+                    parsed_ids.append(cid)
+                    parsed_cats.append(cat)
+                index_ids = parsed_ids
+                index_categories = parsed_cats
+
+    npz_ids: list[str] | None = None
+    npz_categories: list[str] | None = None
+    if npz_path.is_file():
+        try:
+            import numpy as np
+        except ImportError:
+            issues.append("[SCHEMA] numpy is required to validate data/templates/card_icons.npz")
+            np = None
+
+        if np is not None:
+            try:
+                with np.load(npz_path, allow_pickle=False) as npz:
+                    required_keys = ("card_ids", "categories", "features")
+                    missing_keys = [k for k in required_keys if k not in npz.files]
+                    if missing_keys:
+                        issues.append(
+                            f"[SCHEMA] data/templates/card_icons.npz missing required array(s): {missing_keys}"
+                        )
+                    else:
+                        card_ids_arr = npz["card_ids"]
+                        categories_arr = npz["categories"]
+                        features_arr = npz["features"]
+                        if card_ids_arr.ndim != 1 or categories_arr.ndim != 1 or features_arr.ndim < 1:
+                            issues.append(
+                                "[SCHEMA] card_icons.npz arrays have invalid dimensions: "
+                                f"card_ids={card_ids_arr.shape}, categories={categories_arr.shape}, "
+                                f"features={features_arr.shape}"
+                            )
+                        else:
+                            npz_ids = [str(x) for x in card_ids_arr.tolist()]
+                            npz_categories = [str(x) for x in categories_arr.tolist()]
+                            feat_count = int(features_arr.shape[0])
+                            if not (len(npz_ids) == len(npz_categories) == feat_count):
+                                issues.append(
+                                    "[SCHEMA] card_icons.npz length/shape mismatch: "
+                                    f"len(card_ids)={len(npz_ids)}, len(categories)={len(npz_categories)}, "
+                                    f"features.shape[0]={feat_count}"
+                                )
+                            if len(set(npz_ids)) != len(npz_ids):
+                                issues.append("[SCHEMA] card_icons.npz contains duplicate card_ids")
+            except Exception as exc:
+                issues.append(f"[SCHEMA] Could not load data/templates/card_icons.npz: {exc}")
+
+    if png_stems is not None and index_ids is not None:
+        index_id_set = set(index_ids)
+        missing_pngs = sorted(index_id_set - png_stems)
+        extra_pngs = sorted(png_stems - index_id_set)
+        if missing_pngs:
+            issues.append(
+                f"[SCHEMA] card_icons_index.json references missing PNG(s) in data/card_icons/: {missing_pngs}"
+            )
+        if extra_pngs:
+            issues.append(f"[SCHEMA] unindexed PNG(s) in data/card_icons/: {extra_pngs}")
+
+    if png_stems is not None and npz_ids is not None:
+        npz_id_set = set(npz_ids)
+        missing_in_npz = sorted(png_stems - npz_id_set)
+        extra_in_npz = sorted(npz_id_set - png_stems)
+        if missing_in_npz:
+            issues.append(f"[SCHEMA] data/card_icons PNG(s) missing from card_icons.npz: {missing_in_npz}")
+        if extra_in_npz:
+            issues.append(f"[SCHEMA] card_icons.npz references missing PNG(s) in data/card_icons/: {extra_in_npz}")
+
+    if index_ids is not None and npz_ids is not None:
+        if set(index_ids) != set(npz_ids):
+            only_index = sorted(set(index_ids) - set(npz_ids))
+            only_npz = sorted(set(npz_ids) - set(index_ids))
+            if only_index:
+                issues.append(f"[SCHEMA] card_icons IDs present in index but missing in npz: {only_index}")
+            if only_npz:
+                issues.append(f"[SCHEMA] card_icons IDs present in npz but missing in index: {only_npz}")
+        elif index_ids != npz_ids:
+            issues.append("[SCHEMA] card_icons_index.json and card_icons.npz card_ids order mismatch")
+
+        if index_categories is not None and npz_categories is not None and index_categories != npz_categories:
+            issues.append("[SCHEMA] card_icons_index.json and card_icons.npz categories mismatch")
+
+    if cards_by_id is None:
+        if not cards_exists:
+            issues.append("[SCHEMA] data/cards.json is required to validate card_icons IDs and categories")
+    else:
+        checked_pairs: set[tuple[str, str]] = set()
+        if index_ids is not None and index_categories is not None:
+            for cid, cat in zip(index_ids, index_categories):
+                checked_pairs.add((cid, cat))
+                if cid not in cards_by_id:
+                    issues.append(f"[SCHEMA] card_icons_index.json id {cid!r} not found in data/cards.json")
+                elif cat and cards_by_id[cid] != cat:
+                    issues.append(
+                        f"[SCHEMA] card_icons_index.json {cid!r} category {cat!r} "
+                        f"mismatches data/cards.json ({cards_by_id[cid]!r})"
+                    )
+        if npz_ids is not None and npz_categories is not None:
+            for cid, cat in zip(npz_ids, npz_categories):
+                if (cid, cat) in checked_pairs:
+                    continue
+                if cid not in cards_by_id:
+                    issues.append(f"[SCHEMA] card_icons.npz id {cid!r} not found in data/cards.json")
+                elif cards_by_id[cid] != cat:
+                    issues.append(
+                        f"[SCHEMA] card_icons.npz {cid!r} category {cat!r} "
+                        f"mismatches data/cards.json ({cards_by_id[cid]!r})"
+                    )
+
+    return issues
+
+
 def check_data_contracts(repo_root: Path = REPO_ROOT) -> list[str]:
-    """Validate V2 card database schema and locale parity when present."""
+    """Validate V2 card database schema, card_icons sync, and locale parity when present."""
     issues: list[str] = []
     cards_path = repo_root / "data" / "cards.json"
+    cards_by_id: dict[str, str] | None = None
     if cards_path.exists():
         try:
             payload = json.loads(cards_path.read_text(encoding="utf-8"))
         except Exception as exc:
-            return [f"[SCHEMA] Invalid JSON in data/cards.json: {exc}"]
+            issues.append(f"[SCHEMA] Invalid JSON in data/cards.json: {exc}")
+            payload = None
 
-        if payload.get("schema_version") != 2:
-            issues.append(f"[SCHEMA] data/cards.json expected schema_version=2, got {payload.get('schema_version')}")
-        cards = payload.get("cards", [])
-        if not isinstance(cards, list) or not cards:
-            issues.append("[SCHEMA] data/cards.json `cards` must be a non-empty list")
-        else:
-            valid_cats = {"informant", "lager", "seal", "other"}
-            valid_rarities = {"common", "uncommon", "rare", "epic", "supreme", "legendary", "none"}
-            seen_ids: set[str] = set()
-            for idx, card in enumerate(cards):
-                cid = card.get("id")
-                if not cid or not isinstance(cid, str):
-                    issues.append(f"[SCHEMA] cards[{idx}] missing string id")
-                elif cid in seen_ids:
-                    issues.append(f"[SCHEMA] duplicate card id: {cid}")
-                else:
-                    seen_ids.add(cid)
+        if isinstance(payload, dict):
+            if payload.get("schema_version") != 2:
+                issues.append(
+                    f"[SCHEMA] data/cards.json expected schema_version=2, got {payload.get('schema_version')}"
+                )
+            cards = payload.get("cards", [])
+            if not isinstance(cards, list) or not cards:
+                issues.append("[SCHEMA] data/cards.json `cards` must be a non-empty list")
+            else:
+                valid_cats = {"informant", "lager", "seal", "other"}
+                valid_rarities = {"common", "uncommon", "rare", "epic", "supreme", "legendary", "none"}
+                seen_ids: set[str] = set()
+                cards_by_id = {}
+                for idx, card in enumerate(cards):
+                    cid = card.get("id")
+                    if not cid or not isinstance(cid, str):
+                        issues.append(f"[SCHEMA] cards[{idx}] missing string id")
+                    elif cid in seen_ids:
+                        issues.append(f"[SCHEMA] duplicate card id: {cid}")
+                    else:
+                        seen_ids.add(cid)
+                        cards_by_id[cid] = str(card.get("category", ""))
 
-                if card.get("category") not in valid_cats:
-                    issues.append(f"[SCHEMA] {cid}: invalid category {card.get('category')!r}")
-                if card.get("rarity") not in valid_rarities:
-                    issues.append(f"[SCHEMA] {cid}: invalid rarity {card.get('rarity')!r}")
-                name = card.get("name")
-                if not isinstance(name, dict) or (not name.get("en") and not name.get("zh")):
-                    issues.append(f"[SCHEMA] {cid}: name must contain at least en or zh")
-                confirmed = card.get("confirmed")
-                if not isinstance(confirmed, dict) or "en" not in confirmed or "zh" not in confirmed:
-                    issues.append(f"[SCHEMA] {cid}: missing confirmed.{{en,zh}} flags")
+                    if card.get("category") not in valid_cats:
+                        issues.append(f"[SCHEMA] {cid}: invalid category {card.get('category')!r}")
+                    if card.get("rarity") not in valid_rarities:
+                        issues.append(f"[SCHEMA] {cid}: invalid rarity {card.get('rarity')!r}")
+                    name = card.get("name")
+                    if not isinstance(name, dict) or (not name.get("en") and not name.get("zh")):
+                        issues.append(f"[SCHEMA] {cid}: name must contain at least en or zh")
+                    confirmed = card.get("confirmed")
+                    if not isinstance(confirmed, dict) or "en" not in confirmed or "zh" not in confirmed:
+                        issues.append(f"[SCHEMA] {cid}: missing confirmed.{{en,zh}} flags")
+
+    issues.extend(_check_card_icons_contract(repo_root, cards_by_id, cards_path.exists()))
 
     locales_dir = repo_root / "locales"
     zh_path = locales_dir / "zh_CN.json"
@@ -310,14 +494,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--check-history", action="store_true", help="Also scan entire Git commit history.")
     parser.add_argument("--all-files", action="store_true", help="Scan ignored files too (excluding .git/tmp).")
     parser.add_argument("--max-print", type=int, default=60, help="Maximum issues to print.")
+    parser.add_argument("--repo-root", type=Path, default=REPO_ROOT, help="Repository root to scan.")
     args = parser.parse_args(argv)
 
+    repo_root = args.repo_root.resolve()
     extra = _load_extra_patterns()
     issues: list[str] = []
-    issues.extend(check_working_tree(REPO_ROOT, tracked_only=not args.all_files, extra_patterns=extra))
-    issues.extend(check_data_contracts(REPO_ROOT))
+    issues.extend(check_working_tree(repo_root, tracked_only=not args.all_files, extra_patterns=extra))
+    issues.extend(check_data_contracts(repo_root))
     if args.check_history:
-        issues.extend(check_git_history(REPO_ROOT, extra_patterns=extra))
+        issues.extend(check_git_history(repo_root, extra_patterns=extra))
 
     if issues:
         print(f"HYGIENE CHECK FAILED: {len(issues)} issue(s) found.")

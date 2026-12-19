@@ -1,0 +1,90 @@
+# Architecture & Symbol Map
+
+High-level module map and **symbol-only** navigation index (no volatile line numbers) for large files.
+
+## Module Overview
+
+### `scarlet_gambit/` — Core & Support
+- `data_loader.py` — `CardDatabase`, `CardDef`, `LocalePack`, `load_rules`, `load_all_locales`, `normalize_text`.
+- `paths.py` — Unified `app_root()`, `resource_path()`, `is_frozen()` for source and PyInstaller runs.
+- `pending_queue.py` — Cross-process locked JSONL storage (`read_queue`, `append_record`, `update_queue_status`).
+- `settings_store.py` — Unified user settings JSON outside WebView2 privilege-isolated profiles (`SettingsStore`, `validate_mirror_prefix`).
+- `updater.py` — GitHub Releases auto-updater (`AppUpdater`, `HttpsOnlyRedirectHandler`, `is_trusted_release_download_url`, `parse_semver`).
+
+### `scarlet_gambit/engine/` — Pure Strategy Engine (Zero UI / Zero Win32)
+- `models.py` — Immutable card, hand, informant, and game-state dataclasses.
+- `deck_tracker.py` — Deck construction and remaining-card tracking across all 6 opponents.
+- `scoring.py` — Exact top-to-bottom hand scoring & Informant trigger evaluation.
+- `play_planner.py` — Goal-aware play enumeration and Monte Carlo EV discard planner.
+- `shop_planner.py` — Archetype-aware valuation, interest control, sell/Fated decisions, Informant reordering, and safe Wax Seal usage.
+- `simulator.py` — `HeadlessSimulator` for offline Monte Carlo win-rate benchmarking.
+
+### `scarlet_gambit/vision/` — Hybrid Screen Recognition
+- `coordinates.py` — `ViewportTransform` + logical `1920x1080` UI coordinates, shop slot boxes, Informant/Wax Seal tray helpers, difficulty tier mapping.
+- `ocr_worker.py` / `ocr_worker.ps1` — `PersistentWinRTOcr` warm PowerShell WinRT OCR worker with `1440x810` fallback and temp cleanup.
+- `cards_vision.py` — `HandVisionReader` rank & 4-suit visual detection (`normalize_to_logical_1080p`, dynamic 6–12 hand sizes).
+- `shop_vision.py` — `CardIconBank`, `HudDigitBank`, slot border classification, artwork matching, color pHash, bilingual offer parsing.
+- `stage_vision.py` — Visual checkmark/lock scanner for Level Selection (`inspect_level_select_stages`, `pick_next_uncleared_stage`).
+
+### `scarlet_gambit/runner/` — Automation Orchestrator
+- `input_driver.py` — `InputSink`, `FakeInputSink`, `Win32InputDriver`, `detect_game_window`, `_get_window_exe_name`, `focus_game_window`, `FailsafeTriggered`, `FocusLost`.
+- `state_machine.py` — `classify_screen_state`, `SessionClueLedger`, `compute_shop_snapshot`, HUD/round/clue/reward/locale parsers.
+- `replay_recorder.py` — Headless CLI/env-only black-box ring-buffer recorder (`ReplayConfig`, `ReplayRecorder`, `RecordingInputSink`, `resolve_cli_replay_config`).
+- `assistant.py` — Main live/headless runner (see symbol map below).
+
+### `scarlet_gambit/gui/` & `scarlet_gambit/feedback/`
+- `gui/app.py` — Native Edge WebView2 (`pywebview`) desktop launcher with browser fallback.
+- `gui/server.py` — Zero-dependency local HTTP API + SSE event stream server.
+- `gui/card_storage.py` — `PortableCards` external overlay keeping user card edits across updates.
+- `gui/controller.py` — Thread-safe backend controller (see symbol map below).
+- `gui/web/app.js` — Zero-build vanilla ES module frontend (see symbol map below).
+- `feedback/collector.py` — Privacy-first `AnomalyCollector` with strict UID redaction and GitHub Issue link builder.
+
+### `tools/` — DevEx, Build & Data Tooling (Never Imported by `scarlet_gambit/`)
+- `verify_all.py` — Unified gate (`default`, `--fast`, `--ci`, `--install-hook`) & AST static guards (`check_static_guards`).
+- `check_hygiene.py` — Privacy, binary size, V2 card schema, `card_icons` sync, and locale parity gate.
+- `env_snapshot.py` — Read-only privacy-safe environment JSON snapshot (`collect_env_snapshot`, `redact_path`).
+- `build_release.py` — Reproducible PyInstaller `--onedir` ZIP + manifest + `SHA256SUMS.txt` builder.
+- `build_templates.py` / `card_ingest.py` / `benchmark_sim.py` — Template extraction, pending-card ingestion, and offline strategy benchmarking.
+
+---
+
+## Large-File Symbol Maps (Search by Symbol, Read Slices Only)
+
+### `scarlet_gambit/runner/assistant.py`
+- **Config & Types**: `FrameObservation`, `FrameSource`, `RunnerConfig`.
+- **State & Reset (`ScarletGambitAssistant`)**: `reset_run_state`, `_reset_round_trackers`, `_reset_shop_settle_state`, `_reset_pending_data_leak`, `_reset_settlement_claim_state`, `_apply_round_end_informant_scaling`.
+- **Menu, Opponent & Difficulty Nav**: `_active_locale`, `_detail_difficulties`, `_set_active_difficulty`, `_effective_difficulty_tier`, `_effective_informant_slots`, `_default_round_discards`, `_sync_detected_opponent_and_lounge`, `_ui_keywords`.
+- **In-Game Play & Discard**: `_handle_in_game`, `_capture_fast_rgb`, `_park_cursor_neutral`, `_selection_interrupted`.
+- **Shop, Buy, Reroll & Unknown Queue**: `_handle_shop`, `_informant_slot_tile`, `_estimate_next_threshold`, `_apply_confirmed_purchase`, `_enqueue_unknown_offers`.
+- **Data Leak Wax Seal Flow**: `_find_wax_seal_use_button`, `_detect_wax_seal_popup_card_id`, `_step_pending_data_leak`.
+- **Settlement, Stamina & Retry**: `_want_claim_rewards`, `_want_multi_run`, `_stamina_goal_finished`, `_stamina_stop_outcome`, `_request_claim`, `_has_reward_cues`, `_two_button_retry`, `_post_claim_screen_confirmed`, `_check_pending_claim`, `_request_retry`.
+- **Loop, Telemetry & Replay**: `step_once`, `_step_once_inner`, `run`, `_interruptible_sleep`, `_emit_telemetry`, `_replay_enabled`, `_replay_always_dump`, `_safe_replay_dump`, `_record_replay_tick_after_step`.
+- **Live Win32 Entry**: `LiveWindowFrameSource` (`capture_rgb`, `capture`, `close`), `_enable_dpi_awareness`, `_find_game_window`, `main`.
+
+### `scarlet_gambit/gui/controller.py`
+- **Module Utilities**: `is_allowed_external_url`, `is_process_admin`, `_build_elevation_params`, `relaunch_elevated`.
+- **Runner Lifecycle & Telemetry (`GuiController`)**: `update_config`, `start_runner`, `_launch_runner`, `stop_runner`, `toggle_runner`, `is_runner_active`, `_on_telemetry`, `_append_log`, `clear_logs`, `get_state_snapshot`, `revision`, `wait_for_change`, `shutdown`.
+- **Environment & Hotkeys**: `refresh_environment`, `_env_monitor_loop`, `_hotkey_loop`.
+- **Catalog & Pending Queue**: `get_meta`, `get_cards`, `_load_cards`, `get_pending_cards`, `ingest_pending_card`, `dismiss_pending_card`.
+- **Simulator, Updater & Feedback**: `get_simulation_status`, `start_simulation`, `cancel_simulation`, `get_app_meta`, `dismiss_welcome`, `open_external_url`, `check_for_update`, `start_update_download`, `cancel_update_download`, `install_downloaded_update`, `update_updater_settings`, `get_feedback_list`, `get_feedback_image`, `toggle_feedback_collect`, `delete_feedback_item`, `clear_feedback_items`, `open_feedback_folder`, `build_feedback_issue_url`.
+
+### `scarlet_gambit/gui/web/app.js`
+- **Core Helpers**: `t`, `escapeHtml`, `apiGet`, `apiPost`, `showToast`.
+- **Shell, Theme & i18n**: `applyTheme`, `applyLang`, `updateTopbarTitle`, `switchView`, `setMiniMode`.
+- **Console & Live State**: `populateMetaSelects`, `syncDifficultyOptions`, `updateConfigFieldHints`, `renderSnapshot`, `renderLogs`.
+- **Catalog, Pending & Simulator Views**: `loadCards`, `renderCatalog`, `openCardModal`, `loadPending`, `renderPendingView`, `renderSimulation`.
+- **Updater & Feedback Views**: `renderAppMeta`, `renderUpdateBanner`, `loadFeedback`, `renderFeedbackView`.
+- **Bootstrap & Wiring**: `bindEvents`, `connectEventStream`, `bootstrap`.
+
+### `tests/` Ownership Map
+- `test_engine_seam.py` — Strategy engine, scoring, play/shop planner, and headless simulator.
+- `test_runner_vision_seam.py` — End-to-end headless `ScarletGambitAssistant` + vision + state machine + shop/Wax Seal/settlement seams.
+- `test_input_ocr_seam.py` — `Win32InputDriver` focus/PID/UIPI guards and `PersistentWinRTOcr` lifecycle/fallback.
+- `test_gui_api.py` — `GuiController`, local HTTP/SSE API, catalog overlay, and pending queue review.
+- `test_feedback_updater_star.py` — `SettingsStore`, `AnomalyCollector`, `AppUpdater` (SHA-256, Zip Slip, safe PowerShell handoff).
+- `test_replay_recorder_seam.py` — Headless `ReplayRecorder` ring buffer, redaction, and crash dumps.
+- `test_review_v102.py` — Windows hardening, `PortableCards` overlay, and concurrency regressions.
+- `test_build_release.py` — Release ZIP manifest integrity and symlink/repack safety.
+- `test_hygiene_gate.py` — Privacy scan, V2 card schema, `card_icons` sync, and locale parity.
+- `test_devex_tools.py` — `verify_all.py` static guards & CLI modes, pre-commit hook, `env_snapshot.py`, and packaging import boundary.

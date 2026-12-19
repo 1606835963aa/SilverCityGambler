@@ -11,12 +11,12 @@ jobs:
     runs-on: windows-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
         with:
           fetch-depth: 0
 
       - name: Set up Python 3.11
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: "3.11"
           cache: pip
@@ -26,10 +26,5 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: Run offline unit tests
-        env:
-          PYTHONPATH: "."
-        run: python -X utf8 -m unittest discover -s tests -v
-
-      - name: Run privacy & schema hygiene gate
-        run: python -X utf8 tools/check_hygiene.py --check-history
+      - name: Run unified verification gate (CI)
+        run: python -X utf8 tools/verify_all.py --ci
