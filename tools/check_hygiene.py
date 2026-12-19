@@ -247,7 +247,7 @@ def _check_card_icons_contract(
         issues.append("[SCHEMA] data/templates/card_icons.npz is missing")
 
     png_stems: set[str] | None = (
-        {p.stem for p in icons_dir.glob("*.png")} if icons_dir.is_dir() else None
+        {p.stem for p in icons_dir.glob("*.png") if p.is_file()} if icons_dir.is_dir() else None
     )
 
     index_ids: list[str] | None = None
@@ -406,13 +406,17 @@ def check_data_contracts(repo_root: Path = REPO_ROOT) -> list[str]:
     cards_path = repo_root / "data" / "cards.json"
     cards_by_id: dict[str, str] | None = None
     if cards_path.exists():
+        cards_parsed = False
+        payload: object = None
         try:
             payload = json.loads(cards_path.read_text(encoding="utf-8"))
+            cards_parsed = True
         except Exception as exc:
             issues.append(f"[SCHEMA] Invalid JSON in data/cards.json: {exc}")
-            payload = None
 
-        if isinstance(payload, dict):
+        if cards_parsed and not isinstance(payload, dict):
+            issues.append("[SCHEMA] data/cards.json must be a JSON object")
+        elif isinstance(payload, dict):
             if payload.get("schema_version") != 2:
                 issues.append(
                     f"[SCHEMA] data/cards.json expected schema_version=2, got {payload.get('schema_version')}"

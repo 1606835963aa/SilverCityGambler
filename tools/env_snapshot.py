@@ -26,10 +26,13 @@ if str(REPO_ROOT) not in sys.path:
 from scarlet_gambit.gui.controller import is_process_admin
 from scarlet_gambit.runner.input_driver import _get_window_exe_name, detect_game_window
 
-_WIN_USER_HOME_RE = re.compile(r"[A-Za-z]:[\\/]+Users[\\/]+[^\\/]+", re.IGNORECASE)
-_WIN_DRIVE_PREFIX_RE = re.compile(r"(?<![A-Za-z0-9_])[A-Za-z]:[\\/]+")
-_POSIX_USER_HOME_RE = re.compile(r"(/(?:home|Users)/)[^/]+")
+_WIN_USER_HOME_PREFIX_RE = re.compile(r"^[A-Za-z]:/Users/[^/]+(?:/(.*))?$", re.IGNORECASE)
+_POSIX_USER_HOME_PREFIX_RE = re.compile(r"^/(?:home|Users)/[^/]+(?:/(.*))?$")
+_WIN_DRIVE_PREFIX_RE = re.compile(r"^[A-Za-z]:(?:/(.*))?$")
+_EMBEDDED_WIN_USER_HOME_RE = re.compile(r"[A-Za-z]:[\\/]+Users[\\/]+[^\\/]+", re.IGNORECASE)
+_EMBEDDED_WIN_DRIVE_RE = re.compile(r"(?<![A-Za-z0-9_])[D-Z]:[\\/]+")
 _WIN_HOSTNAME_RE = re.compile(r"\b(?:DESKTOP|LAPTOP|WIN)-(?=[A-Z0-9]*\d)[A-Z0-9]{5,}\b", re.IGNORECASE)
+_UID_TAG_RE = re.compile(r"UID\s*[:：]\s*\d{6,12}", re.IGNORECASE)
 _UID_10DIGIT_RE = re.compile(r"(?<!\d)100\d{7}(?!\d)")
 
 _WINRT_OCR_QUERY_CMD = (
@@ -38,17 +41,64 @@ _WINRT_OCR_QUERY_CMD = (
 )
 
 
+def _sanitize_privacy_tokens(text: str) -> str:
+    out = _UID_TAG_RE.sub("UID: <uid>", text)
+    out = _UID_10DIGIT_RE.sub("<uid>", out)
+    out = _WIN_HOSTNAME_RE.sub("<host>", out)
+    out = _EMBEDDED_WIN_USER_HOME_RE.sub("<user-home>", out)
+    out = _EMBEDDED_WIN_DRIVE_RE.sub("<drive>/", out)
+    return out
+
+
+def _collapse_tail(prefix: str, tail: list[str], *, keep_parent_when_deep: bool = True) -> str:
+    if not tail:
+        return prefix
+    if len(tail) == 1:
+        return f"{prefix}/{tail[0]}"
+    if keep_parent_when_deep and len(tail) > 2 and tail[-2].isascii():
+        return f"{prefix}/.../{tail[-2]}/{tail[-1]}"
+    return f"{prefix}/.../{tail[-1]}"
+
+
 def redact_path(path_str: str) -> str:
-    """Redact local drive letters, usernames, hostnames, and UID-like numbers from a path string."""
+    """Redact local drive letters, usernames, UNC hosts/shares, intermediate folders, and UID tokens."""
     if not path_str:
         return ""
-    out = _WIN_USER_HOME_RE.sub("<drive>:/Users/<user>", str(path_str))
-    out = _WIN_DRIVE_PREFIX_RE.sub("<drive>:/", out)
-    out = out.replace("\\", "/")
-    out = _POSIX_USER_HOME_RE.sub(r"\1<user>", out)
-    out = _WIN_HOSTNAME_RE.sub("<host>", out)
-    out = _UID_10DIGIT_RE.sub("<uid>", out)
-    return out
+    raw = str(path_str)
+    is_unc = raw.startswith("\\\\") or raw.startswith("//")
+    norm = re.sub(r"/+", "/", raw.replace("\\", "/"))
+
+    if is_unc:
+        segs = [s for s in norm.lstrip("/").split("/") if s]
+        if len(segs) >= 2:
+            out = _collapse_tail("//<host>/<share>", segs[2:], keep_parent_when_deep=False)
+        elif len(segs) == 1:
+            out = "//<host>"
+        else:
+            out = "//<host>"
+        return _sanitize_privacy_tokens(out)
+
+    home_match = _WIN_USER_HOME_PREFIX_RE.match(norm) or _POSIX_USER_HOME_PREFIX_RE.match(norm)
+    if home_match:
+        rest = home_match.group(1) or ""
+        tail = [s for s in rest.split("/") if s]
+        return _sanitize_privacy_tokens(_collapse_tail("<user-home>", tail, keep_parent_when_deep=True))
+
+    drive_match = _WIN_DRIVE_PREFIX_RE.match(norm)
+    if drive_match:
+        rest = drive_match.group(1) or ""
+        tail = [s for s in rest.split("/") if s]
+        return _sanitize_privacy_tokens(_collapse_tail("<drive>", tail, keep_parent_when_deep=True))
+
+    if norm.startswith("/"):
+        segs = [s for s in norm.lstrip("/").split("/") if s]
+        if len(segs) > 2 and segs[-2].isascii():
+            return _sanitize_privacy_tokens(f"/.../{segs[-2]}/{segs[-1]}")
+        if len(segs) == 2:
+            return _sanitize_privacy_tokens(f"/.../{segs[-1]}")
+        return _sanitize_privacy_tokens(norm)
+
+    return _sanitize_privacy_tokens(norm)
 
 
 def _collect_game_window() -> dict[str, Any]:

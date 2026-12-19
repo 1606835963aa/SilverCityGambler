@@ -224,6 +224,49 @@ class TestHygieneGate(unittest.TestCase):
             self.assertTrue(issues, "Expected missing numpy to emit a [SCHEMA] issue")
             self.assertTrue(any("numpy" in msg.lower() and "[SCHEMA]" in msg for msg in issues), issues)
 
+    def test_data_contracts_catches_non_dict_cards_corrupt_index_duplicate_id_and_dir_png(self) -> None:
+        # 1. Valid non-dict JSON in data/cards.json (e.g. []) must be rejected
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "data").mkdir(parents=True)
+            (root / "data" / "cards.json").write_text("[]\n", encoding="utf-8")
+            issues = check_data_contracts(root)
+            self.assertTrue(
+                any("data/cards.json must be a JSON object" in msg for msg in issues),
+                f"Expected non-dict cards.json issue, got: {issues}",
+            )
+
+        # 2. Corrupt card_icons_index.json must emit a [SCHEMA] issue
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            _write_minimal_synced_repo(root)
+            (root / "data" / "templates" / "card_icons_index.json").write_text("{broken", encoding="utf-8")
+            issues = check_data_contracts(root)
+            self.assertTrue(any("Invalid JSON" in msg and "card_icons_index.json" in msg for msg in issues), issues)
+
+        # 3. Duplicate ID in card_icons_index.json must emit a [SCHEMA] issue
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            _write_minimal_synced_repo(root)
+            dup_index = [
+                {"id": "inf_alpha", "category": "informant", "icon": "data/card_icons/inf_alpha.png"},
+                {"id": "inf_alpha", "category": "informant", "icon": "data/card_icons/inf_alpha.png"},
+                {"id": "seal_beta", "category": "seal", "icon": "data/card_icons/seal_beta.png"},
+            ]
+            (root / "data" / "templates" / "card_icons_index.json").write_text(
+                json.dumps(dup_index, ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
+            issues = check_data_contracts(root)
+            self.assertTrue(any("duplicate id" in msg and "inf_alpha" in msg for msg in issues), issues)
+
+        # 4. A directory named *.png inside data/card_icons/ is not a PNG file and must be ignored
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            _write_minimal_synced_repo(root)
+            (root / "data" / "card_icons" / "not_a_file.png").mkdir()
+            self.assertEqual(check_data_contracts(root), [])
+
 
 if __name__ == "__main__":
     unittest.main()

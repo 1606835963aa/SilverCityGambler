@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import contextlib
+import ctypes
 import io
 import json
 import os
@@ -72,10 +73,26 @@ class TestVerifyAllStaticGuards(unittest.TestCase):
                 "import subprocess\nval = getattr(subprocess, 'DETACHED_PROCESS', 0)\n",
                 encoding="utf-8",
             )
+            (pkg / "bad_assign_name.py").write_text(
+                "creationflags = 0x00000008\n",
+                encoding="utf-8",
+            )
+            (pkg / "bad_augassign.py").write_text(
+                "kw = {'creationflags': 0x08000000}\nkw['creationflags'] |= 0x00000008\n",
+                encoding="utf-8",
+            )
 
             issues = verify_all.check_static_guards(root)
             joined = "\n".join(issues)
-            for fname in ("bad_attr.py", "bad_hex_kw.py", "bad_bitor.py", "bad_dict.py", "bad_getattr.py"):
+            for fname in (
+                "bad_attr.py",
+                "bad_hex_kw.py",
+                "bad_bitor.py",
+                "bad_dict.py",
+                "bad_getattr.py",
+                "bad_assign_name.py",
+                "bad_augassign.py",
+            ):
                 self.assertIn(fname, joined, f"Expected {fname} to be flagged; got: {issues}")
 
     def test_ignores_comments_docstrings_docs_and_tests_for_detached_process(self) -> None:
@@ -91,8 +108,10 @@ class TestVerifyAllStaticGuards(unittest.TestCase):
                 "import subprocess\n"
                 "HAND_SIZE = 8\n"
                 "SAFE_FLAGS = 0x08000000 | 0x00000200\n"
+                "unrelated_mask = HAND_SIZE | 8\n"
+                "creationflags = 1 << 27\n"
                 "def spawn():\n"
-                "    return subprocess.Popen(['x'], creationflags=SAFE_FLAGS)\n",
+                "    return subprocess.Popen(['x'], creationflags=1 << 27)\n",
                 encoding="utf-8",
             )
             (root / "docs" / "WINDOWS_LIVE_FACTS.md").write_text(
@@ -118,8 +137,11 @@ class TestVerifyAllStaticGuards(unittest.TestCase):
                 "    real_popen([sys.executable, '-u', str(script)])\n"
                 "    cmd = [sys.executable, str(script)]\n"
                 "    subprocess.run((sys.executable, '-m', 'unittest'))\n"
-                "    late = [sys.executable, '-c', 'print(1)', '-X', 'utf8']\n"
-                "    return cmd, late\n",
+                "    late_c = [sys.executable, '-c', 'print(1)', '-X', 'utf8']\n"
+                "    late_script_lit = [sys.executable, 'script.py', '-X', 'utf8']\n"
+                "    late_script_var = [sys.executable, str(script), '-X', 'utf8']\n"
+                "    lower_x = [sys.executable, '-xutf8', '-c', 'pass']\n"
+                "    return cmd, late_c, late_script_lit, late_script_var, lower_x\n",
                 encoding="utf-8",
             )
             (root / "tools" / "bad_helper.py").write_text(
@@ -131,7 +153,7 @@ class TestVerifyAllStaticGuards(unittest.TestCase):
             issues = verify_all.check_static_guards(root)
             test_hits = [msg for msg in issues if "test_bad_subproc.py" in msg]
             tool_hits = [msg for msg in issues if "bad_helper.py" in msg]
-            self.assertEqual(len(test_hits), 4, f"Expected 4 violations in test_bad_subproc.py, got: {issues}")
+            self.assertEqual(len(test_hits), 7, f"Expected 7 violations in test_bad_subproc.py, got: {issues}")
             self.assertEqual(len(tool_hits), 1, f"Expected 1 violation in bad_helper.py, got: {issues}")
 
     def test_allows_sys_executable_with_utf8_and_passes_on_real_repo(self) -> None:
@@ -144,9 +166,10 @@ class TestVerifyAllStaticGuards(unittest.TestCase):
                 "import subprocess, sys\n"
                 "def run_ok(real_popen, script):\n"
                 "    real_popen([sys.executable, '-X', 'utf8', '-u', str(script)])\n"
-                "    cmd = [sys.executable, '-u', '-X', 'utf8', str(script)]\n"
+                "    cmd = [sys.executable, '-W', 'ignore', '-X', 'utf8', str(script)]\n"
+                "    combined = [sys.executable, '-Xutf8', '-c', 'pass']\n"
                 "    subprocess.run((sys.executable, '-X', 'utf8', '-m', 'unittest'))\n"
-                "    return cmd\n",
+                "    return cmd, combined\n",
                 encoding="utf-8",
             )
             (root / "tools" / "good_helper.py").write_text(
@@ -227,6 +250,7 @@ class TestVerifyAllCli(unittest.TestCase):
             hook_text = hook_path.read_text(encoding="utf-8")
             self.assertTrue(hook_text.startswith("#!/usr/bin/env sh\n"))
             self.assertIn("tools/verify_all.py --fast", hook_text)
+            self.assertIn("sys.version_info >= (3,)", hook_text)
             self.assertEqual(
                 check_hygiene.scan_text_content(hook_text, "pre-commit", []),
                 [],
@@ -250,6 +274,16 @@ class TestVerifyAllCli(unittest.TestCase):
                 rc3 = verify_all.main(["--install-hook", "--force", "--repo-root", str(root)])
             self.assertEqual(rc3, 0, f"Expected --install-hook --force to succeed:\n{buf3.getvalue()}")
             self.assertIn("tools/verify_all.py --fast", hook_path.read_text(encoding="utf-8"))
+
+            # Subdirectory inside a git repo must fail instead of modifying the enclosing repo's hook
+            nested = root / "nested_subdir"
+            nested.mkdir()
+            hook_path.write_text(custom_content, encoding="utf-8")
+            buf4 = io.StringIO()
+            with contextlib.redirect_stdout(buf4), contextlib.redirect_stderr(buf4):
+                rc4 = verify_all.main(["--install-hook", "--force", "--repo-root", str(nested)])
+            self.assertNotEqual(rc4, 0, "Expected --install-hook on nested non-root subdir to fail")
+            self.assertEqual(hook_path.read_text(encoding="utf-8"), custom_content)
 
     def test_missing_node_produces_clear_actionable_error(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -311,11 +345,21 @@ class TestEnvSnapshot(unittest.TestCase):
         self.assertIn("languages", snap["winrt_ocr"])
         self.assertIsInstance(snap["winrt_ocr"]["languages"], list)
 
-    def test_privacy_redaction_strips_drive_letters_and_usernames_unless_raw_paths(self) -> None:
-        drive_path = "Z:" + "\\ENG\\python\\python.exe"
-        user_path = "C:" + "\\Users\\" + "Alice\\venv\\Scripts\\python.exe"
+    def test_privacy_redaction_collapses_folders_and_strips_uids_unc_and_usernames(self) -> None:
+        drive_cn_path = "Z:" + "\\系统内容\\文档\\project\\.venv\\Scripts\\python.exe"
+        user_path = "C:" + "\\Users\\" + "Alice\\foo\\bar\\python.exe"
+        unc_path = "\\\\fileserver01\\alice\\venv\\python.exe"
+        uid_tag_path = "Z:" + "\\logs\\UID" + ": 99887766\\python.exe"
+        uid_10_path = "Z:" + "\\run_" + "100" + "9876543\\python.exe"
 
-        for sample in (drive_path, user_path):
+        self.assertEqual(env_snapshot.redact_path(drive_cn_path), "<drive>/.../Scripts/python.exe")
+        self.assertEqual(env_snapshot.redact_path(user_path), "<user-home>/.../bar/python.exe")
+        self.assertEqual(env_snapshot.redact_path(unc_path), "//<host>/<share>/.../python.exe")
+        self.assertNotIn("99887766", env_snapshot.redact_path(uid_tag_path))
+        self.assertNotIn("系统内容", env_snapshot.redact_path(drive_cn_path))
+        self.assertNotIn("fileserver01", env_snapshot.redact_path(unc_path))
+
+        for sample in (drive_cn_path, user_path, unc_path, uid_tag_path, uid_10_path):
             redacted = env_snapshot.redact_path(sample)
             self.assertEqual(
                 check_hygiene.scan_text_content(redacted, "redacted", []),
@@ -329,7 +373,7 @@ class TestEnvSnapshot(unittest.TestCase):
                 snap_raw = env_snapshot.collect_env_snapshot(raw_paths=True)
 
             self.assertEqual(
-                check_hygiene.scan_text_content(json.dumps(snap_safe), "snap_safe.json", []),
+                check_hygiene.scan_text_content(json.dumps(snap_safe, ensure_ascii=False), "snap_safe.json", []),
                 [],
             )
             self.assertEqual(snap_raw["python"]["executable"], sample)
@@ -353,12 +397,43 @@ class TestEnvSnapshot(unittest.TestCase):
         self.assertIsNone(snap["game_window"]["exe"])
         self.assertEqual(snap["winrt_ocr"], {"available": False, "languages": []})
 
-    def test_reuses_input_driver_and_controller_seams_on_win32(self) -> None:
+    def test_reuses_input_driver_and_controller_seams_via_os_boundaries_on_win32(self) -> None:
         self.assertIs(env_snapshot.detect_game_window, input_driver.detect_game_window)
         self.assertIs(env_snapshot._get_window_exe_name, input_driver._get_window_exe_name)
         self.assertIs(env_snapshot.is_process_admin, gui_controller.is_process_admin)
 
-        fake_win32gui = types.SimpleNamespace(IsIconic=lambda hwnd: hwnd == 12345)
+        def _enum_windows(cb, _param):
+            cb(12345, None)
+
+        fake_win32gui = types.SimpleNamespace(
+            GetForegroundWindow=lambda: 99999,
+            EnumWindows=_enum_windows,
+            IsWindowVisible=lambda hwnd: hwnd == 12345,
+            GetClassName=lambda hwnd: "UnrealWindow" if hwnd == 12345 else "Other",
+            IsIconic=lambda hwnd: hwnd == 12345,
+            GetClientRect=lambda hwnd: (0, 0, 0, 0),
+            GetWindowText=lambda hwnd: "SilverPalace" if hwnd == 12345 else "",
+        )
+        fake_win32process = types.SimpleNamespace(
+            GetWindowThreadProcessId=lambda hwnd: (1, 4242) if hwnd == 12345 else (0, 0),
+        )
+
+        class _FakeKernel32:
+            def OpenProcess(self, _access, _inherit, pid):
+                return 777 if pid == 4242 else 0
+
+            def QueryFullProcessImageNameW(self, handle, _flags, buf, _len_ref):
+                if handle != 777:
+                    return 0
+                buf.value = "C:\\Program Files\\SilverPalace\\SilverPalace-Win64-Shipping.exe"
+                return 1
+
+            def CloseHandle(self, _handle):
+                return 1
+
+        fake_windll = types.SimpleNamespace(
+            shell32=types.SimpleNamespace(IsUserAnAdmin=lambda: 1),
+        )
         fake_proc = subprocess.CompletedProcess(
             args=["powershell.exe"],
             returncode=0,
@@ -367,26 +442,12 @@ class TestEnvSnapshot(unittest.TestCase):
         )
         with (
             mock.patch.object(sys, "platform", "win32"),
-            mock.patch.dict(sys.modules, {"win32gui": fake_win32gui}),
-            mock.patch.object(
-                env_snapshot,
-                "detect_game_window",
-                return_value={
-                    "found": True,
-                    "ambiguous": False,
-                    "title": "SilverPalace",
-                    "hwnd": 12345,
-                    "width": 0,
-                    "height": 0,
-                    "focused": False,
-                },
+            mock.patch.dict(
+                sys.modules,
+                {"win32gui": fake_win32gui, "win32process": fake_win32process},
             ),
-            mock.patch.object(
-                env_snapshot,
-                "_get_window_exe_name",
-                return_value="silverpalace-win64-shipping.exe",
-            ),
-            mock.patch.object(env_snapshot, "is_process_admin", return_value=True),
+            mock.patch.object(ctypes, "WinDLL", return_value=_FakeKernel32(), create=True),
+            mock.patch.object(ctypes, "windll", fake_windll, create=True),
             mock.patch.object(subprocess, "run", return_value=fake_proc),
         ):
             snap = env_snapshot.collect_env_snapshot(raw_paths=False)
@@ -397,6 +458,54 @@ class TestEnvSnapshot(unittest.TestCase):
         self.assertTrue(snap["game_window"]["iconic"])
         self.assertEqual(snap["game_window"]["exe"], "silverpalace-win64-shipping.exe")
         self.assertEqual(snap["winrt_ocr"], {"available": True, "languages": ["en-US", "zh-Hans-CN"]})
+
+    def test_win32_isiconic_error_and_ocr_timeout_degrade_cleanly(self) -> None:
+        iconic_calls = {"n": 0}
+
+        def _flaky_iconic(_hwnd):
+            iconic_calls["n"] += 1
+            if iconic_calls["n"] == 1:
+                return False
+            raise OSError("window closed mid-query")
+
+        def _enum_windows(cb, _param):
+            cb(22222, None)
+
+        fake_win32gui = types.SimpleNamespace(
+            GetForegroundWindow=lambda: 22222,
+            EnumWindows=_enum_windows,
+            IsWindowVisible=lambda hwnd: hwnd == 22222,
+            GetClassName=lambda hwnd: "UnrealWindow",
+            IsIconic=_flaky_iconic,
+            GetClientRect=lambda hwnd: (0, 0, 1920, 1080),
+            GetWindowText=lambda hwnd: "Silver Palace",
+        )
+        fake_win32process = types.SimpleNamespace(
+            GetWindowThreadProcessId=lambda hwnd: (1, 0),
+        )
+        fake_windll = types.SimpleNamespace(
+            shell32=types.SimpleNamespace(IsUserAnAdmin=lambda: 0),
+        )
+        with (
+            mock.patch.object(sys, "platform", "win32"),
+            mock.patch.dict(
+                sys.modules,
+                {"win32gui": fake_win32gui, "win32process": fake_win32process},
+            ),
+            mock.patch.object(ctypes, "windll", fake_windll, create=True),
+            mock.patch.object(
+                subprocess,
+                "run",
+                side_effect=subprocess.TimeoutExpired(cmd=["powershell.exe"], timeout=5.0),
+            ),
+        ):
+            snap = env_snapshot.collect_env_snapshot(raw_paths=False)
+
+        self.assertFalse(snap["is_admin"])
+        self.assertTrue(snap["game_window"]["found"])
+        self.assertEqual(snap["game_window"]["hwnd"], 22222)
+        self.assertFalse(snap["game_window"]["iconic"])
+        self.assertEqual(snap["winrt_ocr"], {"available": False, "languages": []})
 
     def test_cli_compact_outputs_single_line_privacy_safe_json(self) -> None:
         buf = io.StringIO()

@@ -27,6 +27,7 @@ import argparse
 import ast
 import concurrent.futures
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -38,18 +39,21 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 APP_JS_REL = Path("scarlet_gambit") / "gui" / "web" / "app.js"
 HOOK_MARKER = "# Managed by SilverCityGambler verify_all.py (--install-hook)"
 DETACHED_PROCESS_BIT = 0x00000008
+_DETACHED_HEX_RE = re.compile(r"^0x0{4,}8$", re.IGNORECASE)
+
+_PY3_CHECK = "import sys; raise SystemExit(0 if sys.version_info >= (3,) else 1)"
 
 PRE_COMMIT_HOOK_SCRIPT = f"""#!/usr/bin/env sh
 {HOOK_MARKER}
 set -eu
 
-if [ -n "${{PYTHON:-}}" ] && "$PYTHON" -c "import sys" >/dev/null 2>&1; then
+if [ -n "${{PYTHON:-}}" ] && "$PYTHON" -c "{_PY3_CHECK}" >/dev/null 2>&1; then
   exec "$PYTHON" -X utf8 tools/verify_all.py --fast
-elif command -v python >/dev/null 2>&1 && python -c "import sys" >/dev/null 2>&1; then
+elif command -v python >/dev/null 2>&1 && python -c "{_PY3_CHECK}" >/dev/null 2>&1; then
   exec python -X utf8 tools/verify_all.py --fast
-elif command -v py >/dev/null 2>&1 && py -3 -c "import sys" >/dev/null 2>&1; then
+elif command -v py >/dev/null 2>&1 && py -3 -c "{_PY3_CHECK}" >/dev/null 2>&1; then
   exec py -3 -X utf8 tools/verify_all.py --fast
-elif command -v python3 >/dev/null 2>&1 && python3 -c "import sys" >/dev/null 2>&1; then
+elif command -v python3 >/dev/null 2>&1 && python3 -c "{_PY3_CHECK}" >/dev/null 2>&1; then
   exec python3 -X utf8 tools/verify_all.py --fast
 else
   echo "pre-commit: Python 3 interpreter not found on PATH (set PYTHON=... or install Python 3)." >&2
@@ -85,20 +89,36 @@ def _is_sys_executable(node: ast.expr) -> bool:
 
 
 def _has_utf8_flag(elts: list[ast.expr]) -> bool:
-    for idx, elt in enumerate(elts):
-        if isinstance(elt, ast.Constant) and isinstance(elt.value, str):
-            if elt.value in ("-c", "-m"):
-                return False
-            if elt.value.lower() in {"-xutf8", "-xutf8=1"}:
+    """Return True iff interpreter options before script/`-c`/`-m`/`--` enable UTF-8 mode."""
+    idx = 0
+    while idx < len(elts):
+        elt = elts[idx]
+        if not (isinstance(elt, ast.Constant) and isinstance(elt.value, str)):
+            return False
+        val = elt.value
+        if val in ("-c", "-m", "--", "-") or not val.startswith("-"):
+            return False
+        if val.startswith("-X") and len(val) > 2:
+            if val[2:].lower() in {"utf8", "utf8=1"}:
                 return True
-            if elt.value == "-X" and idx + 1 < len(elts):
-                nxt = elts[idx + 1]
-                if (
-                    isinstance(nxt, ast.Constant)
-                    and isinstance(nxt.value, str)
-                    and nxt.value.lower() in {"utf8", "utf8=1"}
-                ):
-                    return True
+            idx += 1
+            continue
+        if val == "-X":
+            if idx + 1 >= len(elts):
+                return False
+            nxt = elts[idx + 1]
+            if (
+                isinstance(nxt, ast.Constant)
+                and isinstance(nxt.value, str)
+                and nxt.value.lower() in {"utf8", "utf8=1"}
+            ):
+                return True
+            idx += 2
+            continue
+        if val == "-W":
+            idx += 2
+            continue
+        idx += 1
     return False
 
 
@@ -108,7 +128,68 @@ def _flatten_bitor(node: ast.AST) -> list[ast.AST]:
     return [node]
 
 
-def _check_production_detached_process(tree: ast.AST, rel: str) -> list[str]:
+def _eval_int_const(node: ast.AST) -> int | None:
+    """Evaluate a pure constant integer expression (bit shifts/ops) or return None."""
+    if isinstance(node, ast.Constant) and type(node.value) is int:
+        return node.value
+    if isinstance(node, ast.UnaryOp):
+        val = _eval_int_const(node.operand)
+        if val is None:
+            return None
+        if isinstance(node.op, ast.UAdd):
+            return +val
+        if isinstance(node.op, ast.USub):
+            return -val
+        if isinstance(node.op, ast.Invert):
+            return ~val
+        return None
+    if isinstance(node, ast.BinOp):
+        left = _eval_int_const(node.left)
+        right = _eval_int_const(node.right)
+        if left is None or right is None:
+            return None
+        if isinstance(node.op, ast.BitOr):
+            return left | right
+        if isinstance(node.op, ast.BitAnd):
+            return left & right
+        if isinstance(node.op, ast.BitXor):
+            return left ^ right
+        if isinstance(node.op, ast.LShift) and 0 <= right <= 64:
+            return left << right
+        if isinstance(node.op, ast.RShift) and 0 <= right <= 64:
+            return left >> right
+        if isinstance(node.op, ast.Add):
+            return left + right
+        if isinstance(node.op, ast.Sub):
+            return left - right
+    return None
+
+
+def _expr_sets_detached_bit(expr: ast.AST) -> bool:
+    """Return True iff a creationflags expression sets DETACHED_PROCESS bit (0x00000008)."""
+    const_val = _eval_int_const(expr)
+    if const_val is not None:
+        return bool(const_val & DETACHED_PROCESS_BIT)
+    if isinstance(expr, ast.BinOp) and isinstance(expr.op, ast.BitOr):
+        return _expr_sets_detached_bit(expr.left) or _expr_sets_detached_bit(expr.right)
+    if isinstance(expr, ast.IfExp):
+        return _expr_sets_detached_bit(expr.body) or _expr_sets_detached_bit(expr.orelse)
+    return False
+
+
+def _is_creationflags_target(target: ast.AST) -> bool:
+    if isinstance(target, ast.Name) and target.id == "creationflags":
+        return True
+    if (
+        isinstance(target, ast.Subscript)
+        and isinstance(target.slice, ast.Constant)
+        and target.slice.value == "creationflags"
+    ):
+        return True
+    return False
+
+
+def _check_production_detached_process(tree: ast.AST, rel: str, source: str) -> list[str]:
     issues: list[str] = []
     seen: set[tuple[int, str]] = set()
 
@@ -118,13 +199,12 @@ def _check_production_detached_process(tree: ast.AST, rel: str) -> list[str]:
             seen.add(key)
             issues.append(f"[STATIC:DETACHED_PROCESS] {rel}:{lineno} {detail}")
 
-    def scan_creationflags_expr(expr: ast.AST, fallback_lineno: int) -> None:
-        for sub in ast.walk(expr):
-            if isinstance(sub, ast.Constant) and type(sub.value) is int and (sub.value & DETACHED_PROCESS_BIT):
-                record(
-                    getattr(sub, "lineno", fallback_lineno),
-                    "creationflags must not set DETACHED_PROCESS bit (0x00000008)",
-                )
+    def check_creationflags_expr(expr: ast.AST, fallback_lineno: int) -> None:
+        if _expr_sets_detached_bit(expr):
+            record(
+                getattr(expr, "lineno", fallback_lineno),
+                "creationflags must not set DETACHED_PROCESS bit (0x00000008)",
+            )
 
     for node in ast.walk(tree):
         if isinstance(node, ast.Attribute) and node.attr == "DETACHED_PROCESS":
@@ -145,27 +225,29 @@ def _check_production_detached_process(tree: ast.AST, rel: str) -> list[str]:
         ):
             record(node.lineno, "getattr(..., 'DETACHED_PROCESS') is forbidden in production code")
         elif isinstance(node, ast.keyword) and node.arg == "creationflags":
-            scan_creationflags_expr(node.value, node.lineno)
+            check_creationflags_expr(node.value, node.lineno)
         elif isinstance(node, ast.Dict):
             for k, v in zip(node.keys, node.values):
                 if isinstance(k, ast.Constant) and k.value == "creationflags" and v is not None:
-                    scan_creationflags_expr(v, getattr(k, "lineno", node.lineno))
+                    check_creationflags_expr(v, getattr(k, "lineno", node.lineno))
         elif isinstance(node, ast.Assign):
-            is_creationflags_assign = any(
-                isinstance(t, ast.Subscript)
-                and isinstance(t.slice, ast.Constant)
-                and t.slice.value == "creationflags"
-                for t in node.targets
-            )
-            if is_creationflags_assign:
-                scan_creationflags_expr(node.value, node.lineno)
+            if any(_is_creationflags_target(t) for t in node.targets):
+                check_creationflags_expr(node.value, node.lineno)
+        elif isinstance(node, ast.AnnAssign):
+            if node.value is not None and _is_creationflags_target(node.target):
+                check_creationflags_expr(node.value, node.lineno)
+        elif isinstance(node, ast.AugAssign):
+            if _is_creationflags_target(node.target):
+                check_creationflags_expr(node.value, node.lineno)
         elif isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):
             for operand in _flatten_bitor(node):
                 if isinstance(operand, ast.Constant) and type(operand.value) is int and operand.value == DETACHED_PROCESS_BIT:
-                    record(
-                        getattr(operand, "lineno", node.lineno),
-                        "BitOr with literal 0x00000008 (DETACHED_PROCESS) is forbidden in production code",
-                    )
+                    seg = (ast.get_source_segment(source, operand) or "").strip()
+                    if _DETACHED_HEX_RE.match(seg):
+                        record(
+                            getattr(operand, "lineno", node.lineno),
+                            "BitOr with literal 0x00000008 (DETACHED_PROCESS) is forbidden in production code",
+                        )
 
     return issues
 
@@ -194,7 +276,7 @@ def check_static_guards(repo_root: Path = REPO_ROOT) -> list[str]:
         except (OSError, SyntaxError) as exc:
             issues.append(f"[STATIC:PARSE] {rel}: {exc}")
             continue
-        issues.extend(_check_production_detached_process(tree, rel))
+        issues.extend(_check_production_detached_process(tree, rel, source))
 
     for subdir in ("tests", "tools"):
         for path in _iter_python_files(repo_root / subdir):
@@ -341,10 +423,19 @@ def _run_unittest_suite(repo_root: Path) -> tuple[bool, str]:
 
 
 def _resolve_pre_commit_hook_path(repo_root: Path) -> Path | None:
-    proc = _run_cmd(["git", "rev-parse", "--git-path", "hooks/pre-commit"], cwd=repo_root)
-    if proc.returncode == 0 and proc.stdout.strip():
-        raw = Path(proc.stdout.strip())
-        return raw if raw.is_absolute() else (repo_root / raw).resolve()
+    top_proc = _run_cmd(["git", "rev-parse", "--show-toplevel"], cwd=repo_root)
+    if top_proc.returncode == 0 and top_proc.stdout.strip():
+        top_path = Path(top_proc.stdout.strip()).resolve()
+        try:
+            same_root = top_path.samefile(repo_root.resolve())
+        except OSError:
+            same_root = os.path.normcase(str(top_path)) == os.path.normcase(str(repo_root.resolve()))
+        if not same_root:
+            return None
+        proc = _run_cmd(["git", "rev-parse", "--git-path", "hooks/pre-commit"], cwd=repo_root)
+        if proc.returncode == 0 and proc.stdout.strip():
+            raw = Path(proc.stdout.strip())
+            return raw if raw.is_absolute() else (repo_root / raw).resolve()
     git_dir = repo_root / ".git"
     if git_dir.is_dir():
         return git_dir / "hooks" / "pre-commit"
