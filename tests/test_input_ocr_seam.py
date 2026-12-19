@@ -430,9 +430,9 @@ for raw in sys.stdin:
                 ocr_stub.close()  # Must not raise!
 
     def test_ocr_rgb_falls_back_to_1440x810_on_zero_line_large_frame_and_rescales_boxes(self) -> None:
-        """Large textured 1920x1080 frame with 0 primary lines falls back to 1440x810, rescales word bboxes, sums ocr_ms, and leaks 0 PNGs."""
+        """Large textured 1920x1080 frame with 0 primary lines falls back to 1440x810, rescales word bboxes, propagates fallback errors/timeouts cleanly, and leaks 0 PNGs."""
         worker_code = r"""
-import json, struct, sys
+import json, struct, sys, time
 from pathlib import Path
 
 log_file = Path(sys.argv[1])
@@ -461,11 +461,17 @@ for raw in sys.stdin:
             "lines": [],
         }
     elif (pw, ph) == (1440, 810):
-        lines = (
-            [{"text": "挑战", "words": [{"text": "挑战", "x": 1200, "y": 702, "w": 60, "h": 24}]}]
-            if mode == "fallback_hit"
-            else []
-        )
+        if mode == "fallback_error":
+            print(json.dumps({"ok": False, "error": "winrt fallback failure"}), flush=True)
+            continue
+        if mode == "fallback_timeout":
+            time.sleep(5.0)
+        if mode == "fallback_hit":
+            lines = [{"text": "挑战", "words": [{"text": "挑战", "x": 1200, "y": 702, "w": 60, "h": 24}]}]
+        elif mode == "fallback_none_coord":
+            lines = [{"text": "挑战", "words": [{"text": "挑战", "x": None, "y": 702, "w": 60, "h": None}]}]
+        else:
+            lines = []
         resp = {
             "ok": True,
             "language": req.get("lang", "zh-Hans-CN"),
@@ -506,7 +512,7 @@ for raw in sys.stdin:
                 return real_popen([sys.executable, "-u", str(script), str(log_file), str(mode_file)], **kwargs)
 
             with mock.patch("scarlet_gambit.vision.ocr_worker.subprocess.Popen", side_effect=_redirect_popen):
-                with PersistentWinRTOcr(temp_dir=ocr_tmp, timeout_s=5.0) as ocr:
+                with PersistentWinRTOcr(temp_dir=ocr_tmp, timeout_s=0.45) as ocr:
                     # 1. Primary 1920x1080 returns 0 lines -> fallback 1440x810 returns 1 line -> rescaled to 1920x1080
                     mode_file.write_text("fallback_hit", encoding="utf-8")
                     res = ocr.recognize_rgb(rgb)
@@ -533,6 +539,27 @@ for raw in sys.stdin:
                     self.assertEqual(res_empty.height, 1080)
                     self.assertEqual(res_empty.ocr_ms, 275)
                     self.assertEqual(res_empty.lines, [])
+                    self.assertEqual(list(ocr_tmp.glob("*.png")), [])
+
+                    # 3. Null coordinates in fallback words do not raise TypeError
+                    mode_file.write_text("fallback_none_coord", encoding="utf-8")
+                    res_none = ocr.recognize_rgb(rgb)
+                    self.assertEqual(
+                        res_none.lines[0]["words"],
+                        [{"text": "挑战", "x": None, "y": 936, "w": 80, "h": None}],
+                    )
+                    self.assertEqual(list(ocr_tmp.glob("*.png")), [])
+
+                    # 4. Fallback RuntimeError propagates cleanly with 0 leaked PNGs
+                    mode_file.write_text("fallback_error", encoding="utf-8")
+                    with self.assertRaises(RuntimeError):
+                        ocr.recognize_rgb(rgb)
+                    self.assertEqual(list(ocr_tmp.glob("*.png")), [])
+
+                    # 5. Fallback TimeoutError propagates cleanly with 0 leaked PNGs
+                    mode_file.write_text("fallback_timeout", encoding="utf-8")
+                    with self.assertRaises(TimeoutError):
+                        ocr.recognize_rgb(rgb)
                     self.assertEqual(list(ocr_tmp.glob("*.png")), [])
 
     def test_ocr_rgb_skips_1440x810_fallback_for_blank_small_or_nonempty_frames(self) -> None:

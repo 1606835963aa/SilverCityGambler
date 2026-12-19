@@ -178,14 +178,25 @@ def classify_screen_state(
         return "modal_confirm"
 
     # 8. Opponent selection screen (also handle dropped stylized '藤' / missing header when
-    # Challenge + '已通关 X/Y' / 'Cleared X/Y' progress coexist, guarding against Rechallenge/Exit)
-    has_opponent_progress = (
+    # Challenge coexists with '已通关 X/Y' / 'Cleared X/Y', game title, or opponent identity,
+    # guarding against in_game / level_select / Rechallenge+Exit post-run dialogs)
+    has_game_title = any(
+        normalize_text(loc.game_title) and normalize_text(loc.game_title) in full_norm
+        for loc in locales
+    )
+    has_opponent_challenge_context = (
         has_ui("challenge")
-        and parse_opponent_clear_progress(lines) is not None
+        and (
+            parse_opponent_clear_progress(lines) is not None
+            or has_game_title
+            or detect_opponent_from_ocr(lines) is not None
+        )
         and not has_ui("rechallenge")
         and not has_ui("exit")
+        and not has_ui("play")
+        and not has_ui("start_game")
     )
-    if (has_ui("opponent_markers") or has_opponent_progress) and not has_ui("play") and not has_ui("rechallenge"):
+    if (has_ui("opponent_markers") or has_opponent_challenge_context) and not has_ui("play") and not has_ui("rechallenge"):
         return "opponent_select"
 
     # 9. In-game active hand screen

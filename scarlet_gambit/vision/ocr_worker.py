@@ -205,13 +205,13 @@ class PersistentWinRTOcr:
             scaled_words: list[dict[str, Any]] = []
             for word in line.get("words") or []:
                 nw = dict(word)
-                if "x" in nw:
+                if nw.get("x") is not None:
                     nw["x"] = int(round(float(nw["x"]) * sx))
-                if "y" in nw:
+                if nw.get("y") is not None:
                     nw["y"] = int(round(float(nw["y"]) * sy))
-                if "w" in nw:
+                if nw.get("w") is not None:
                     nw["w"] = int(round(float(nw["w"]) * sx))
-                if "h" in nw:
+                if nw.get("h") is not None:
                     nw["h"] = int(round(float(nw["h"]) * sy))
                 scaled_words.append(nw)
             nl = dict(line)

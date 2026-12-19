@@ -223,7 +223,7 @@ def get_informant_slot_center(slot_idx: int, total_owned: int) -> tuple[int, int
 
 BTN_INFORMANT_SELL_OFFSET = (132, 0)  # Click Informant -> wait 0.32s -> 'N | 出售' pill button at x=472
 
-# Owned Wax Seal tray on right side (below '火漆印章 k/2' / 'Wax Seals k/2')
+# Owned Wax Seal tray on right side (above '火漆印章 k/2' / 'Wax Seals k/2' label at y≈437)
 # Calibrated from live 1080p shop captures:
 # - 1 owned seal centers at (1609, 372); 2 owned seals sit side-by-side at (1570, 372) and (1647, 372)
 # - Clicking a held seal opens 'N | 出售' at dy=+67 (y~439) and '使用' / 'Use' at dy=+122 (y~494)
