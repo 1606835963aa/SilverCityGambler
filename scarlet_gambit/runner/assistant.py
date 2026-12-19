@@ -71,6 +71,7 @@ from scarlet_gambit.vision.coordinates import (
 )
 from scarlet_gambit.vision.ocr_worker import OcrResult, PersistentWinRTOcr
 from scarlet_gambit.vision.shop_vision import (
+    SOLD_OUT_MARKERS,
     CardIconBank,
     HudDigitBank,
     compute_color_phash,
@@ -102,6 +103,8 @@ from .state_machine import (
 )
 
 REPO_ROOT = app_root()
+SHOP_SETTLE_CONFIRM_FRAMES = 2
+SHOP_MAX_SETTLE_WAITS = 2
 
 
 @dataclass
@@ -209,6 +212,10 @@ class ScarletGambitAssistant:
         self._last_shop_snapshot: str = ""
         self._shop_no_change_retries: int = 0
         self._shop_clues_unreadable_ticks: int = 0
+        self._shop_settle_sig: Any = None
+        self._shop_settle_waits: int = 0
+        self._shop_confirmed_unsettled_sig: Any = None
+        self._shop_saw_settled_offers: bool = False
         self._shop_visit_actions: int = 0
         self._shop_sell_attempts: int = 0
         self._last_sell_idx: int | None = None
@@ -301,7 +308,15 @@ class ScarletGambitAssistant:
         self.consecutive_high_card = 0
         self._in_shop = False
         self._shop_clues_unreadable_ticks = 0
+        self._reset_shop_settle_state(leaving_shop=True)
         self.deduper.reset_shop_session()
+
+    def _reset_shop_settle_state(self, *, leaving_shop: bool = False) -> None:
+        self._shop_settle_sig = None
+        self._shop_settle_waits = 0
+        self._shop_confirmed_unsettled_sig = None
+        if leaving_shop:
+            self._shop_saw_settled_offers = False
 
     def _emit_telemetry(self, **patch: Any) -> None:
         self._last_telemetry.update(patch)
@@ -620,6 +635,7 @@ class ScarletGambitAssistant:
             self._last_shop_snapshot = ""
             self._shop_no_change_retries = 0
             self._shop_clues_unreadable_ticks = 0
+            self._reset_shop_settle_state(leaving_shop=True)
             self._shop_visit_actions = 0
             self._shop_sell_attempts = 0
             self._last_sell_idx = None
@@ -693,6 +709,70 @@ class ScarletGambitAssistant:
             frame_rgb=obs.frame_rgb,
             icon_bank=self.icon_bank,
         )
+        unknown_slots = tuple(
+            (o.slot_index, o.category, o.price, normalize_text(o.raw_name))
+            for o in offers
+            if (not o.sold_out) and (o.card_id is None)
+        )
+        has_sold_out_marker = False
+        for ln in obs.ocr_lines:
+            norm_txt = normalize_text(ln.get("text") or "")
+            if not norm_txt or not any(mk in norm_txt for mk in SOLD_OUT_MARKERS):
+                continue
+            words = ln.get("words") or []
+            if not words:
+                has_sold_out_marker = True
+                break
+            xs = [w["x"] for w in words if "x" in w]
+            ys = [w["y"] for w in words if "y" in w]
+            x2s = [w["x"] + w.get("w", 0) for w in words if "x" in w]
+            y2s = [w["y"] + w.get("h", 0) for w in words if "y" in w]
+            if not xs or not ys:
+                has_sold_out_marker = True
+                break
+            cx = (min(xs) + max(x2s)) / 2.0
+            cy = (min(ys) + max(y2s)) / 2.0
+            if 436.0 <= cx <= 1508.0 and 272.0 <= cy <= 750.0:
+                has_sold_out_marker = True
+                break
+        is_blank_transition = (
+            all(o.sold_out for o in offers)
+            and (not has_sold_out_marker)
+            and self.cfg.auto_shop
+            and ((not self._shop_saw_settled_offers) or self._pending_reroll)
+        )
+        should_track_unknown = bool(
+            self.cfg.auto_shop
+            or self.cfg.dry_run
+            or self.cfg.save_unknown_cards
+            or (self.anomaly_collector is not None and self.anomaly_collector.enabled)
+        )
+        unsettled_sig: Any = (
+            ("unknown", unknown_slots)
+            if (unknown_slots and should_track_unknown)
+            else (("blank",) if is_blank_transition else None)
+        )
+        if unsettled_sig is None:
+            self._reset_shop_settle_state(leaving_shop=False)
+            self._shop_saw_settled_offers = True
+        elif unsettled_sig != self._shop_confirmed_unsettled_sig:
+            confirmed = (
+                (unsettled_sig != ("blank",) and unsettled_sig == self._shop_settle_sig)
+                or self._shop_settle_waits >= SHOP_MAX_SETTLE_WAITS
+            )
+            if not confirmed:
+                self._shop_settle_sig = unsettled_sig
+                self._shop_settle_waits += 1
+                self.log(
+                    f"[shop] 商店画面可能处于切入/刷新淡入动画，等待稳定后识别 "
+                    f"({self._shop_settle_waits}/{SHOP_MAX_SETTLE_WAITS})"
+                )
+                return "shop_waiting_settle"
+            self._shop_confirmed_unsettled_sig = unsettled_sig
+            self._shop_settle_sig = None
+            self._shop_settle_waits = 0
+            self._shop_saw_settled_offers = True
+
         self._enqueue_unknown_offers(offers, obs.ocr_lines, obs.frame_rgb)
         if self.anomaly_collector is not None and self.anomaly_collector.enabled:
             try:
@@ -756,6 +836,7 @@ class ScarletGambitAssistant:
                 if self.cfg.dry_run:
                     self.rerolls_used += 1
                     self.reroll_cost += int(self.rules["economy"]["reroll_increment"])
+                    self._reset_shop_settle_state(leaving_shop=False)
                 self._recorded_shop_buys.clear()
                 self._pending_buy_offer = None
                 self._pending_buy_clues_before = None
@@ -855,6 +936,7 @@ class ScarletGambitAssistant:
             self.input_sink.click(btn[0], btn[1], reason="shop_next_round")
             self._in_shop = False
             self._shop_clues_unreadable_ticks = 0
+            self._reset_shop_settle_state(leaving_shop=True)
             self.clue_ledger.on_leave_shop()
             return "shop_next_round"
 
@@ -1015,6 +1097,7 @@ class ScarletGambitAssistant:
             btn = find_button_center(obs.ocr_lines, self._ui_keywords("next_round"), y_min=860) or BTN_SHOP_NEXT_ROUND
             self.input_sink.click(btn[0], btn[1], reason="shop_next_round")
             self._in_shop = False
+            self._reset_shop_settle_state(leaving_shop=True)
             self.clue_ledger.on_leave_shop()
             return "shop_next_round"
 
@@ -1038,17 +1121,20 @@ class ScarletGambitAssistant:
             # Defer reroll_cost / rerolls_used increment until next frame confirms offers or clues changed!
             self._pending_reroll = True
             self._pending_reroll_clues_before = clues
+            self._reset_shop_settle_state(leaving_shop=False)
             return "shop_reroll"
 
         btn = find_button_center(obs.ocr_lines, self._ui_keywords("next_round"), y_min=860) or BTN_SHOP_NEXT_ROUND
         self.input_sink.click(btn[0], btn[1], reason="shop_next_round")
         self._in_shop = False
+        self._reset_shop_settle_state(leaving_shop=True)
         self.clue_ledger.on_leave_shop()
         return "shop_next_round"
 
     def _handle_in_game(self, obs: FrameObservation, hud: Any) -> str:
         if self._in_shop:
             self._in_shop = False
+            self._reset_shop_settle_state(leaving_shop=True)
             self.clue_ledger.on_leave_shop()
         if hud.round_num and hud.round_num != self.current_round:
             self.current_round = hud.round_num
@@ -1502,6 +1588,7 @@ class ScarletGambitAssistant:
             self._opponent_switch_attempts = 0
         if state != "shop":
             self._shop_clues_unreadable_ticks = 0
+            self._reset_shop_settle_state(leaving_shop=True)
         if state in ("in_game", "round_banner", "level_select", "opponent_select"):
             self._reset_settlement_claim_state()
         if state in ("victory", "finale_choice", "shop", "clear_rewards"):

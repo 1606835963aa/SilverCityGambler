@@ -42,9 +42,10 @@ _SEMVER_RE = re.compile(
     r"^\s*[vV]?(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?\s*\Z"
 )
 
-# Windows detached process flags
+# Windows silent detached handoff flags (NEVER combine DETACHED_PROCESS with powershell.exe:
+# DETACHED_PROCESS breaks PowerShell's console host init and exits 0 without running -File!)
 _WIN_CREATE_NO_WINDOW = 0x08000000
-_WIN_DETACHED_PROCESS = 0x00000008
+_WIN_CREATE_NEW_PROCESS_GROUP = 0x00000200
 
 
 class HttpsOnlyRedirectHandler(urllib.request.HTTPRedirectHandler):
@@ -264,21 +265,32 @@ def build_apply_powershell_script(
         "\n"
         "# 2. Back up existing target files before overwriting so mid-copy failure rolls back cleanly\n"
         "$srcRoot = $SourceDir.TrimEnd('\\', '/')\n"
-        "$srcFiles = [System.IO.Directory]::GetFiles($SourceDir, '*', [System.IO.SearchOption]::AllDirectories)\n"
-        "if (-not $srcFiles -or $srcFiles.Length -eq 0) { exit 1 }\n"
+        "$srcFiles = @([System.IO.Directory]::GetFiles($SourceDir, '*', [System.IO.SearchOption]::AllDirectories))\n"
+        "if ($srcFiles.Count -eq 0) { exit 1 }\n"
         "[System.IO.Directory]::CreateDirectory($BackupDir) | Out-Null\n"
         "$backedUp = New-Object 'System.Collections.Generic.List[string]'\n"
-        "foreach ($srcFile in $srcFiles) {\n"
-        "    $rel = $srcFile.Substring($srcRoot.Length).TrimStart('\\', '/')\n"
-        "    $dstFile = [System.IO.Path]::Combine($TargetDir, $rel)\n"
-        "    if ([System.IO.File]::Exists($dstFile)) {\n"
-        "        $bakFile = [System.IO.Path]::Combine($BackupDir, $rel)\n"
-        "        $bakParent = [System.IO.Path]::GetDirectoryName($bakFile)\n"
-        "        if ($bakParent) { [System.IO.Directory]::CreateDirectory($bakParent) | Out-Null }\n"
-        "        [System.IO.File]::Copy($dstFile, $bakFile, $true)\n"
-        "        $backedUp.Add($rel)\n"
+        "$backedUpOk = $false\n"
+        "for ($bakAttempt = 1; $bakAttempt -le 3; $bakAttempt++) {\n"
+        "    try {\n"
+        "        $backedUp.Clear()\n"
+        "        foreach ($srcFile in $srcFiles) {\n"
+        "            $rel = $srcFile.Substring($srcRoot.Length).TrimStart('\\', '/')\n"
+        "            $dstFile = [System.IO.Path]::Combine($TargetDir, $rel)\n"
+        "            if ([System.IO.File]::Exists($dstFile)) {\n"
+        "                $bakFile = [System.IO.Path]::Combine($BackupDir, $rel)\n"
+        "                $bakParent = [System.IO.Path]::GetDirectoryName($bakFile)\n"
+        "                if ($bakParent) { [System.IO.Directory]::CreateDirectory($bakParent) | Out-Null }\n"
+        "                [System.IO.File]::Copy($dstFile, $bakFile, $true)\n"
+        "                $backedUp.Add($rel)\n"
+        "            }\n"
+        "        }\n"
+        "        $backedUpOk = $true\n"
+        "        break\n"
+        "    } catch {\n"
+        "        Start-Sleep -Milliseconds (300 * $bakAttempt)\n"
         "    }\n"
         "}\n"
+        "if (-not $backedUpOk) { exit 1 }\n"
         "\n"
         "# 3. Explicit .NET recursive file copy (immune to PowerShell [] wildcard & folder nesting bugs)\n"
         "$copied = $false\n"
@@ -945,10 +957,13 @@ class AppUpdater:
             str(script_path),
         ]
         spawn_kwargs: dict[str, Any] = {
+            "stdin": subprocess.DEVNULL,
+            "stdout": subprocess.DEVNULL,
+            "stderr": subprocess.DEVNULL,
             "close_fds": True,
         }
         if sys.platform == "win32":
-            spawn_kwargs["creationflags"] = _WIN_CREATE_NO_WINDOW | _WIN_DETACHED_PROCESS
+            spawn_kwargs["creationflags"] = _WIN_CREATE_NO_WINDOW | _WIN_CREATE_NEW_PROCESS_GROUP
 
         try:
             # UTF-8 with BOM ensures Windows PowerShell 5.1 reads the script cleanly

@@ -633,6 +633,7 @@ class TestAnomalyCollector(unittest.TestCase):
 
         frames_seq = [
             FrameObservation(frame_rgb=shop_frame, ocr_lines=shop_ocr),
+            FrameObservation(frame_rgb=shop_frame, ocr_lines=shop_ocr),
             FrameObservation(frame_rgb=in_game_frame, ocr_lines=in_game_ocr_before),
             FrameObservation(frame_rgb=in_game_frame, ocr_lines=in_game_ocr_after),
             FrameObservation(frame_rgb=mid_deal_frame, ocr_lines=in_game_ocr_mid_deal),
@@ -687,17 +688,20 @@ class TestAnomalyCollector(unittest.TestCase):
                 logger=lambda _: None,
                 anomaly_collector=collector,
             )
-            # Step 1: shop triggers detectors 1, 2, 3
+            # Step 1: shop fade-in debounce waits before polluting anomaly queue
+            self.assertEqual(assistant.step_once(), "shop_waiting_settle")
+            self.assertEqual(collector.list_items(), [])
+            # Step 2: identical second shop frame settles and triggers detectors 1, 2, 3
             assistant.step_once()
-            # Step 2: in_game plays Rose Flush (EV=340) via real HandVisionReader
+            # Step 3: in_game plays Rose Flush (EV=340) via real HandVisionReader
             self.assertEqual(assistant.step_once(), "in_game_play")
-            # Step 3: score jumps 0 -> 150 (enters scoring settle wait)
+            # Step 4: score jumps 0 -> 150 (enters scoring settle wait)
             now[0] += 0.3
             self.assertEqual(assistant.step_once(), "waiting_scoring_animation")
-            # Step 4: after 1.2s settle window, 5/8 mid-deal hand waits WITHOUT discarding pending score check
+            # Step 5: after 1.2s settle window, 5/8 mid-deal hand waits WITHOUT discarding pending score check
             now[0] += 1.5
             self.assertEqual(assistant.step_once(), "waiting_hand_deal")
-            # Step 5: settled 8/8 hand evaluates delta=150 vs EV=340 -> triggers drift
+            # Step 6: settled 8/8 hand evaluates delta=150 vs EV=340 -> triggers drift
             now[0] += 0.4
             assistant.step_once()
 
@@ -847,6 +851,107 @@ class TestAppUpdater(unittest.TestCase):
                 check=False,
             )
             self.assertEqual(proc.returncode, 0, f"PowerShell 5.1 AST parse failed: {proc.stderr}")
+
+    def test_apply_powershell_script_retries_backup_and_guards_single_file_array(self) -> None:
+        """Step 2 wraps GetFiles in @(...) for single-file safety, retries backup on transient locks, and parses cleanly in PS 5.1."""
+        import re
+
+        script = build_apply_powershell_script(
+            pid=24680,
+            source_dir=Path("C:\\白银之城\\更新缓存 [v1.0.1]\\stage\\SilverCityGambler"),
+            target_dir=Path("C:\\白银之城\\安装目录 [便携版]"),
+            stage_root=Path("C:\\白银之城\\更新缓存 [v1.0.1]"),
+        )
+        # Single-file array guard in Step 2
+        self.assertIn("@([System.IO.Directory]::GetFiles(", script)
+
+        # Bounded backup retry loop before Step 3 copy (aborts with exit 1 without clobbering target on persistent failure)
+        step2_idx = script.find("# 2.")
+        step3_idx = script.find("# 3.")
+        self.assertGreater(step2_idx, 0)
+        self.assertGreater(step3_idx, step2_idx)
+        step2_block = script[step2_idx:step3_idx]
+        self.assertRegex(step2_block, r"for\s*\(\s*\$\w+\s*=\s*1;\s*\$\w+\s*-le\s*3;")
+        self.assertIn("try {", step2_block)
+        self.assertIn("catch {", step2_block)
+        self.assertIn("exit 1", step2_block)
+
+        # Parse generated script with real Windows PowerShell 5.1 AST parser (0 syntax errors)
+        if sys.platform == "win32":
+            ps_file = self._tmpdir / "ast_check_c1.ps1"
+            ps_file.write_text(script, encoding="utf-8-sig")
+            proc = subprocess.run(
+                [
+                    "powershell.exe",
+                    "-NoProfile",
+                    "-Command",
+                    (
+                        "$errs = $null; $toks = $null; "
+                        f"$txt = [System.IO.File]::ReadAllText('{str(ps_file)}', [System.Text.Encoding]::UTF8); "
+                        "[void][System.Management.Automation.Language.Parser]::ParseInput($txt, [ref]$toks, [ref]$errs); "
+                        "if ($errs.Count -gt 0) { $errs | ForEach-Object { Write-Error $_.Message }; exit 1 }"
+                    ),
+                ],
+                capture_output=True,
+                text=True,
+                timeout=10,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 0, f"PowerShell 5.1 AST parse failed: {proc.stderr}")
+
+    def test_apply_update_spawn_kwargs_use_no_window_new_group_and_execute_real_powershell(self) -> None:
+        """Regression guard: DETACHED_PROCESS silently breaks powershell.exe (rc=0 without running -File); must use CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP + DEVNULL."""
+        src_zip = self._tmpdir / "SilverCityGambler-v1.0.8-win64.zip"
+        zip_bytes, sha = _make_valid_release_zip(src_zip)
+        zip_url = "https://github.com/1606835963aa/SilverCityGambler/releases/download/v1.0.8/SilverCityGambler-v1.0.8-win64.zip"
+        sums_url = "https://github.com/1606835963aa/SilverCityGambler/releases/download/v1.0.8/SHA256SUMS.txt"
+        rel = json.dumps(
+            {
+                "tag_name": "v1.0.8",
+                "assets": [
+                    {"name": src_zip.name, "browser_download_url": zip_url, "size": len(zip_bytes)},
+                    {"name": "SHA256SUMS.txt", "browser_download_url": sums_url, "size": 90},
+                ],
+            }
+        ).encode("utf-8")
+
+        captured: list[tuple[list[str], dict[str, Any]]] = []
+        updater = AppUpdater(
+            current_version="1.0.0",
+            update_root=self.update_root,
+            http_get=lambda u, t, h: (f"{sha}  {src_zip.name}\n".encode("utf-8") if u.endswith("SHA256SUMS.txt") else rel),
+            http_stream=lambda u, t, h: _FakeHttpStream(zip_bytes),
+            is_frozen_fn=lambda: True,
+            app_dir_fn=lambda: self.app_dir,
+            spawn_process_fn=lambda cmd, **kw: captured.append((cmd, kw)),
+        )
+        updater.check_for_update()
+        updater.start_download()
+        updater.wait_for_download(timeout_s=5.0)
+        res = updater.apply_downloaded_update(is_runner_active=False)
+        self.assertTrue(res["ok"])
+        self.assertEqual(len(captured), 1)
+        cmd, kw = captured[0]
+
+        self.assertEqual(kw.get("stdin"), subprocess.DEVNULL)
+        self.assertEqual(kw.get("stdout"), subprocess.DEVNULL)
+        self.assertEqual(kw.get("stderr"), subprocess.DEVNULL)
+
+        if sys.platform == "win32":
+            flags = int(kw.get("creationflags", 0))
+            self.assertEqual(flags & 0x00000008, 0, "DETACHED_PROCESS breaks powershell.exe -File execution")
+            self.assertNotEqual(flags & 0x08000000, 0, "CREATE_NO_WINDOW must be set")
+            self.assertNotEqual(flags & 0x00000200, 0, "CREATE_NEW_PROCESS_GROUP must be set")
+
+            # Real Windows OS seam: execute a tiny marker script using the EXACT captured flags & stdio kwargs
+            marker = self._tmpdir / "ps_spawn_marker.txt"
+            probe_ps = self._tmpdir / "ps_spawn_probe.ps1"
+            probe_ps.write_text(f"Set-Content -LiteralPath '{marker}' -Value 'EXECUTED'\n", encoding="utf-8-sig")
+            probe_cmd = list(cmd[:-1]) + [str(probe_ps)]
+            proc = subprocess.Popen(probe_cmd, **kw)
+            self.assertEqual(proc.wait(timeout=15), 0)
+            self.assertTrue(marker.is_file(), "powershell.exe exited without executing -File script")
+            self.assertEqual(marker.read_text(encoding="utf-8").strip(), "EXECUTED")
 
     def test_valid_download_direct_checksum_first_and_safe_handoff_install(self) -> None:
         src_zip = self._tmpdir / "SilverCityGambler-v1.0.1-win64.zip"

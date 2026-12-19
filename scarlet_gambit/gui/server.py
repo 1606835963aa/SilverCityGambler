@@ -276,7 +276,9 @@ class LocalGuiServer:
                     ok, msg = relaunch_elevated()
                     self._send_json({"ok": ok, "message": msg})
                     if ok and server_ref._on_request_exit is not None:
-                        threading.Timer(0.35, server_ref._on_request_exit).start()
+                        t_exit = threading.Timer(0.35, server_ref._on_request_exit)
+                        t_exit.daemon = True
+                        t_exit.start()
                     return
                 if path == "/api/pending/ingest":
                     self._send_json(ctrl.ingest_pending_card(body))
@@ -316,11 +318,13 @@ class LocalGuiServer:
                     self._send_json(ctrl.cancel_update_download())
                     return
                 if path == "/api/update/install":
-                    exit_cb = (
-                        (lambda: threading.Timer(0.35, server_ref._on_request_exit).start())
-                        if server_ref._on_request_exit is not None
-                        else None
-                    )
+                    def _schedule_update_exit() -> None:
+                        if server_ref._on_request_exit is not None:
+                            t_exit = threading.Timer(0.35, server_ref._on_request_exit)
+                            t_exit.daemon = True
+                            t_exit.start()
+
+                    exit_cb = _schedule_update_exit if server_ref._on_request_exit is not None else None
                     res = ctrl.install_downloaded_update(on_request_exit=exit_cb)
                     self._send_json(res)
                     return

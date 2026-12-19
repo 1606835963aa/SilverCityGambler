@@ -459,6 +459,173 @@ class TestGuiServerAndController(unittest.TestCase):
             ctrl.shutdown()
             srv.stop()
 
+    def test_config_panel_opponent_and_difficulty_hints_html_css_and_i18n_parity(self) -> None:
+        """Seam 8: LocalGuiServer serves contextual hint markup, CSS rules, and bilingual I18N keys for Opponent & Difficulty."""
+        import re
+        import subprocess
+
+        with urllib.request.urlopen(f"{self.base_url}/", timeout=5) as resp:
+            self.assertEqual(resp.status, 200)
+            html = resp.read().decode("utf-8")
+        with urllib.request.urlopen(f"{self.base_url}/styles.css", timeout=5) as resp:
+            self.assertEqual(resp.status, 200)
+            css = resp.read().decode("utf-8")
+        with urllib.request.urlopen(f"{self.base_url}/app.js", timeout=5) as resp:
+            self.assertEqual(resp.status, 200)
+            js = resp.read().decode("utf-8")
+
+        # Accessible HTML hint bindings on #cfg-opponent and #cfg-difficulty
+        self.assertIn('id="cfg-opponent-hint"', html)
+        self.assertIn('id="cfg-difficulty-hint"', html)
+        self.assertIn('aria-describedby="cfg-opponent-hint"', html)
+        self.assertIn('aria-describedby="cfg-difficulty-hint"', html)
+        self.assertIn('data-i18n="cfg_opponent_hint"', html)
+        self.assertIn('data-i18n="cfg_difficulty_hint_auto"', html)
+
+        # Styling for hint copy and disabled select/input controls
+        self.assertRegex(css, r"\.field-hint\s*\{")
+        self.assertRegex(css, r"\.field-hint\.is-locked\s*\{")
+        self.assertRegex(css, r"\.select:disabled\b")
+
+        # All 4 contextual hint keys exist and are non-empty in BOTH I18N.zh and I18N.en
+        node_bin = shutil.which("node")
+        self.assertIsNotNone(node_bin, "node is required for JS verification")
+        m_i18n = re.search(r"const I18N\s*=\s*(\{.*?\n\});", js, re.DOTALL)
+        self.assertIsNotNone(m_i18n)
+        assert m_i18n is not None
+        proc = subprocess.run(
+            [str(node_bin), "-e", f"const I18N = {m_i18n.group(1)}; console.log(JSON.stringify(I18N));"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=True,
+        )
+        i18n = json.loads(proc.stdout)
+        required_keys = (
+            "cfg_opponent_hint",
+            "cfg_opponent_hint_running",
+            "cfg_difficulty_hint_auto",
+            "cfg_difficulty_hint_manual",
+        )
+        for key in required_keys:
+            self.assertIsInstance(i18n["zh"].get(key), str, f"Missing zh key {key}")
+            self.assertIsInstance(i18n["en"].get(key), str, f"Missing en key {key}")
+            self.assertTrue(i18n["zh"][key].strip(), f"Empty zh key {key}")
+            self.assertTrue(i18n["en"][key].strip(), f"Empty en key {key}")
+        self.assertEqual(set(i18n["zh"].keys()), set(i18n["en"].keys()))
+
+    def test_config_hints_update_dynamically_for_auto_progress_runner_state_and_locale(self) -> None:
+        """Seam 8: Real app.js updateConfigFieldHints() toggles disabled state, copy, and is-locked across all states & locales."""
+        import subprocess
+
+        with urllib.request.urlopen(f"{self.base_url}/app.js", timeout=5) as resp:
+            self.assertEqual(resp.status, 200)
+            js_src = resp.read().decode("utf-8")
+
+        self.assertIn("updateConfigFieldHints(", js_src)
+
+        node_bin = shutil.which("node")
+        self.assertIsNotNone(node_bin, "node is required for JS behavior verification")
+
+        driver = r"""
+const vm = require("vm");
+const fs = require("fs");
+const jsSrc = fs.readFileSync(0, "utf8").replace(/\bbootstrap\(\);\s*$/, "");
+
+function makeEl() {
+  const classes = new Set();
+  return {
+    disabled: false,
+    textContent: "",
+    classList: {
+      toggle(cls, force) {
+        if (force === undefined) {
+          if (classes.has(cls)) { classes.delete(cls); return false; }
+          classes.add(cls); return true;
+        }
+        if (force) classes.add(cls); else classes.delete(cls);
+        return Boolean(force);
+      },
+      contains(cls) { return classes.has(cls); },
+    },
+  };
+}
+
+const elements = {
+  "#cfg-opponent": makeEl(),
+  "#cfg-difficulty": makeEl(),
+  "#cfg-opponent-hint": makeEl(),
+  "#cfg-difficulty-hint": makeEl(),
+};
+
+const sandbox = {
+  document: {
+    querySelector(sel) { return elements[sel] || null; },
+    querySelectorAll() { return []; },
+    documentElement: { setAttribute() {}, lang: "zh-CN" },
+  },
+  localStorage: { getItem() { return null; }, setItem() {} },
+  window: {},
+  console,
+  setTimeout,
+  clearTimeout,
+};
+
+vm.runInNewContext(jsSrc + "\nthis.__exports = { I18N, state, t, updateConfigFieldHints };", sandbox);
+const { I18N, state, updateConfigFieldHints } = sandbox.__exports;
+if (typeof updateConfigFieldHints !== "function") {
+  throw new Error("updateConfigFieldHints is not exported as a function");
+}
+
+const results = [];
+for (const lang of ["zh", "en"]) {
+  state.lang = lang;
+  for (const auto_progress of [false, true]) {
+    for (const active of [false, true]) {
+      updateConfigFieldHints({ auto_progress }, active);
+      results.push({
+        lang,
+        auto_progress,
+        active,
+        oppDisabled: elements["#cfg-opponent"].disabled,
+        diffDisabled: elements["#cfg-difficulty"].disabled,
+        oppHint: elements["#cfg-opponent-hint"].textContent,
+        oppLocked: elements["#cfg-opponent-hint"].classList.contains("is-locked"),
+        diffHint: elements["#cfg-difficulty-hint"].textContent,
+        diffLocked: elements["#cfg-difficulty-hint"].classList.contains("is-locked"),
+        expOppHint: I18N[lang][active ? "cfg_opponent_hint_running" : "cfg_opponent_hint"],
+        expDiffHint: I18N[lang][auto_progress ? "cfg_difficulty_hint_auto" : "cfg_difficulty_hint_manual"],
+      });
+    }
+  }
+}
+console.log(JSON.stringify(results));
+"""
+        proc = subprocess.run(
+            [str(node_bin), "-e", driver],
+            input=js_src,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=True,
+        )
+        rows = json.loads(proc.stdout)
+        self.assertEqual(len(rows), 8)
+        for row in rows:
+            with self.subTest(lang=row["lang"], auto_progress=row["auto_progress"], active=row["active"]):
+                self.assertEqual(row["oppDisabled"], row["active"])
+                self.assertEqual(row["diffDisabled"], row["auto_progress"])
+                self.assertEqual(row["oppHint"], row["expOppHint"])
+                self.assertEqual(row["oppLocked"], row["active"])
+                self.assertEqual(row["diffHint"], row["expDiffHint"])
+                self.assertEqual(row["diffLocked"], row["auto_progress"])
+                if row["lang"] == "zh":
+                    self.assertIn("锁定" if row["active"] else "自动识别", row["oppHint"])
+                    self.assertIn("自动顺序推关" if row["auto_progress"] else "手动指定", row["diffHint"])
+                else:
+                    self.assertIn("Locked" if row["active"] else "Targets", row["oppHint"])
+                    self.assertIn("Auto Progression" if row["auto_progress"] else "Fixed stage", row["diffHint"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -247,11 +247,13 @@
               <div class="config-grid-2">
                 <div class="field-group">
                   <label class="field-label" for="cfg-opponent" data-i18n="cfg_opponent">对局对手</label>
-                  <select class="select" id="cfg-opponent"></select>
+                  <select class="select" id="cfg-opponent" aria-describedby="cfg-opponent-hint"></select>
+                  <div class="field-hint" id="cfg-opponent-hint" data-i18n="cfg_opponent_hint">用于对手选择页自动切换目标；进入关卡后也会自动识别当前对手</div>
                 </div>
                 <div class="field-group">
                   <label class="field-label" for="cfg-difficulty" data-i18n="cfg_difficulty">难度阶梯</label>
-                  <select class="select" id="cfg-difficulty"></select>
+                  <select class="select" id="cfg-difficulty" aria-describedby="cfg-difficulty-hint"></select>
+                  <div class="field-hint is-locked" id="cfg-difficulty-hint" data-i18n="cfg_difficulty_hint_auto">已开启「自动顺序推关」，将按序自动选择未通难度；关闭后可手动指定</div>
                 </div>
               </div>
 

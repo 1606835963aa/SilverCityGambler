@@ -74,7 +74,11 @@ const I18N = {
     sec_config: "运行参数",
     cfg_autosave: "修改即时生效",
     cfg_opponent: "对局对手",
+    cfg_opponent_hint: "用于对手选择页自动切换目标；进入关卡后也会自动识别当前对手",
+    cfg_opponent_hint_running: "运行中已锁定，停止后可切换目标对手（进关时仍会自动识别）",
     cfg_difficulty: "难度阶梯",
+    cfg_difficulty_hint_auto: "已开启「自动顺序推关」，将按序自动选择未通难度；关闭后可手动指定",
+    cfg_difficulty_hint_manual: "手动指定关卡选择页自动挑战的难度（已关闭自动顺序推关）",
     cfg_ocr_lang: "游戏文字识别",
     opt_auto: "自动中英双语",
     cfg_mc: "蒙特卡洛采样",
@@ -270,7 +274,11 @@ const I18N = {
     sec_config: "Run Parameters",
     cfg_autosave: "Applied instantly",
     cfg_opponent: "Opponent",
+    cfg_opponent_hint: "Targets this opponent on Opponent Select; also auto-syncs once in stage",
+    cfg_opponent_hint_running: "Locked while running; stop to change target (still auto-syncs in stage)",
     cfg_difficulty: "Difficulty",
+    cfg_difficulty_hint_auto: "Managed by Auto Progression; turn it off below to pick a fixed stage",
+    cfg_difficulty_hint_manual: "Fixed stage to challenge on Stage Select (Auto Progression is off)",
     cfg_ocr_lang: "Game OCR Language",
     opt_auto: "Auto (ZH / EN)",
     cfg_mc: "Monte Carlo Samples",
@@ -569,6 +577,26 @@ function syncDifficultyOptions(oppSelId, diffSelId, preferred) {
    Snapshot Rendering (Console, Header, Mini Pill, Simulator)
    ========================================================================== */
 
+function updateConfigFieldHints(cfg, active) {
+  const isActive = Boolean(active);
+  const autoProg = Boolean(cfg?.auto_progress);
+  const oppSel = $("#cfg-opponent");
+  if (oppSel) oppSel.disabled = isActive;
+  const diffSel = $("#cfg-difficulty");
+  if (diffSel) diffSel.disabled = autoProg;
+
+  const oppHint = $("#cfg-opponent-hint");
+  if (oppHint) {
+    oppHint.textContent = isActive ? t("cfg_opponent_hint_running") : t("cfg_opponent_hint");
+    oppHint.classList.toggle("is-locked", isActive);
+  }
+  const diffHint = $("#cfg-difficulty-hint");
+  if (diffHint) {
+    diffHint.textContent = autoProg ? t("cfg_difficulty_hint_auto") : t("cfg_difficulty_hint_manual");
+    diffHint.classList.toggle("is-locked", autoProg);
+  }
+}
+
 function renderSnapshot(snap) {
   state.snapshot = snap;
   const env = snap.env || {};
@@ -579,7 +607,7 @@ function renderSnapshot(snap) {
   const counts = snap.counts || {};
 
   // Badges
-  $("#badge-cards").textContent = counts.cards_total ?? 77;
+  $("#badge-cards").textContent = counts.cards_total ?? 79;
   const pCount = counts.pending_total ?? 0;
   const pBadge = $("#badge-pending");
   pBadge.textContent = pCount;
@@ -706,8 +734,7 @@ function renderSnapshot(snap) {
   }
   $("#cfg-verify-selection").checked = cfg.verify_card_selection !== false;
   $("#cfg-auto-progress").checked = Boolean(cfg.auto_progress);
-  $("#cfg-opponent").disabled = active;
-  $("#cfg-difficulty").disabled = Boolean(cfg.auto_progress);
+  updateConfigFieldHints(cfg, active);
   $("#cfg-auto-shop").checked = Boolean(cfg.auto_shop);
   $("#cfg-auto-continue").checked = Boolean(cfg.auto_continue);
   $("#cfg-enter-finale").checked = Boolean(cfg.enter_finale);

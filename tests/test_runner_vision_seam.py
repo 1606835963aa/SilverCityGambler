@@ -3470,6 +3470,340 @@ class TestRunnerVisionDataSeam(unittest.TestCase):
         self.assertAlmostEqual(_run_scenario(two_plays=False), 660.0, places=1)
         self.assertAlmostEqual(_run_scenario(two_plays=True), 600.0, places=1)
 
+    def test_shop_fade_in_transient_unknown_waits_and_recovers_without_polluting_queues(self) -> None:
+        """Transient fade-in garbled shop slot waits 1 frame without clicking or polluting pending/anomaly queues."""
+        from scarlet_gambit.feedback.collector import AnomalyCollector
+
+        pending_dir = TMP_TEST_DIR / "shop_fade_in_pending"
+        anomaly_dir = TMP_TEST_DIR / "shop_fade_in_anomaly"
+        collector = AnomalyCollector(queue_dir=anomaly_dir, enabled=True)
+
+        frame1_ocr = [
+            {"text": "桌边服务", "words": [{"text": "桌边服务", "x": 880, "y": 140, "w": 110, "h": 28}]},
+            {"text": "20", "words": [{"text": "20", "x": 380, "y": 50, "w": 36, "h": 24}]},
+            {"text": "0 / 5", "words": [{"text": "0/5", "x": 270, "y": 215, "w": 50, "h": 20}]},
+            # Slot 0: known card 首秀 (4 购买)
+            {"text": "首秀", "words": [{"text": "首秀", "x": 605, "y": 300, "w": 60, "h": 24}]},
+            {"text": "4 购买", "words": [{"text": "4", "x": 830, "y": 465, "w": 80, "h": 22}]},
+            # Slot 1: mid-fade-in garbled OCR ("0 3 》 购 头") with no title
+            {"text": "0 3 》 购 头", "words": [{"text": "3", "x": 1370, "y": 465, "w": 85, "h": 22}]},
+            {"text": "刷新", "words": [{"text": "刷新", "x": 690, "y": 950, "w": 60, "h": 28}]},
+            {"text": "下一回合", "words": [{"text": "下一回合", "x": 1160, "y": 950, "w": 110, "h": 28}]},
+        ]
+        frame2_ocr = [
+            {"text": "桌边服务", "words": [{"text": "桌边服务", "x": 880, "y": 140, "w": 110, "h": 28}]},
+            {"text": "20", "words": [{"text": "20", "x": 380, "y": 50, "w": 36, "h": 24}]},
+            {"text": "0 / 5", "words": [{"text": "0/5", "x": 270, "y": 215, "w": 50, "h": 20}]},
+            # Slot 0: known card 首秀 (4 购买)
+            {"text": "首秀", "words": [{"text": "首秀", "x": 605, "y": 300, "w": 60, "h": 24}]},
+            {"text": "4 购买", "words": [{"text": "4", "x": 830, "y": 465, "w": 80, "h": 22}]},
+            # Slot 1: settled into 嬗变 (3 购买)
+            {"text": "嬗变", "words": [{"text": "嬗变", "x": 1145, "y": 300, "w": 60, "h": 24}]},
+            {"text": "3 购买", "words": [{"text": "3", "x": 1370, "y": 465, "w": 80, "h": 22}]},
+            {"text": "刷新", "words": [{"text": "刷新", "x": 690, "y": 950, "w": 60, "h": 28}]},
+            {"text": "下一回合", "words": [{"text": "下一回合", "x": 1160, "y": 950, "w": 110, "h": 28}]},
+        ]
+
+        sink = FakeInputSink()
+        src = ScriptedFrameSource([
+            FrameObservation(frame_rgb=None, ocr_lines=frame1_ocr),
+            FrameObservation(frame_rgb=None, ocr_lines=frame2_ocr),
+        ])
+        cfg = RunnerConfig(
+            opponent_id="red_rose",
+            difficulty="II",
+            auto_shop=True,
+            save_unknown_cards=True,
+            pending_dir=pending_dir,
+        )
+        bot = ScarletGambitAssistant(
+            cfg,
+            src,
+            sink,
+            card_db=self.db,
+            rules=self.rules,
+            locales=self.locales,
+            logger=lambda _: None,
+            anomaly_collector=collector,
+        )
+
+        # Frame 1: transient unknown slot waits for settle, no clicks, no queue pollution
+        self.assertEqual(bot.step_once(), "shop_waiting_settle")
+        self.assertEqual(len(sink.physical_clicks), 0)
+        qpath = pending_dir / "queue.jsonl"
+        self.assertFalse(qpath.exists() and qpath.read_text(encoding="utf-8").strip())
+        self.assertEqual(collector.list_items(), [])
+
+        # Frame 2: settled frame buys 首秀 immediately, still zero queue pollution
+        self.assertEqual(bot.step_once(), "shop_buy")
+        self.assertEqual(len(sink.physical_clicks), 1)
+        self.assertFalse(qpath.exists() and qpath.read_text(encoding="utf-8").strip())
+        self.assertEqual(collector.list_items(), [])
+
+    def test_shop_genuine_unknown_confirms_on_second_frame_and_jitter_is_bounded(self) -> None:
+        """Genuine unknown slot confirms on frame 2 without re-waiting on frame 3; jittering OCR escapes cap cleanly."""
+        from scarlet_gambit.feedback.collector import AnomalyCollector
+
+        # Sub-case 1: identical unknown slot across Frame 1 & Frame 2 confirms on Tick 2, then Tick 3 doesn't re-wait
+        pending_dir = TMP_TEST_DIR / "shop_genuine_unknown_pending"
+        anomaly_dir = TMP_TEST_DIR / "shop_genuine_unknown_anomaly"
+        collector = AnomalyCollector(queue_dir=anomaly_dir, enabled=True)
+
+        def _shop_with_unknown_and_lager(clues: int, slot1_sold_out: bool = False) -> list[dict]:
+            lines = [
+                {"text": "桌边服务", "words": [{"text": "桌边服务", "x": 880, "y": 140, "w": 110, "h": 28}]},
+                {"text": str(clues), "words": [{"text": str(clues), "x": 380, "y": 50, "w": 36, "h": 24}]},
+                {"text": "0 / 5", "words": [{"text": "0/5", "x": 270, "y": 215, "w": 50, "h": 20}]},
+                # Slot 0: genuine unknown card
+                {"text": "神秘未知线人", "words": [{"text": "神秘未知线人", "x": 605, "y": 300, "w": 130, "h": 24}]},
+                {"text": "6 购买", "words": [{"text": "6", "x": 830, "y": 465, "w": 80, "h": 22}]},
+                {"text": "刷新", "words": [{"text": "刷新", "x": 690, "y": 950, "w": 60, "h": 28}]},
+                {"text": "下一回合", "words": [{"text": "下一回合", "x": 1160, "y": 950, "w": 110, "h": 28}]},
+            ]
+            if slot1_sold_out:
+                lines.append({"text": "暂无道具", "words": [{"text": "暂无道具", "x": 1180, "y": 380, "w": 100, "h": 24}]})
+            else:
+                lines.extend([
+                    {"text": "琥珀拉格", "words": [{"text": "琥珀拉格", "x": 1145, "y": 300, "w": 90, "h": 24}]},
+                    {"text": "3 购买", "words": [{"text": "3", "x": 1370, "y": 465, "w": 80, "h": 22}]},
+                ])
+            return lines
+
+        sink = FakeInputSink()
+        src = ScriptedFrameSource([
+            FrameObservation(frame_rgb=None, ocr_lines=_shop_with_unknown_and_lager(8, slot1_sold_out=False)),
+            FrameObservation(frame_rgb=None, ocr_lines=_shop_with_unknown_and_lager(8, slot1_sold_out=False)),
+            FrameObservation(frame_rgb=None, ocr_lines=_shop_with_unknown_and_lager(5, slot1_sold_out=True)),
+        ])
+        cfg = RunnerConfig(
+            opponent_id="red_rose",
+            difficulty="II",
+            auto_shop=True,
+            save_unknown_cards=True,
+            pending_dir=pending_dir,
+        )
+        bot = ScarletGambitAssistant(
+            cfg,
+            src,
+            sink,
+            card_db=self.db,
+            rules=self.rules,
+            locales=self.locales,
+            logger=lambda _: None,
+            anomaly_collector=collector,
+        )
+        bot.current_round = 3
+
+        # Tick 1: waits for settle, zero pollution
+        self.assertEqual(bot.step_once(), "shop_waiting_settle")
+        qpath = pending_dir / "queue.jsonl"
+        self.assertFalse(qpath.exists() and qpath.read_text(encoding="utf-8").strip())
+        self.assertEqual(collector.list_items(), [])
+
+        # Tick 2: identical signature confirms unknown -> records 1 pending + 1 anomaly, buys 琥珀拉格
+        self.assertEqual(bot.step_once(), "shop_buy")
+        pending_lines = [ln for ln in qpath.read_text(encoding="utf-8").splitlines() if ln.strip()]
+        self.assertEqual(len(pending_lines), 1)
+        anomaly_items = collector.list_items()
+        self.assertEqual(len(anomaly_items), 1)
+        self.assertEqual(anomaly_items[0]["kind"], "unknown_shop_card")
+
+        # Tick 3: slot 1 sold out + slot 0 still same confirmed unknown -> NO extra settle wait, buys confirmed
+        self.assertEqual(bot.step_once(), "shop_next_round")
+        self.assertEqual(bot.hand_levels["one_pair"], 2)
+
+        # Sub-case 2: Jittering unknown OCR across 3 frames escapes SHOP_MAX_SETTLE_WAITS cap cleanly
+        def _jitter_shop(name: str) -> list[dict]:
+            return [
+                {"text": "桌边服务", "words": [{"text": "桌边服务", "x": 880, "y": 140, "w": 110, "h": 28}]},
+                {"text": "3", "words": [{"text": "3", "x": 380, "y": 50, "w": 36, "h": 24}]},
+                {"text": "0 / 5", "words": [{"text": "0/5", "x": 270, "y": 215, "w": 50, "h": 20}]},
+                {"text": name, "words": [{"text": name, "x": 605, "y": 300, "w": 100, "h": 24}]},
+                {"text": "6 购买", "words": [{"text": "6", "x": 830, "y": 465, "w": 80, "h": 22}]},
+                {"text": "刷新", "words": [{"text": "刷新", "x": 690, "y": 950, "w": 60, "h": 28}]},
+                {"text": "下一回合", "words": [{"text": "下一回合", "x": 1160, "y": 950, "w": 110, "h": 28}]},
+            ]
+
+        sink_j = FakeInputSink()
+        src_j = ScriptedFrameSource([
+            FrameObservation(frame_rgb=None, ocr_lines=_jitter_shop("未知甲")),
+            FrameObservation(frame_rgb=None, ocr_lines=_jitter_shop("未知乙")),
+            FrameObservation(frame_rgb=None, ocr_lines=_jitter_shop("未知丙")),
+        ])
+        bot_j = ScarletGambitAssistant(
+            RunnerConfig(opponent_id="red_rose", difficulty="II", auto_shop=True, save_unknown_cards=False),
+            src_j,
+            sink_j,
+            card_db=self.db,
+            rules=self.rules,
+            locales=self.locales,
+            logger=lambda _: None,
+        )
+        self.assertEqual(bot_j.step_once(), "shop_waiting_settle")
+        self.assertEqual(bot_j.step_once(), "shop_waiting_settle")
+        self.assertEqual(bot_j.step_once(), "shop_next_round")
+
+    def test_shop_blank_entry_and_post_reroll_settle_preserve_pending_state_and_dry_run(self) -> None:
+        """Blank shop entry, post-reroll fade-in, dry-run fade-in, and anti-loop retry budget all work cleanly."""
+        from scarlet_gambit.feedback.collector import AnomalyCollector
+
+        def _blank_shop(clues: int, *, with_sold_out: bool = False) -> list[dict]:
+            lines = [
+                {"text": "桌边服务", "words": [{"text": "桌边服务", "x": 880, "y": 140, "w": 110, "h": 28}]},
+                {"text": str(clues), "words": [{"text": str(clues), "x": 380, "y": 50, "w": 36, "h": 24}]},
+                {"text": "0 / 5", "words": [{"text": "0/5", "x": 270, "y": 215, "w": 50, "h": 20}]},
+                {"text": "刷新", "words": [{"text": "刷新", "x": 690, "y": 950, "w": 60, "h": 28}]},
+                {"text": "下一回合", "words": [{"text": "下一回合", "x": 1160, "y": 950, "w": 110, "h": 28}]},
+            ]
+            if with_sold_out:
+                lines.append({"text": "暂无道具", "words": [{"text": "暂无道具", "x": 660, "y": 380, "w": 100, "h": 24}]})
+            return lines
+
+        def _offer_shop(clues: int, title: str, price_txt: str) -> list[dict]:
+            return [
+                {"text": "桌边服务", "words": [{"text": "桌边服务", "x": 880, "y": 140, "w": 110, "h": 28}]},
+                {"text": str(clues), "words": [{"text": str(clues), "x": 380, "y": 50, "w": 36, "h": 24}]},
+                {"text": "0 / 5", "words": [{"text": "0/5", "x": 270, "y": 215, "w": 50, "h": 20}]},
+                {"text": title, "words": [{"text": title, "x": 605, "y": 300, "w": 90, "h": 24}]},
+                {"text": price_txt, "words": [{"text": price_txt.split()[0], "x": 830, "y": 465, "w": 80, "h": 22}]},
+                {"text": "刷新", "words": [{"text": "刷新", "x": 690, "y": 950, "w": 60, "h": 28}]},
+                {"text": "下一回合", "words": [{"text": "下一回合", "x": 1160, "y": 950, "w": 110, "h": 28}]},
+            ]
+
+        # 1. Blank fresh shop entry (no "暂无道具") -> Tick 1 waits, Tick 2 buys 琥珀拉格
+        sink1 = FakeInputSink()
+        bot1 = ScarletGambitAssistant(
+            RunnerConfig(opponent_id="red_rose", difficulty="II", auto_shop=True, save_unknown_cards=False),
+            ScriptedFrameSource([
+                FrameObservation(frame_rgb=None, ocr_lines=_blank_shop(8, with_sold_out=False)),
+                FrameObservation(frame_rgb=None, ocr_lines=_offer_shop(8, "琥珀拉格", "3 购买")),
+            ]),
+            sink1,
+            card_db=self.db,
+            rules=self.rules,
+            locales=self.locales,
+            logger=lambda _: None,
+        )
+        bot1.current_round = 3
+        self.assertEqual(bot1.step_once(), "shop_waiting_settle")
+        self.assertEqual(len(sink1.physical_clicks), 0)
+        self.assertEqual(bot1.step_once(), "shop_buy")
+        self.assertEqual(len(sink1.physical_clicks), 1)
+
+        # 2. Post-reroll fade-in: Tick 1 triggers shop_reroll -> Tick 2 blank waits (preserving _pending_reroll & counters)
+        #    -> Tick 3 clean 首秀 reconciles reroll (rerolls_used=1, reroll_cost=5) and buys 首秀!
+        sink2 = FakeInputSink()
+        bot2 = ScarletGambitAssistant(
+            RunnerConfig(opponent_id="red_rose", difficulty="II", auto_shop=True, save_unknown_cards=False),
+            ScriptedFrameSource([
+                FrameObservation(frame_rgb=None, ocr_lines=_blank_shop(35, with_sold_out=True)),
+                FrameObservation(frame_rgb=None, ocr_lines=_blank_shop(31, with_sold_out=False)),
+                FrameObservation(frame_rgb=None, ocr_lines=_offer_shop(31, "首秀", "5 购买")),
+            ]),
+            sink2,
+            card_db=self.db,
+            rules=self.rules,
+            locales=self.locales,
+            logger=lambda _: None,
+        )
+        self.assertEqual(bot2.step_once(), "shop_reroll")
+        self.assertTrue(bot2._pending_reroll)
+        self.assertEqual(bot2.rerolls_used, 0)
+        self.assertEqual(bot2.reroll_cost, 4)
+
+        self.assertEqual(bot2.step_once(), "shop_waiting_settle")
+        self.assertTrue(bot2._pending_reroll)
+        self.assertEqual(bot2.rerolls_used, 0)
+        self.assertEqual(bot2.reroll_cost, 4)
+
+        self.assertEqual(bot2.step_once(), "shop_buy")
+        self.assertFalse(bot2._pending_reroll)
+        self.assertEqual(bot2.rerolls_used, 1)
+        self.assertEqual(bot2.reroll_cost, 5)
+
+        # 3. Dry-run fade-in: Frame 1 garbled waits without queue pollution; Frame 2 clean recommends shop_buy with 0 clicks
+        dry_pending = TMP_TEST_DIR / "shop_dry_fade_pending"
+        dry_anomaly = TMP_TEST_DIR / "shop_dry_fade_anomaly"
+        dry_collector = AnomalyCollector(queue_dir=dry_anomaly, enabled=True)
+        dry_garbled = [
+            {"text": "桌边服务", "words": [{"text": "桌边服务", "x": 880, "y": 140, "w": 110, "h": 28}]},
+            {"text": "8", "words": [{"text": "8", "x": 380, "y": 50, "w": 36, "h": 24}]},
+            {"text": "0 / 5", "words": [{"text": "0/5", "x": 270, "y": 215, "w": 50, "h": 20}]},
+            {"text": "0 3 》 购 头", "words": [{"text": "3", "x": 1370, "y": 465, "w": 85, "h": 22}]},
+            {"text": "下一回合", "words": [{"text": "下一回合", "x": 1160, "y": 950, "w": 110, "h": 28}]},
+        ]
+        sink3 = FakeInputSink()
+        bot3 = ScarletGambitAssistant(
+            RunnerConfig(
+                opponent_id="red_rose",
+                difficulty="II",
+                auto_shop=True,
+                dry_run=True,
+                save_unknown_cards=True,
+                pending_dir=dry_pending,
+            ),
+            ScriptedFrameSource([
+                FrameObservation(frame_rgb=None, ocr_lines=dry_garbled),
+                FrameObservation(frame_rgb=None, ocr_lines=_offer_shop(8, "琥珀拉格", "3 购买")),
+            ]),
+            sink3,
+            card_db=self.db,
+            rules=self.rules,
+            locales=self.locales,
+            logger=lambda _: None,
+            anomaly_collector=dry_collector,
+        )
+        bot3.current_round = 3
+        self.assertEqual(bot3.step_once(), "shop_waiting_settle")
+        self.assertEqual(len(sink3.physical_clicks), 0)
+        q3 = dry_pending / "queue.jsonl"
+        self.assertFalse(q3.exists() and q3.read_text(encoding="utf-8").strip())
+        self.assertEqual(dry_collector.list_items(), [])
+
+        self.assertEqual(bot3.step_once(), "shop_buy")
+        self.assertEqual(len(sink3.physical_clicks), 0)
+        self.assertFalse(q3.exists() and q3.read_text(encoding="utf-8").strip())
+        self.assertEqual(dry_collector.list_items(), [])
+
+        # 4. Anti-loop retry budget preserved: 2 blank settle waits followed by clean 琥珀拉格 -> Tick 3 buys (not forced exit),
+        #    while 3 consecutive blank frames escape cap safely with shop_next_round.
+        sink4 = FakeInputSink()
+        bot4 = ScarletGambitAssistant(
+            RunnerConfig(opponent_id="red_rose", difficulty="II", auto_shop=True, save_unknown_cards=False),
+            ScriptedFrameSource([
+                FrameObservation(frame_rgb=None, ocr_lines=_blank_shop(8, with_sold_out=False)),
+                FrameObservation(frame_rgb=None, ocr_lines=_blank_shop(8, with_sold_out=False)),
+                FrameObservation(frame_rgb=None, ocr_lines=_offer_shop(8, "琥珀拉格", "3 购买")),
+            ]),
+            sink4,
+            card_db=self.db,
+            rules=self.rules,
+            locales=self.locales,
+            logger=lambda _: None,
+        )
+        bot4.current_round = 3
+        self.assertEqual(bot4.step_once(), "shop_waiting_settle")
+        self.assertEqual(bot4.step_once(), "shop_waiting_settle")
+        self.assertEqual(bot4.step_once(), "shop_buy")
+
+        sink5 = FakeInputSink()
+        bot5 = ScarletGambitAssistant(
+            RunnerConfig(opponent_id="red_rose", difficulty="II", auto_shop=True, save_unknown_cards=False),
+            ScriptedFrameSource([
+                FrameObservation(frame_rgb=None, ocr_lines=_blank_shop(3, with_sold_out=False)),
+                FrameObservation(frame_rgb=None, ocr_lines=_blank_shop(3, with_sold_out=False)),
+                FrameObservation(frame_rgb=None, ocr_lines=_blank_shop(3, with_sold_out=False)),
+            ]),
+            sink5,
+            card_db=self.db,
+            rules=self.rules,
+            locales=self.locales,
+            logger=lambda _: None,
+        )
+        self.assertEqual(bot5.step_once(), "shop_waiting_settle")
+        self.assertEqual(bot5.step_once(), "shop_waiting_settle")
+        self.assertEqual(bot5.step_once(), "shop_next_round")
+
 
 if __name__ == "__main__":
     unittest.main()

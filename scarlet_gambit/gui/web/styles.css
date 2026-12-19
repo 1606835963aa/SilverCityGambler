@@ -664,6 +664,24 @@ textarea:focus-visible,
   box-shadow: 0 0 0 3px var(--focus-ring);
 }
 
+.input:disabled,
+.select:disabled {
+  opacity: var(--opacity-disabled);
+  cursor: not-allowed;
+  background: var(--surface-subtle);
+}
+
+.field-hint {
+  font-size: var(--text-xs);
+  line-height: var(--leading-normal);
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+.field-hint.is-locked {
+  color: var(--text-secondary);
+}
+
 /* Surface Cards (§8.5 single clean separation mechanism) */
 .card {
   background: var(--surface-card);
@@ -1057,7 +1075,7 @@ textarea:focus-visible,
 }
 
 /* ==========================================================================
-   View 2: Card Catalog (73 Bilingual Cards + 44 Portrait Artworks)
+   View 2: Card Catalog (79 Bilingual Cards + 47 Portrait Artworks)
    ========================================================================== */
 
 .catalog-toolbar {

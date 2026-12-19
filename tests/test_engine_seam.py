@@ -828,6 +828,145 @@ class TestEngineSeam(unittest.TestCase):
         )
         self.assertGreater(dd_p, base_p + 100.0)
 
+    def test_headless_simulator_double_dealer_multi_play_grants_clues_and_one_play_scales_mult(self) -> None:
+        """HeadlessSimulator: Double Dealer grants +3 clues (mult 1.0x) on 2-play win vs +0.1x mult (no +3 clues) on 1-play win."""
+        import copy
+        from scarlet_gambit.engine.play_planner import PlayDecision
+
+        class DoubleDealerOnlyDb(CardDatabase):
+            def by_category(self, category: str):
+                if category == "informant":
+                    return [self.get("inf_double_dealer")]
+                return super().by_category(category)
+
+        def _run_case(*, target_r2: int, force_two_plays_r2: bool) -> tuple[RunResult, int, float]:
+            rules_mod = copy.deepcopy(self.rules)
+            rules_mod["opponents"]["red_rose"]["informant_slots"] = 1
+            rules_mod["opponents"]["red_rose"]["no_interest_bonus"] = True
+            rules_mod["opponents"]["red_rose"]["remaining_discards_clue_bonus"] = 0
+            rules_mod["economy"]["base_starting_clues"] = 20
+            rules_mod["economy"]["base_victory_reward"] = 4
+            rules_mod["economy"]["remaining_play_clue_bonus"] = 1
+            rules_mod["difficulties"]["I"]["regular_rounds"] = 2
+            rules_mod["difficulties"]["I"]["thresholds"] = [1, target_r2]
+            rules_mod["difficulties"]["I"]["victory_clue_delta"] = 0
+
+            sim = HeadlessSimulator(DoubleDealerOnlyDb(list(self.db.cards)), rules_mod, mc_samples=10)
+            r2_start_clues: list[int] = []
+            dd_refs: list[OwnedInformant] = []
+
+            def _controlled_play(st: RoundState, rng=None) -> PlayDecision:
+                if st.round_num == 2 and not r2_start_clues:
+                    r2_start_clues.append(st.clues)
+                    for inf in st.informants:
+                        if inf.card_id == "inf_double_dealer":
+                            dd_refs.append(inf)
+                # Always play lowest-rank single card so High Card scores deterministically (~12-21)
+                low_idx = min(range(len(st.hand)), key=lambda i: st.hand[i].chip_value)
+                if st.round_num == 2 and force_two_plays_r2 and st.plays_left == 4:
+                    return PlayDecision(action="play", indices=[low_idx], hand_type="high_card", expected_score=12.0, reason="controlled_r2_play1")
+                return PlayDecision(action="play", indices=[low_idx], hand_type="high_card", expected_score=12.0, reason="controlled_play")
+
+            sim.play_planner.choose_action = _controlled_play
+            res = sim.simulate_run("I", "red_rose", seed=7)
+            self.assertTrue(res.won)
+            self.assertIn("inf_double_dealer", res.final_informants)
+            self.assertEqual(len(r2_start_clues), 1)
+            self.assertEqual(len(dd_refs), 1)
+            return res, r2_start_clues[0], dd_refs[0].scaled_mul_mult
+
+        # 1-play win on Round 2 (plays_used == 1, plays_left == 3):
+        # scaled_mul_mult becomes 1.1; victory economy = +4 base + 3 remaining plays = +7 (NO +3 Double Dealer bonus)
+        res_1p, r2_clues_1p, mult_1p = _run_case(target_r2=1, force_two_plays_r2=False)
+        self.assertAlmostEqual(mult_1p, 1.1, places=5)
+        self.assertEqual(res_1p.final_clues - r2_clues_1p, 7)
+
+        # 2-play win on Round 2 (threshold=20 requires 2 low single-card plays, plays_used == 2, plays_left == 2):
+        # scaled_mul_mult stays 1.0; victory economy = +4 base + 2 remaining plays + 3 Double Dealer = +9!
+        res_2p, r2_clues_2p, mult_2p = _run_case(target_r2=20, force_two_plays_r2=True)
+        self.assertEqual(r2_clues_2p, r2_clues_1p)
+        self.assertAlmostEqual(mult_2p, 1.0, places=5)
+        self.assertEqual(res_2p.final_clues - r2_clues_2p, 9)
+
+    def test_headless_simulator_devouring_crown_strips_deck_insignia_permanently_and_prevents_double_devour(self) -> None:
+        """HeadlessSimulator: Devouring Crown strips scoring card insignia from tracker.full_deck & scales +0.1x once only."""
+        import copy
+        from unittest import mock
+        from scarlet_gambit.engine.play_planner import PlayDecision
+
+        class DevourOnlyDb(CardDatabase):
+            def by_category(self, category: str):
+                if category == "informant":
+                    return [self.get("inf_devouring_crown")]
+                return super().by_category(category)
+
+        rules_mod = copy.deepcopy(self.rules)
+        rules_mod["economy"]["base_starting_clues"] = 20
+        rules_mod["difficulties"]["I"]["regular_rounds"] = 3
+        rules_mod["difficulties"]["I"]["thresholds"] = [1, 1, 1]
+
+        # 8-card deck so every card (including uid=101 with 'seize') is drawn every round
+        seed_deck = [
+            PlayingCard("A", "rose", insignia="seize", uid=101),
+            PlayingCard("K", "moon", uid=102),
+            PlayingCard("Q", "feather", uid=103),
+            PlayingCard("J", "snowflake", uid=104),
+            PlayingCard("9", "rose", uid=105),
+            PlayingCard("7", "moon", uid=106),
+            PlayingCard("5", "feather", uid=107),
+            PlayingCard("3", "snowflake", uid=108),
+        ]
+        tracker_holder: list[DeckTracker] = []
+
+        def _make_seeded_tracker(opp: OpponentConfig) -> DeckTracker:
+            tr = DeckTracker(list(seed_deck))
+            tracker_holder.append(tr)
+            return tr
+
+        sim = HeadlessSimulator(DevourOnlyDb(list(self.db.cards)), rules_mod, mc_samples=10)
+        devour_ref: list[OwnedInformant] = []
+        r2_card101_insignia: list[str | None] = []
+        r3_card101_insignia: list[str | None] = []
+        r3_deck_insignia_types: list[int] = []
+        r3_mult_before_play: list[float] = []
+
+        def _controlled_play(st: RoundState, rng=None) -> PlayDecision:
+            idx_101 = next(i for i, c in enumerate(st.hand) if c.uid == 101)
+            if st.round_num == 1:
+                # Keep uid=101 intact during Round 1 before Devouring Crown is purchased in Shop 1
+                plain_idx = next(i for i, c in enumerate(st.hand) if c.uid != 101)
+                return PlayDecision(action="play", indices=[plain_idx], hand_type="high_card", expected_score=10.0, reason="r1_save_insignia")
+            if st.round_num == 2:
+                for inf in st.informants:
+                    if inf.card_id == "inf_devouring_crown" and not devour_ref:
+                        devour_ref.append(inf)
+                r2_card101_insignia.append(st.hand[idx_101].insignia)
+                return PlayDecision(action="play", indices=[idx_101], hand_type="high_card", expected_score=20.0, reason="r2_devour_101")
+            # Round 3: observe stripped card & replay uid=101 to verify it cannot be devoured twice
+            r3_card101_insignia.append(st.hand[idx_101].insignia)
+            r3_deck_insignia_types.append(st.deck_insignia_types)
+            if devour_ref:
+                r3_mult_before_play.append(devour_ref[0].scaled_mul_mult)
+            return PlayDecision(action="play", indices=[idx_101], hand_type="high_card", expected_score=20.0, reason="r3_replay_101")
+
+        sim.play_planner.choose_action = _controlled_play
+        with mock.patch("scarlet_gambit.engine.simulator.DeckTracker.for_opponent", side_effect=_make_seeded_tracker):
+            res = sim.simulate_run("I", "red_rose", seed=11)
+
+        self.assertTrue(res.won)
+        self.assertEqual(res.rounds_cleared, 3)
+        self.assertIn("inf_devouring_crown", res.final_informants)
+        self.assertEqual(len(devour_ref), 1)
+        self.assertEqual(r2_card101_insignia, ["seize"])
+        # In Round 3, uid=101 must already have insignia=None in both hand and tracker.full_deck
+        self.assertEqual(r3_card101_insignia, [None])
+        self.assertEqual(r3_deck_insignia_types, [0])
+        self.assertAlmostEqual(r3_mult_before_play[0], 1.1, places=5)
+        # Replaying uid=101 in Round 3 must NOT devour a second time!
+        self.assertAlmostEqual(devour_ref[0].scaled_mul_mult, 1.1, places=5)
+        deck_card_101 = next(c for c in tracker_holder[0].full_deck if c.uid == 101)
+        self.assertIsNone(deck_card_101.insignia)
+
 
 if __name__ == "__main__":
     unittest.main()
