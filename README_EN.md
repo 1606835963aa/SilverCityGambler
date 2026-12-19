@@ -116,15 +116,15 @@ Deterministic seeded benchmark across randomized decks and shops (`python -X utf
 
 | Opponent | Difficulty | Win Rate | Avg Peak Hand | Avg Ending Clues |
 | :--- | :--- | :---: | :---: | :---: |
-| 01 Red Rose (红蔷薇) | II (8 Rounds) | **100%** (10/10) | 9,531 | 46.8 |
-| 01 Red Rose (红蔷薇) | IV (12 Rounds) | **100%** (10/10) | 21,505 | 45.3 |
-| 01 Red Rose (红蔷薇) | VI (Fated) | **100%** (10/10) | 23,711 | 44.4 |
-| 01 Red Rose (红蔷薇) | VIII (`-1` Discard, 45% Fated) | **100%** (10/10) | 30,861 | 35.7 |
-| 02 Alf (6 Slots, 3 Plays) | I (Velvet Alcove) | **90%** (9/10) | 23,851 | 23.0 |
-| 03 Lorraine (No Face Cards) | VI | **100%** (10/10) | 21,967 | 45.2 |
-| 04 Bentham (No Interest) | VI | **100%** (10/10) | 35,022 | 18.1 |
-| 05 Argos (10 Hand, 4 Slots) | VI | **100%** (10/10) | 25,386 | 42.5 |
-| 06 Gratia (2-Suit Deck) | VI | **100%** (10/10) | 22,148 | 43.2 |
+| 01 Red Rose (红蔷薇) | II (8 Rounds) | **100%** (10/10) | 8,761 | 47.1 |
+| 01 Red Rose (红蔷薇) | IV (12 Rounds) | **100%** (10/10) | 20,718 | 45.7 |
+| 01 Red Rose (红蔷薇) | VI (Fated) | **100%** (10/10) | 22,074 | 45.6 |
+| 01 Red Rose (红蔷薇) | VIII (`-1` Discard, 45% Fated) | **100%** (10/10) | 31,191 | 46.2 |
+| 02 Alf (6 Slots, 3 Plays) | I (Velvet Alcove) | **100%** (10/10) | 19,603 | 33.6 |
+| 03 Lorraine (No Face Cards) | VI | **100%** (10/10) | 20,786 | 45.2 |
+| 04 Bentham (No Interest) | VI | **100%** (10/10) | 18,929 | 16.2 |
+| 05 Argos (10 Hand, 4 Slots) | VI | **100%** (10/10) | 17,314 | 48.3 |
+| 06 Gratia (2-Suit Deck) | VI | **100%** (10/10) | 19,545 | 45.6 |
 
 </details>
 
