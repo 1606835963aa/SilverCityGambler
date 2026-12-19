@@ -165,17 +165,18 @@ python -X utf8 tools/build_release.py --version v1.0.2
 
 <br />
 
-Before opening a Pull Request, run all three checks:
+Before opening a Pull Request, run the unified verification gate and benchmark:
 
 ```powershell
-# 1. Deterministic offline test suite (engine + vision/FSM + updater/feedback security + GUI API + privacy contracts, 203 tests)
-python -X utf8 -m unittest discover -s tests -v
+# 1. Unified verification gate (diff check + JS syntax + AST guards + history/icon contracts + isolated imports + full unit tests)
+python -X utf8 tools/verify_all.py
+
+# (Optional) ~1s fast check or install lightweight local pre-commit hook
+python -X utf8 tools/verify_all.py --fast
+python -X utf8 tools/verify_all.py --install-hook
 
 # 2. Offline strategy win-rate benchmark
 python -X utf8 tools/benchmark_sim.py --difficulties II IV VI VIII --opponent red_rose --games 25
-
-# 3. Repo privacy & hygiene gate (scans working tree & publishable Git history for UIDs, hostnames, paths, blobs)
-python -X utf8 tools/check_hygiene.py --check-history
 ```
 
 </details>

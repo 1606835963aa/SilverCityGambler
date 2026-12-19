@@ -165,17 +165,18 @@ python -X utf8 tools/build_release.py --version v1.0.2
 
 <br />
 
-提交代码或卡牌数据前，请确保以下 3 项检查全部通过：
+提交代码或卡牌数据前，请确保统一验证门禁与压测通过：
 
 ```powershell
-# 1. 全量离线单元测试（策略引擎 + 视觉状态机 + 自动更新/反馈安全 + 桌面 GUI API + 隐私契约，共 203 项）
-python -X utf8 -m unittest discover -s tests -v
+# 1. 一键统一门禁（diff 检查 + JS 语法 + 静态规则 + 全历史隐私/图标契约 + 隔离导入 + 全量离线单元测试）
+python -X utf8 tools/verify_all.py
+
+# （可选）仅跑 ~1 秒快速检查，或安装本机轻量 pre-commit 钩子
+python -X utf8 tools/verify_all.py --fast
+python -X utf8 tools/verify_all.py --install-hook
 
 # 2. 离线胜率压测
 python -X utf8 tools/benchmark_sim.py --difficulties II IV VI VIII --opponent red_rose --games 25
-
-# 3. 仓库隐私与体检门禁（扫描工作区与可发布 Git 历史：UID、主机名、路径、大图片、Schema）
-python -X utf8 tools/check_hygiene.py --check-history
 ```
 
 </details>
