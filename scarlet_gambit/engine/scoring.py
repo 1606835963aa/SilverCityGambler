@@ -191,16 +191,21 @@ class ScoringEngine:
             if set(straight_idxs).issubset(flush_idxs):
                 contained.add("straight_flush")
             elif needed_fs == 4:
+                best_sf: tuple[int, list[int], list[int]] | None = None
                 for suit in ("moon", "rose", "snowflake", "feather"):
                     suited = [i for i, c in ranked if c.suit == suit or c.is_wild_suit]
                     if len(suited) < needed_fs:
                         continue
                     run = self._find_straight_indices([played[i] for i in suited], needed_fs, shortcut_straight)
                     if run:
-                        straight_idxs = [suited[i] for i in run]
-                        flush_idxs = suited
-                        contained.add("straight_flush")
-                        break
+                        cand_straight = [suited[i] for i in run]
+                        cand_scoring = set(cand_straight) | set(suited)
+                        cand_chips = sum(played[i].chip_value for i in cand_scoring)
+                        if best_sf is None or cand_chips > best_sf[0]:
+                            best_sf = (cand_chips, cand_straight, suited)
+                if best_sf is not None:
+                    _, straight_idxs, flush_idxs = best_sf
+                    contained.add("straight_flush")
 
         # Determine highest hand type and its natural scoring cards
         if "straight_flush" in contained:

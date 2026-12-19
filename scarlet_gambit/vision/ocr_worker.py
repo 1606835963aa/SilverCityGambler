@@ -107,6 +107,8 @@ class PersistentWinRTOcr:
                 pass
 
     def start(self) -> None:
+        if self._stop_event is not None and self._stop_event.is_set():
+            raise InterruptedError("OCR cancelled")
         if self._proc is not None and self._proc.poll() is None:
             return
         self._terminate()
@@ -138,6 +140,8 @@ class PersistentWinRTOcr:
                 with stream:
                     for line in stream:
                         responses.put(line)
+            except (OSError, ValueError):
+                pass
             finally:
                 responses.put("")
 
@@ -148,6 +152,8 @@ class PersistentWinRTOcr:
             raise RuntimeError("OCR worker failed to initialize")
 
     def recognize_file(self, image_path: Path | str, lang: str | None = None) -> OcrResult:
+        if self._stop_event is not None and self._stop_event.is_set():
+            raise InterruptedError("OCR cancelled")
         self.start()
         assert self._proc is not None and self._proc.stdin is not None and self._proc.stdout is not None
         req = json.dumps({"path": str(Path(image_path).resolve()), "lang": lang or self.default_lang}, ensure_ascii=False)

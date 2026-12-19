@@ -4104,14 +4104,12 @@ class TestRunnerVisionDataSeam(unittest.TestCase):
     def test_dry_run_still_idles_with_zero_clicks_on_level_and_opponent_select(self) -> None:
         """Dry-run mode ALWAYS returns idle_level_select / idle_opponent_select with 0 clicks even after seeing round_banner/in_game."""
         level_sel = [
-            {"text": "80 / 300", "words": []},
             {"text": "关 卡 选 择", "words": []},
             {"text": "难 度 II", "words": []},
             {"text": "常 规 回 合 数", "words": []},
             {"text": "开 始 竞 秘", "words": [{"text": "开 始 竞 秘", "x": 1624, "y": 978, "w": 87, "h": 22}]},
         ]
         opp_sel = [
-            {"text": "80 / 300", "words": []},
             {"text": "红 藤 秘 弈", "words": []},
             {"text": "红 蔷 薇", "words": [{"text": "红蔷薇", "x": 244, "y": 320, "w": 90, "h": 28}]},
             {"text": "红 藤 漫 游 16", "words": []},
@@ -4293,12 +4291,20 @@ class TestRunnerVisionDataSeam(unittest.TestCase):
         from scarlet_gambit.engine.models import OwnedInformant
 
         ouro = OwnedInformant("inf_ouroboros_crown", counter=1)
+        seed_r11_ocr = [
+            {"text": "回合 11/12", "words": []},
+            {"text": "知情者 2/5", "words": []},
+            {"text": "我方：4530", "words": []},
+            {"text": "对方：15000", "words": []},
+            {"text": "出牌(4)", "words": [{"text": "出牌", "x": 1192, "y": 681, "w": 70, "h": 24}]},
+            {"text": "弃牌(0)", "words": [{"text": "弃牌", "x": 657, "y": 681, "w": 70, "h": 24}]},
+        ]
         misread_ocr = [
             {"text": "回合 1/12", "words": []},
             {"text": "知情者 2/5", "words": []},
             {"text": "对方：15000", "words": []},
             {"text": "出牌(4)", "words": [{"text": "出牌", "x": 1192, "y": 681, "w": 70, "h": 24}]},
-            {"text": "弃牌(2)", "words": [{"text": "弃牌", "x": 657, "y": 681, "w": 70, "h": 24}]},
+            {"text": "弃牌(0)", "words": [{"text": "弃牌", "x": 657, "y": 681, "w": 70, "h": 24}]},
         ]
         real_r11_ocr = [
             {"text": "回合 11/12", "words": []},
@@ -4306,9 +4312,16 @@ class TestRunnerVisionDataSeam(unittest.TestCase):
             {"text": "我方：4530", "words": []},
             {"text": "对方：15000", "words": []},
             {"text": "出牌(4)", "words": [{"text": "出牌", "x": 1192, "y": 681, "w": 70, "h": 24}]},
-            {"text": "弃牌(2)", "words": [{"text": "弃牌", "x": 657, "y": 681, "w": 70, "h": 24}]},
+            {"text": "弃牌(0)", "words": [{"text": "弃牌", "x": 657, "y": 681, "w": 70, "h": 24}]},
             {"text": "8 / 8", "words": [{"text": "8/8", "x": 946, "y": 998, "w": 28, "h": 19}]},
             {"text": "22 / 52", "words": [{"text": "22/52", "x": 1573, "y": 1012, "w": 51, "h": 20}]},
+        ]
+        post_play_probe_ocr = [
+            {"text": "回合 11/12", "words": []},
+            {"text": "知情者 2/5", "words": []},
+            {"text": "对方：15000", "words": []},
+            {"text": "出牌(3)", "words": [{"text": "出牌", "x": 1192, "y": 681, "w": 70, "h": 24}]},
+            {"text": "弃牌", "words": [{"text": "弃牌", "x": 657, "y": 681, "w": 70, "h": 24}]},
         ]
         r12_banner = [
             {"text": "回合开始", "words": []},
@@ -4335,12 +4348,15 @@ class TestRunnerVisionDataSeam(unittest.TestCase):
                 return cards, {"layout": "clean", "geom": self.detect_hand_geometry(rgb)}
 
         dummy_rgb = np.zeros((1080, 1920, 3), dtype=np.uint8)
+        telem: list[dict] = []
         sink = FakeInputSink()
         bot = ScarletGambitAssistant(
-            RunnerConfig(verify_card_selection=False, save_unknown_cards=False, click_delay_ms=0),
+            RunnerConfig(verify_card_selection=False, save_unknown_cards=False, click_delay_ms=0, mc_seed=7),
             ScriptedFrameSource([
+                FrameObservation(frame_rgb=None, ocr_lines=seed_r11_ocr),
                 FrameObservation(frame_rgb=None, ocr_lines=misread_ocr),
                 FrameObservation(frame_rgb=dummy_rgb, ocr_lines=real_r11_ocr),
+                FrameObservation(frame_rgb=None, ocr_lines=post_play_probe_ocr),
                 FrameObservation(frame_rgb=None, ocr_lines=r12_banner),
             ]),
             sink,
@@ -4348,29 +4364,31 @@ class TestRunnerVisionDataSeam(unittest.TestCase):
             rules=self.rules,
             locales=self.locales,
             hand_reader=_MarkedHandReader(),
+            on_telemetry=telem.append,
             logger=lambda _: None,
         )
         bot.current_round = 11
         bot.informants = [ouro, OwnedInformant("inf_bandit")]
         bot.hand_levels["one_pair"] = 5
         bot.tracker.draw(30)
-        bot._round_score_max = 4530
-        bot._round_discards_left = 2
 
-        # 1. Misread Round 1 in_game preserves current_round, deck tracker, _round_score_max, and ouro.counter
+        # 0. Seed Round 11 score (4530) via public step_once()
+        self.assertEqual(bot.step_once(), "waiting_frame")
+        self.assertEqual(telem[-1]["score_current"], 4530)
+
+        # 1. Misread Round 1 in_game preserves current_round, deck tracker, score_current telemetry, and ouro.counter
         self.assertEqual(bot.step_once(), "waiting_frame")
         self.assertEqual(bot.current_round, 11)
         self.assertEqual(len(bot.tracker.remaining), 22)
-        self.assertEqual(bot._round_score_max, 4530)
+        self.assertEqual(telem[-1]["round_num"], 11)
+        self.assertEqual(telem[-1]["score_current"], 4530)
         self.assertEqual(ouro.counter, 1)
 
-        # 2. Live play with marked cards updates ouro.counter and increments _round_discards_left via br_live.discards_gained
-        bot.cfg.mc_seed = 7
-        # Force play (discards_left=0 in HUD so planner plays the Ace pair immediately)
-        real_r11_ocr[5]["text"] = "弃牌(0)"
+        # 2. Live play with marked cards updates ouro.counter and increments discards_left via br_live.discards_gained
         self.assertEqual(bot.step_once(), "in_game_play")
-        self.assertEqual(bot._round_discards_left, 1)  # 0 + 1 from Ouroboros!
         self.assertEqual(ouro.counter, 1)  # (1 + 2) % 2 == 1
+        self.assertEqual(bot.step_once(), "waiting_frame")
+        self.assertEqual(telem[-1]["discards_left"], 1)  # 0 + 1 from Ouroboros!
 
         # 3. Genuine round advance to Round 12 resets Ouroboros counter to 0
         self.assertEqual(bot.step_once(), "banner_continue")
@@ -4447,6 +4465,7 @@ class TestRunnerVisionDataSeam(unittest.TestCase):
         ]
 
         # 1. Unchanged frame x6 after Claim click -> waiting x5 then stopped_unconfirmed, ONLY 1 click total
+        telem1: list[dict] = []
         sink1 = FakeInputSink()
         bot1 = ScarletGambitAssistant(
             RunnerConfig(claim_rewards_mode="count", claim_rewards_limit=1, save_unknown_cards=False),
@@ -4455,6 +4474,7 @@ class TestRunnerVisionDataSeam(unittest.TestCase):
             card_db=self.db,
             rules=self.rules,
             locales=self.locales,
+            on_telemetry=telem1.append,
             logger=lambda _: None,
         )
         self.assertEqual(bot1.step_once(), "clear_rewards_claim")
@@ -4462,7 +4482,7 @@ class TestRunnerVisionDataSeam(unittest.TestCase):
             self.assertEqual(bot1.step_once(), "waiting_claim_confirmation")
         self.assertEqual(bot1.step_once(), "stopped_unconfirmed")
         self.assertEqual(len([a for a in sink1.actions if a.kind == "click"]), 1)
-        self.assertEqual(bot1._rewards_claimed_runs, 0)
+        self.assertEqual(telem1[-1]["rewards_claimed"], 0)
 
         # 2. +1 natural FT regen (279 - 30 = 249 -> displays 250/300) confirms cleanly
         level_sel_250 = [
@@ -4471,6 +4491,7 @@ class TestRunnerVisionDataSeam(unittest.TestCase):
             {"text": "难 度 II", "words": []},
             {"text": "开 始 竞 秘", "words": [{"text": "开 始 竞 秘", "x": 1624, "y": 978, "w": 87, "h": 22}]},
         ]
+        telem2: list[dict] = []
         sink2 = FakeInputSink()
         bot2 = ScarletGambitAssistant(
             RunnerConfig(claim_rewards_mode="count", claim_rewards_limit=1, auto_progress=False, auto_continue=False, save_unknown_cards=False),
@@ -4482,12 +4503,13 @@ class TestRunnerVisionDataSeam(unittest.TestCase):
             card_db=self.db,
             rules=self.rules,
             locales=self.locales,
+            on_telemetry=telem2.append,
             logger=lambda _: None,
         )
         self.assertEqual(bot2.step_once(), "clear_rewards_claim")
         self.assertEqual(bot2.step_once(), "stopped_rewards_done")
-        self.assertEqual(bot2._rewards_claimed_runs, 1)
-        self.assertEqual(bot2._free_time_remaining, 250)
+        self.assertEqual(telem2[-1]["rewards_claimed"], 1)
+        self.assertEqual(telem2[-1]["free_time"], 250)
 
         # 3. Single-button clear_first_reward (Exit only, no Rechallenge) confirms cleanly
         single_btn_first = [
@@ -4496,6 +4518,7 @@ class TestRunnerVisionDataSeam(unittest.TestCase):
             {"text": "获得道具", "words": []},
             {"text": "退出", "words": [{"text": "退出", "x": 930, "y": 975, "w": 70, "h": 28}]},
         ]
+        telem3: list[dict] = []
         sink3 = FakeInputSink()
         bot3 = ScarletGambitAssistant(
             RunnerConfig(claim_rewards_mode="count", claim_rewards_limit=1, auto_progress=False, auto_continue=False, save_unknown_cards=False),
@@ -4507,11 +4530,12 @@ class TestRunnerVisionDataSeam(unittest.TestCase):
             card_db=self.db,
             rules=self.rules,
             locales=self.locales,
+            on_telemetry=telem3.append,
             logger=lambda _: None,
         )
         self.assertEqual(bot3.step_once(), "clear_rewards_claim")
         self.assertEqual(bot3.step_once(), "stopped_rewards_done")
-        self.assertEqual(bot3._rewards_claimed_runs, 1)
+        self.assertEqual(telem3[-1]["rewards_claimed"], 1)
 
         # 4. Unchanged FT (279/300) on level_select rejects confirmation -> stopped_unconfirmed after 6 ticks
         level_sel_unchanged = [
@@ -4520,6 +4544,7 @@ class TestRunnerVisionDataSeam(unittest.TestCase):
             {"text": "难 度 II", "words": []},
             {"text": "开 始 竞 秘", "words": [{"text": "开 始 竞 秘", "x": 1624, "y": 978, "w": 87, "h": 22}]},
         ]
+        telem4: list[dict] = []
         sink4 = FakeInputSink()
         bot4 = ScarletGambitAssistant(
             RunnerConfig(claim_rewards_mode="count", claim_rewards_limit=1, save_unknown_cards=False),
@@ -4528,13 +4553,14 @@ class TestRunnerVisionDataSeam(unittest.TestCase):
             card_db=self.db,
             rules=self.rules,
             locales=self.locales,
+            on_telemetry=telem4.append,
             logger=lambda _: None,
         )
         self.assertEqual(bot4.step_once(), "clear_rewards_claim")
         for _ in range(5):
             self.assertEqual(bot4.step_once(), "waiting_claim_confirmation")
         self.assertEqual(bot4.step_once(), "stopped_unconfirmed")
-        self.assertEqual(bot4._rewards_claimed_runs, 0)
+        self.assertEqual(telem4[-1]["rewards_claimed"], 0)
 
         # 5. Missing Claim button on clear_rewards -> stopped_unconfirmed with 0 blind clicks
         missing_claim_ocr = [
@@ -4556,6 +4582,32 @@ class TestRunnerVisionDataSeam(unittest.TestCase):
         )
         self.assertEqual(bot5.step_once(), "stopped_unconfirmed")
         self.assertEqual([a for a in sink5.actions if a.kind == "click"], [])
+
+        # 6. Defeat 3-button with mispositioned Claim button (outside x in [1130, 1470]) stops unconfirmed with 0 clicks
+        misplaced_defeat_claim = [
+            {"text": "竞 秘 失 败", "words": []},
+            {"text": "279/300+", "words": []},
+            {"text": "6/6", "words": []},
+            {"text": "消耗：30", "words": []},
+            {"text": "退 出", "words": [{"text": "退 出", "x": 605, "y": 978, "w": 42, "h": 22}]},
+            {"text": "重 新 挑 战", "words": [{"text": "重 新 挑 战", "x": 931, "y": 978, "w": 88, "h": 22}]},
+            {"text": "领 取 奖 励", "words": [{"text": "领 取 奖 励", "x": 1550, "y": 978, "w": 87, "h": 22}]},
+        ]
+        telem6: list[dict] = []
+        sink6 = FakeInputSink()
+        bot6 = ScarletGambitAssistant(
+            RunnerConfig(claim_rewards_mode="count", claim_rewards_limit=1, auto_continue=True, save_unknown_cards=False),
+            ScriptedFrameSource([FrameObservation(frame_rgb=None, ocr_lines=misplaced_defeat_claim)]),
+            sink6,
+            card_db=self.db,
+            rules=self.rules,
+            locales=self.locales,
+            on_telemetry=telem6.append,
+            logger=lambda _: None,
+        )
+        self.assertEqual(bot6.step_once(), "stopped_unconfirmed")
+        self.assertEqual(telem6[-1]["screen_state"], "stopped_unconfirmed")
+        self.assertEqual([a for a in sink6.actions if a.kind == "click"], [])
 
     def test_retry_pending_blocks_double_click_accepts_dropped_round_banner_and_preserves_single_run_flag(self) -> None:
         """_retry_pending blocks repeated defeat clicks (cap 12), accepts round_banner with dropped round_num preserving _session_run_entered, and dedups clear_first_reward rechallenge."""
@@ -4583,10 +4635,15 @@ class TestRunnerVisionDataSeam(unittest.TestCase):
         self.assertEqual(bot1.step_once(), "stopped_unconfirmed")
         self.assertEqual(len([a for a in sink1.actions if a.kind == "click"]), 1)
 
-        # 2. Dropped round_num on round_banner accepted cleanly without hang while preserving _session_run_entered
+        # 2. Dropped round_num on round_banner accepted cleanly without hang while preserving single-run completion behavior
         dropped_banner = [
             {"text": "回合开始", "words": []},
             {"text": "点击空白处继续", "words": []},
+        ]
+        level_sel_after = [
+            {"text": "关 卡 选 择", "words": []},
+            {"text": "难 度 II", "words": []},
+            {"text": "开 始 竞 秘", "words": [{"text": "开 始 竞 秘", "x": 1624, "y": 978, "w": 87, "h": 22}]},
         ]
         sink2 = FakeInputSink()
         bot2 = ScarletGambitAssistant(
@@ -4594,6 +4651,7 @@ class TestRunnerVisionDataSeam(unittest.TestCase):
             ScriptedFrameSource([
                 FrameObservation(frame_rgb=None, ocr_lines=defeat_2btn),
                 FrameObservation(frame_rgb=None, ocr_lines=dropped_banner),
+                FrameObservation(frame_rgb=None, ocr_lines=level_sel_after),
             ]),
             sink2,
             card_db=self.db,
@@ -4602,10 +4660,10 @@ class TestRunnerVisionDataSeam(unittest.TestCase):
             logger=lambda _: None,
         )
         self.assertEqual(bot2.step_once(), "failure_retry")
-        self.assertTrue(bot2._session_run_entered)
         self.assertEqual(bot2.step_once(), "banner_continue")
-        self.assertFalse(bot2._retry_pending)
-        self.assertTrue(bot2._session_run_entered)
+        # Turn off auto_continue -> returning to level_select MUST emit stopped_single_run_done (proves run entry persisted!)
+        bot2.cfg.auto_continue = False
+        self.assertEqual(bot2.step_once(), "stopped_single_run_done")
 
         # 3. 2-button clear_first_reward rechallenge deduped by _retry_pending
         clear_2btn = [
@@ -4725,13 +4783,14 @@ class TestRunnerVisionDataSeam(unittest.TestCase):
         self.assertEqual([a.reason for a in sink2.actions if a.kind == "click"], ["start_stage"])
 
         # 3. auto_progress=False with dropped Roman numerals & dropped lounge falls back to inspect_level_select_stages visual highlight
+        # Also include a malformed OCR word lacking "x" to ensure _detail_difficulties never raises ValueError
         visual_rgb = np.full((1080, 1920, 3), 24, dtype=np.uint8)
         _, ry_ii = RED_ROSE_DIFFICULTY_ROWS["II"]
         # Glow top/bottom border strip around row II so border_v >= 78.0 -> selected=True
         visual_rgb[ry_ii - 41 : ry_ii - 33, 75:245] = (140, 140, 140)
         visual_rgb[ry_ii + 33 : ry_ii + 41, 75:245] = (140, 140, 140)
         no_diff_no_lounge_ocr = [
-            {"text": "关 卡 选 择", "words": []},
+            {"text": "关 卡 选 择", "words": [{"text": "关卡选择"}]},
             {"text": "开 始 竞 秘", "words": [{"text": "开 始 竞 秘", "x": 1624, "y": 978, "w": 87, "h": 22}]},
         ]
         sink3 = FakeInputSink()
@@ -4746,6 +4805,35 @@ class TestRunnerVisionDataSeam(unittest.TestCase):
         )
         self.assertEqual(bot3.step_once(), "level_start")
         self.assertEqual([a.reason for a in sink3.actions if a.kind == "click"], ["start_stage"])
+
+        # 4. auto_progress=True all-cleared stamina mode normalizes legacy tier difficulty ('VI' -> 'I' on Alf) for selected_visually
+        from scarlet_gambit.vision.coordinates import HIGH_OPPONENT_DIFFICULTY_ROWS
+
+        alf_all_cleared_rgb = np.full((1080, 1920, 3), 24, dtype=np.uint8)
+        for roman, (_, ry) in HIGH_OPPONENT_DIFFICULTY_ROWS.items():
+            # Bright green checkmark in badge x in [75..135], y in [ry-24..ry+24] -> cleared
+            alf_all_cleared_rgb[ry - 12 : ry + 12, 85:115] = (40, 220, 40)
+            if roman == "I":
+                alf_all_cleared_rgb[ry - 41 : ry - 33, 75:245] = (140, 140, 140)
+                alf_all_cleared_rgb[ry + 33 : ry + 41, 75:245] = (140, 140, 140)
+        sink4 = FakeInputSink()
+        bot4 = ScarletGambitAssistant(
+            RunnerConfig(
+                opponent_id="alf",
+                difficulty="VI",
+                auto_progress=True,
+                claim_rewards_mode="count",
+                claim_rewards_limit=1,
+                save_unknown_cards=False,
+            ),
+            ScriptedFrameSource([FrameObservation(frame_rgb=alf_all_cleared_rgb, ocr_lines=no_diff_no_lounge_ocr)]),
+            sink4,
+            card_db=self.db,
+            rules=self.rules,
+            locales=self.locales,
+            logger=lambda _: None,
+        )
+        self.assertEqual(bot4.step_once(), "level_start")
 
 
 if __name__ == "__main__":

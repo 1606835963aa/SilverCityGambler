@@ -60,6 +60,53 @@ def _changes(card: CardDef, base: CardDef | None) -> dict[str, Any]:
     return fields
 
 
+def _legacy_changes(card: CardDef, base: CardDef | None) -> dict[str, Any]:
+    """Extract only additive/supplemental differences from a legacy full-DB backup.
+
+    Official non-empty fields in the upgraded base ALWAYS win over stale v1.0.1 values.
+    """
+    if base is None:
+        return card.to_dict()
+    fields: dict[str, Any] = {}
+    if base.base_price is None and card.base_price is not None:
+        fields["base_price"] = card.base_price
+    if not str(base.rarity or "").strip() and str(card.rarity or "").strip():
+        fields["rarity"] = card.rarity
+    if not base.upgrade_hand_type and card.upgrade_hand_type:
+        fields["upgrade_hand_type"] = card.upgrade_hand_type
+    if not str(base.notes or "").strip() and str(card.notes or "").strip():
+        fields["notes"] = card.notes
+    for key in ("name", "effect_text"):
+        original = getattr(base, key) or {}
+        diff = {
+            k: v.strip()
+            for k, v in (getattr(card, key) or {}).items()
+            if isinstance(v, str) and v.strip() and not str(original.get(k) or "").strip()
+        }
+        if diff:
+            fields[key] = diff
+    conf_orig = base.confirmed or {}
+    conf_diff = {
+        k: True
+        for k, v in (card.confirmed or {}).items()
+        if bool(v) and not bool(conf_orig.get(k))
+    }
+    if conf_diff:
+        fields["confirmed"] = conf_diff
+    aliases = {
+        lang: [
+            v
+            for v in _clean_alias_list(values)
+            if v not in (base.ocr_aliases.get(lang) or [])
+        ]
+        for lang, values in (card.ocr_aliases or {}).items()
+        if lang in ("zh", "en")
+    }
+    if any(aliases.values()):
+        fields["ocr_aliases"] = aliases
+    return fields
+
+
 def _build_custom_card(cid: str, fields: dict[str, Any]) -> CardDef | None:
     raw_id = str(fields.get("id") or "").strip()
     if not raw_id or raw_id != cid:
@@ -287,7 +334,7 @@ class PortableCards:
         # copy once, retaining the original for recovery.
         try:
             old = CardDatabase.load(self.legacy)
-            edits = {c.id: delta for c in old.cards if (delta := _changes(c, db.get(c.id)))}
+            edits = {c.id: delta for c in old.cards if (delta := _legacy_changes(c, db.get(c.id)))}
             self._save(edits)
             return edits
         except (OSError, ValueError, KeyError, TypeError) as exc:

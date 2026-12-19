@@ -250,6 +250,60 @@ class TestInputAndOcrHardening(unittest.TestCase):
             self.assertIn("UIPI", msg_pos)
             self.assertIn("以管理员重启", msg_pos)
 
+            # LEFTUP retry succeeds on 2nd attempt; double LEFTUP failure raises UIPI FailsafeTriggered
+            env.set_cursor_return = 1
+            env.send_flags.clear()
+            leftup_attempts = {"n": 0}
+
+            def _flaky_leftup(flag: int) -> int:
+                env.send_flags.append(flag)
+                if flag == MOUSEEVENTF_LEFTUP:
+                    leftup_attempts["n"] += 1
+                    return 0 if leftup_attempts["n"] == 1 else 1
+                return 1
+
+            env.user32.SendInput._on_send = _flaky_leftup
+            driver.click(500, 500, reason="leftup_retry_ok")
+            self.assertEqual(env.send_flags, [MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_LEFTUP])
+
+            env.send_flags.clear()
+
+            def _always_block_leftup(flag: int) -> int:
+                env.send_flags.append(flag)
+                return 0 if flag == MOUSEEVENTF_LEFTUP else 1
+
+            env.user32.SendInput._on_send = _always_block_leftup
+            with self.assertRaises(FailsafeTriggered) as ctx_up:
+                driver.click(500, 500, reason="leftup_double_blocked")
+            self.assertIn("UIPI", str(ctx_up.exception))
+            self.assertIn("以管理员重启", str(ctx_up.exception))
+
+        # LiveWindowFrameSource.capture_rgb raises FocusLost on empty client rect and Win32 OSError
+        from scarlet_gambit.runner.assistant import LiveWindowFrameSource
+        from scarlet_gambit.runner.input_driver import FocusLost
+
+        class _EmptyRectGui:
+            def GetClientRect(self_g, hwnd):
+                return (0, 0, 0, 0)
+
+            def ClientToScreen(self_g, hwnd, pt):
+                return (0, 0)
+
+        class _ErrorRectGui:
+            def GetClientRect(self_g, hwnd):
+                raise OSError("window destroyed")
+
+        src = LiveWindowFrameSource(hwnd=100)
+        try:
+            with mock.patch.dict(sys.modules, {"win32gui": _EmptyRectGui()}):
+                with self.assertRaises(FocusLost):
+                    src.capture_rgb()
+            with mock.patch.dict(sys.modules, {"win32gui": _ErrorRectGui()}):
+                with self.assertRaises(FocusLost):
+                    src.capture_rgb()
+        finally:
+            src.close()
+
     def test_ocr_worker_timeout_cancel_graceful_close_and_terminate_errors(self) -> None:
         """Real child Python process verifies OCR timeout/recovery, stop_event cancel, graceful quit, DEVNULL stderr, and _terminate errors."""
         worker_code = r"""
@@ -341,22 +395,39 @@ for raw in sys.stdin:
                 finally:
                     ocr.close()
 
-                # 4. _terminate() handles PermissionError + TimeoutExpired without raising
-                class _StubbornProc:
-                    stdin = mock.MagicMock()
+            # 4. Pre-set stop_event short-circuits start()/recognize_file() without spawning Popen
+            pre_stop = threading.Event()
+            pre_stop.set()
+            with mock.patch("scarlet_gambit.vision.ocr_worker.subprocess.Popen") as mock_popen_never:
+                ocr_pre = PersistentWinRTOcr(temp_dir=ocr_tmp, stop_event=pre_stop, timeout_s=0.35)
+                try:
+                    with self.assertRaises(InterruptedError):
+                        ocr_pre.recognize_rgb(rgb)
+                    self.assertFalse(mock_popen_never.called)
+                finally:
+                    ocr_pre.close()
 
-                    def poll(self):
-                        return None
+            # 5. Public ocr.close() handles PermissionError on kill() + TimeoutExpired on wait() without raising
+            import io
 
-                    def kill(self):
-                        raise PermissionError("access denied")
+            class _StubbornProc:
+                def __init__(self_p):
+                    self_p.stdin = mock.MagicMock()
+                    self_p.stdout = io.StringIO('{"ready":true}\n')
 
-                    def wait(self, timeout=None):
-                        raise subprocess.TimeoutExpired(cmd="fake", timeout=timeout or 2)
+                def poll(self_p):
+                    return None
 
-                ocr._proc = _StubbornProc()
-                ocr._terminate()
-                self.assertIsNone(ocr._proc)
+                def kill(self_p):
+                    raise PermissionError("access denied")
+
+                def wait(self_p, timeout=None):
+                    raise subprocess.TimeoutExpired(cmd="fake", timeout=timeout or 2)
+
+            with mock.patch("scarlet_gambit.vision.ocr_worker.subprocess.Popen", return_value=_StubbornProc()):
+                ocr_stub = PersistentWinRTOcr(temp_dir=ocr_tmp, timeout_s=0.35)
+                ocr_stub.start()
+                ocr_stub.close()  # Must not raise!
 
     def test_assistant_run_handles_stop_interrupted_focus_lost_and_transient_ocr_timeout(self) -> None:
         """Assistant handles InterruptedError without failsafe, FocusLost -> paused_unfocused, and 2 transient OCR timeouts before raising on 3rd."""
@@ -459,17 +530,33 @@ for raw in sys.stdin:
         with self.assertRaises(TimeoutError):
             asst3.step_once()
 
-        # 4. Verify GuiController classifies [ocr] log entries as warning/ocr
+        # 4. Verify GuiController classifies [ocr] log entries as warning/ocr via public runner_factory logger seam
+        logged_ocr = threading.Event()
+
+        def _ocr_log_factory(rcfg, hwnd, logger, on_telemetry, stop_event):
+            class _A:
+                def run(self_inner):
+                    logger("[ocr] OCR 识别超时 (1/2)，已重启工作进程并重试")
+                    logged_ocr.set()
+                    return 0
+
+            return _A()
+
         with tempfile.TemporaryDirectory() as tmp:
             ctrl = GuiController(
                 enable_hotkeys=False,
                 enable_env_monitor=False,
                 enable_auto_update_check=False,
+                runner_factory=_ocr_log_factory,
                 settings_path=Path(tmp) / "settings.json",
                 feedback_queue_dir=Path(tmp) / "fb",
             )
             try:
-                ctrl._runner_logger("[ocr] OCR 识别超时 (1/2)，已重启工作进程并重试")
+                ctrl.start_runner()
+                self.assertTrue(logged_ocr.wait(timeout=2.0))
+                deadline = time.monotonic() + 2.0
+                while ctrl.is_runner_active() and time.monotonic() < deadline:
+                    time.sleep(0.01)
                 ocr_logs = [e for e in ctrl.get_state_snapshot()["logs"] if e["tag"] == "ocr"]
                 self.assertEqual(len(ocr_logs), 1)
                 self.assertEqual(ocr_logs[0]["level"], "warning")

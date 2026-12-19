@@ -994,6 +994,48 @@ class TestEngineSeam(unittest.TestCase):
         self.assertEqual(br_dup.scoring_indices, (1, 2, 3, 4))
         self.assertEqual(br_dup.total_score, 1140)
 
+        # Ace-low 4-card Straight Flush (A-2-3-4 moon + offsuit 5 rose)
+        ace_low_sf = [
+            PlayingCard("5", "rose"),
+            PlayingCard("A", "moon"),
+            PlayingCard("2", "moon"),
+            PlayingCard("3", "moon"),
+            PlayingCard("4", "moon"),
+        ]
+        br_al = self.scoring.score_play(ace_low_sf, informants=clemency)
+        self.assertEqual(br_al.hand_type, "straight_flush")
+        self.assertEqual(br_al.scoring_indices, (1, 2, 3, 4))
+        self.assertEqual(br_al.total_score, 1200)  # (100 + 11 + 2 + 3 + 4) * 10
+
+        # Leap + Clemency 4-card Straight Flush (2-4-6-7 moon + offsuit 8 rose)
+        leap_sf = [
+            PlayingCard("8", "rose"),
+            PlayingCard("2", "moon"),
+            PlayingCard("4", "moon"),
+            PlayingCard("6", "moon"),
+            PlayingCard("7", "moon"),
+        ]
+        br_leap = self.scoring.score_play(
+            leap_sf,
+            informants=[OwnedInformant("inf_clemency"), OwnedInformant("inf_leap")],
+        )
+        self.assertEqual(br_leap.hand_type, "straight_flush")
+        self.assertEqual(br_leap.scoring_indices, (1, 2, 3, 4))
+        self.assertEqual(br_leap.total_score, 1190)  # (100 + 2 + 4 + 6 + 7) * 10
+
+        # 3 morph wilds: evaluate all 4 suits and pick highest-chip SF (rose 3-4-5-6 -> 1180 over moon 2-3-4-5 -> 1140)
+        morph_tie = [
+            PlayingCard("2", "moon"),
+            PlayingCard("3", "moon", insignia="morph"),
+            PlayingCard("4", "moon", insignia="morph"),
+            PlayingCard("5", "moon", insignia="morph"),
+            PlayingCard("6", "rose"),
+        ]
+        br_morph = self.scoring.score_play(morph_tie, informants=clemency)
+        self.assertEqual(br_morph.hand_type, "straight_flush")
+        self.assertEqual(br_morph.scoring_indices, (1, 2, 3, 4))
+        self.assertEqual(br_morph.total_score, 1180)
+
     def test_ouroboros_and_unicorn_crown_scoring_planning_and_round_reset(self) -> None:
         """Unicorn Crown marks scoring unmarked High Cards; Ouroboros grants discards every 2 insignia plays and resets per round."""
         unicorn = OwnedInformant("inf_unicorn_crown")
@@ -1328,6 +1370,75 @@ class TestEngineSeam(unittest.TestCase):
         # Play 3 sees discards == 5! And after Play 3 (15 pts, total 46 >= 45, counter->1), R3 starts with counter == 0!
         self.assertEqual(r2_discards_seq, [4, 4, 5])
         self.assertEqual(r3_counter_at_start, [0])
+
+        # --- Subcase 5: Bandit does NOT scale if card is missing from full_deck (pos is None), and uid=0 falls back cleanly ---
+        seed_deck_5 = [
+            PlayingCard("A", "rose", insignia="sacrifice", uid=0),
+            PlayingCard("K", "moon", uid=502),
+            PlayingCard("Q", "feather", uid=503),
+            PlayingCard("J", "snowflake", uid=504),
+            PlayingCard("9", "rose", uid=505),
+            PlayingCard("7", "moon", uid=506),
+            PlayingCard("5", "feather", uid=507),
+            PlayingCard("3", "snowflake", uid=508),
+        ]
+        trackers_5: list[DeckTracker] = []
+        infs_5: dict[str, OwnedInformant] = {}
+        sim5 = HeadlessSimulator(
+            SubsetInformantDb(list(self.db.cards), ["inf_bandit"]),
+            rules_sac,
+            mc_samples=10,
+        )
+        sim5.shop_planner.choose_action = _make_buy_all_informants_shop()
+
+        def _play_5_missing(st: RoundState, rng=None) -> PlayDecision:
+            if st.round_num == 1:
+                idx = next(i for i, c in enumerate(st.hand) if c.uid == 502)
+                return PlayDecision("play", (idx,), "high_card", 15.0, "r1")
+            for inf in st.informants:
+                infs_5[inf.card_id] = inf
+            # Simulate card already absent from full_deck -> pos is None -> Bandit MUST NOT scale!
+            trackers_5[0].full_deck = [c for c in trackers_5[0].full_deck if c.insignia != "sacrifice"]
+            idx = next(i for i, c in enumerate(st.hand) if c.insignia == "sacrifice")
+            return PlayDecision("play", (idx,), "high_card", 15.0, "r2_missing")
+
+        sim5.play_planner.choose_action = _play_5_missing
+        with mock.patch(
+            "scarlet_gambit.engine.simulator.DeckTracker.for_opponent",
+            side_effect=lambda opp: (trackers_5.append(DeckTracker(list(seed_deck_5))) or trackers_5[-1]),
+        ):
+            res5 = sim5.simulate_run("I", "red_rose", seed=5)
+        self.assertTrue(res5.won)
+        self.assertEqual(infs_5["inf_bandit"].scaled_chips, 0.0)
+
+        # Control with uid=0 present in full_deck: removes by value fallback and scales Bandit +20
+        trackers_6: list[DeckTracker] = []
+        infs_6: dict[str, OwnedInformant] = {}
+        sim6 = HeadlessSimulator(
+            SubsetInformantDb(list(self.db.cards), ["inf_bandit"]),
+            rules_sac,
+            mc_samples=10,
+        )
+        sim6.shop_planner.choose_action = _make_buy_all_informants_shop()
+
+        def _play_6_uid0(st: RoundState, rng=None) -> PlayDecision:
+            if st.round_num == 1:
+                idx = next(i for i, c in enumerate(st.hand) if c.uid == 502)
+                return PlayDecision("play", (idx,), "high_card", 15.0, "r1")
+            for inf in st.informants:
+                infs_6[inf.card_id] = inf
+            idx = next(i for i, c in enumerate(st.hand) if c.insignia == "sacrifice")
+            return PlayDecision("play", (idx,), "high_card", 15.0, "r2_uid0")
+
+        sim6.play_planner.choose_action = _play_6_uid0
+        with mock.patch(
+            "scarlet_gambit.engine.simulator.DeckTracker.for_opponent",
+            side_effect=lambda opp: (trackers_6.append(DeckTracker(list(seed_deck_5))) or trackers_6[-1]),
+        ):
+            res6 = sim6.simulate_run("I", "red_rose", seed=5)
+        self.assertTrue(res6.won)
+        self.assertEqual(infs_6["inf_bandit"].scaled_chips, 20.0)
+        self.assertFalse(any(c.insignia == "sacrifice" for c in trackers_6[0].full_deck))
 
 
 if __name__ == "__main__":

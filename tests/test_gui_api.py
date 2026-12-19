@@ -695,7 +695,6 @@ console.log(JSON.stringify(results));
     def test_detect_game_window_keeps_relaxed_unreal_match_filters_zero_area_and_survives_win32_errors(self) -> None:
         """detect_game_window keeps relaxed UnrealWindow match, filters 0-area windows, prioritizes SilverPalace, and survives Win32 errors."""
         import sys
-        import types
         from unittest import mock
         from scarlet_gambit.gui.controller import detect_game_window
 
@@ -916,9 +915,16 @@ console.log(JSON.stringify(results));
             feedback_queue_dir=self._tmpdir / "fb_fresh",
         )
         try:
-            # Inject an unknown extra key into _config to ensure explicit allowlist construction never crashes
-            ctrl._config["unexpected_future_key"] = "ignored"
-            ctrl.update_config({"opponent_id": "red_rose", "mc_samples": 60, "dry_run": True, "click_delay_ms": 120})
+            # Send an unknown extra key via public update_config to ensure explicit allowlist construction never crashes
+            ctrl.update_config(
+                {
+                    "unexpected_future_key": "ignored",
+                    "opponent_id": "red_rose",
+                    "mc_samples": 60,
+                    "dry_run": True,
+                    "click_delay_ms": 120,
+                }
+            )
 
             def _slow_detect():
                 in_detect.set()
@@ -976,45 +982,44 @@ console.log(JSON.stringify(results));
 
             return _A()
 
-        ctrl = GuiController(
-            cards_path=self.cards_copy,
-            pending_dir=self.pending_dir,
-            enable_hotkeys=False,
-            enable_env_monitor=False,
-            enable_auto_update_check=False,
-            runner_factory=_wait_factory,
-            settings_path=self._tmpdir / "settings_hk.json",
-            feedback_queue_dir=self._tmpdir / "fb_hk",
-        )
-        try:
-            ctrl.start_runner()
-            self.assertTrue(started.wait(timeout=2.0))
+        polls = {"n": 0}
+        armed = threading.Event()
 
-            polls = {"n": 0}
+        class _FakeUser32:
+            def GetAsyncKeyState(self_u, vk):
+                if vk == VK_PAUSE and armed.is_set():
+                    polls["n"] += 1
+                    if polls["n"] == 1:
+                        return 0x8000
+                return 0
 
-            class _FakeUser32:
-                def GetAsyncKeyState(self_u, vk):
-                    if vk == VK_PAUSE:
-                        polls["n"] += 1
-                        if polls["n"] == 1:
-                            return 0x8000
-                        ctrl._shutdown_event.set()
-                    return 0
-
-            with mock.patch("scarlet_gambit.gui.controller.ctypes.WinDLL", return_value=_FakeUser32()):
-                t = threading.Thread(target=ctrl._hotkey_loop, daemon=True)
-                t.start()
+        with (
+            mock.patch("scarlet_gambit.gui.controller.ctypes.WinDLL", return_value=_FakeUser32()),
+            mock.patch("scarlet_gambit.gui.controller.sys.platform", "win32"),
+        ):
+            ctrl = GuiController(
+                cards_path=self.cards_copy,
+                pending_dir=self.pending_dir,
+                enable_hotkeys=True,
+                enable_env_monitor=False,
+                enable_auto_update_check=False,
+                runner_factory=_wait_factory,
+                settings_path=self._tmpdir / "settings_hk.json",
+                feedback_queue_dir=self._tmpdir / "fb_hk",
+            )
+            try:
+                ctrl.start_runner()
+                self.assertTrue(started.wait(timeout=2.0))
+                armed.set()
                 self.assertTrue(stopped.wait(timeout=2.0))
-                t.join(timeout=2.0)
-
-            snap = ctrl.get_state_snapshot()
-            hk_logs = [
-                e for e in snap["logs"]
-                if e["level"] == "danger" and e["tag"] == "hotkey" and "Pause" in e["message"]
-            ]
-            self.assertTrue(hk_logs, f"Expected Pause emergency stop log, got: {snap['logs']}")
-        finally:
-            ctrl.shutdown()
+                snap = ctrl.get_state_snapshot()
+                hk_logs = [
+                    e for e in snap["logs"]
+                    if e["level"] == "danger" and e["tag"] == "hotkey" and "Pause" in e["message"]
+                ]
+                self.assertTrue(hk_logs, f"Expected Pause emergency stop log, got: {snap['logs']}")
+            finally:
+                ctrl.shutdown()
 
     def test_ingest_existing_card_preserves_category_and_rarity_when_omitted(self) -> None:
         """Updating an existing card with omitted or blank category/rarity preserves its original category & rarity."""
@@ -1142,20 +1147,50 @@ console.log(JSON.stringify({ whenActive, whenIdle }));
         self.assertEqual(set(i18n["zh"]["log_tags"].keys()), set(i18n["en"]["log_tags"].keys()))
         self.assertIn("ocr", i18n["zh"]["log_tags"])
 
-        # Verify GuiController styles unconfirmed stop messages with level='warning'
-        self.controller.clear_logs()
-        for sample in (
+        # Verify GuiController styles unconfirmed stop messages with level='warning' via public runner_factory logger seam
+        samples = (
             "[stamina] 无法确认领奖结果，停止操作，请核对余额",
             "[stamina] 未识别到领取按钮，停止操作",
             "[stamina] 失败结算按钮布局不明，安全停止",
             "[progress] 未确认进入新局，停止重复挑战",
             "[nav] 难度切换未确认，停止开局",
-        ):
-            self.controller._runner_logger(sample)
-        logs = self.controller.get_state_snapshot()["logs"]
-        self.assertEqual(len(logs), 5)
-        for entry in logs:
-            self.assertEqual(entry["level"], "warning", f"Expected warning level for {entry}")
+        )
+        logged_done = threading.Event()
+
+        def _warn_factory(cfg, hwnd, logger, on_telemetry, stop_event):
+            class _A:
+                def run(self_inner):
+                    for s in samples:
+                        logger(s)
+                    logged_done.set()
+                    return 0
+
+            return _A()
+
+        ctrl_w = GuiController(
+            cards_path=self.cards_copy,
+            pending_dir=self.pending_dir,
+            enable_hotkeys=False,
+            enable_env_monitor=False,
+            enable_auto_update_check=False,
+            runner_factory=_warn_factory,
+            settings_path=self._tmpdir / "settings_warn.json",
+            feedback_queue_dir=self._tmpdir / "fb_warn",
+        )
+        try:
+            ctrl_w.clear_logs()
+            ctrl_w.start_runner()
+            self.assertTrue(logged_done.wait(timeout=2.0))
+            deadline = time.monotonic() + 2.0
+            while ctrl_w.is_runner_active() and time.monotonic() < deadline:
+                time.sleep(0.01)
+            logs = ctrl_w.get_state_snapshot()["logs"]
+            matched = [e for e in logs if e["message"] in samples]
+            self.assertEqual(len(matched), len(samples))
+            for entry in matched:
+                self.assertEqual(entry["level"], "warning", f"Expected warning level for {entry}")
+        finally:
+            ctrl_w.shutdown()
 
     def test_portable_cards_preserves_edits_and_migrates_legacy_without_touching_base(self) -> None:
         """PortableCards stores sparse edits in user_cards.json, migrates cards-v1.0.1.json once, and never modifies base cards.json."""
@@ -1417,6 +1452,187 @@ console.log(JSON.stringify({ whenActive, whenIdle }));
             finally:
                 ctrl3.shutdown()
                 srv3.stop()
+
+    def test_portable_cards_legacy_migration_never_reverts_upgraded_official_cards(self) -> None:
+        """Migrating legacy cards-v1.0.1.json keeps all newer official non-empty fields while preserving custom cards, extra aliases, and missing-locale fills."""
+        from dataclasses import replace as dc_replace
+        from scarlet_gambit.data_loader import CardDatabase, CardDef
+        from scarlet_gambit.gui.card_storage import PortableCards
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            official_db = CardDatabase.load(DEFAULT_CARDS_PATH)
+            orig_bandit = official_db.get("inf_bandit")
+            orig_dd = official_db.get("inf_double_dealer")
+            assert orig_bandit is not None and orig_dd is not None
+
+            # Newer official base: upgraded inf_bandit + partially localized inf_double_dealer (zh missing)
+            upgraded_bandit = dc_replace(
+                orig_bandit,
+                rarity="rare",
+                base_price=9,
+                name={"en": "Upgraded Bandit", "zh": "强盗"},
+                effect_text={"en": "New official EN", "zh": "新版官方中文"},
+                confirmed={"en": True, "zh": True},
+                notes="official v1.0.2",
+            )
+            partial_dd = dc_replace(
+                orig_dd,
+                name={"en": orig_dd.name["en"], "zh": ""},
+                effect_text={"en": orig_dd.effect_text["en"], "zh": ""},
+                confirmed={"en": True, "zh": False},
+            )
+            base_new = root / "cards_new.json"
+            CardDatabase(
+                [
+                    upgraded_bandit if c.id == "inf_bandit" else (partial_dd if c.id == "inf_double_dealer" else c)
+                    for c in official_db.cards
+                ]
+            ).save(base_new)
+
+            # Legacy cards-v1.0.1.json: stale bandit + extra alias, filled zh for dd, and custom card
+            user_dir = root / "user"
+            user_dir.mkdir()
+            legacy_bandit = dc_replace(
+                orig_bandit,
+                rarity="common",
+                base_price=4,
+                name={"en": "Old Bandit", "zh": "旧强盗"},
+                effect_text={"en": "Old EN", "zh": "旧中文"},
+                ocr_aliases={
+                    "zh": [*(orig_bandit.ocr_aliases.get("zh") or []), "强盜自定义"],
+                    "en": list(orig_bandit.ocr_aliases.get("en") or []),
+                },
+                notes="stale v1.0.1 note",
+            )
+            legacy_dd = dc_replace(
+                orig_dd,
+                name={"en": "Stale Old DD", "zh": "两面派"},
+                effect_text={"en": "Stale Old DD EN", "zh": "两面派中文效果"},
+                confirmed={"en": True, "zh": True},
+            )
+            legacy_custom = CardDef(
+                id="inf_legacy_only_custom",
+                category="informant",
+                rarity="epic",
+                base_price=8,
+                name={"en": "Legacy Custom", "zh": "旧版自定义"},
+                ocr_aliases={"zh": ["旧版自定义"], "en": ["Legacy Custom"]},
+                effect_text={"en": "+2x Mult", "zh": "x2 完整度"},
+                upgrade_hand_type=None,
+                effects=[],
+                confirmed={"en": True, "zh": True},
+                notes="legacy custom",
+            )
+            legacy_cards = [
+                legacy_bandit if c.id == "inf_bandit" else (legacy_dd if c.id == "inf_double_dealer" else c)
+                for c in official_db.cards
+            ]
+            legacy_cards.append(legacy_custom)
+            CardDatabase(legacy_cards).save(user_dir / "cards-v1.0.1.json")
+
+            migrated = PortableCards(base_new, user_dir).load()
+            b = migrated.get("inf_bandit")
+            dd = migrated.get("inf_double_dealer")
+            cu = migrated.get("inf_legacy_only_custom")
+            assert b is not None and dd is not None and cu is not None
+
+            # Newer official bandit fields MUST NOT be reverted by stale v1.0.1 values
+            self.assertEqual(b.base_price, 9)
+            self.assertEqual(b.rarity, "rare")
+            self.assertEqual(b.name["en"], "Upgraded Bandit")
+            self.assertEqual(b.name["zh"], "强盗")
+            self.assertEqual(b.effect_text["en"], "New official EN")
+            self.assertEqual(b.effect_text["zh"], "新版官方中文")
+            self.assertEqual(b.notes, "official v1.0.2")
+            self.assertIn("强盜自定义", b.ocr_aliases.get("zh", []))
+
+            # Partial official dd keeps official EN while filling missing official ZH from legacy
+            self.assertEqual(dd.name["en"], orig_dd.name["en"])
+            self.assertEqual(dd.name["zh"], "两面派")
+            self.assertEqual(dd.effect_text["en"], orig_dd.effect_text["en"])
+            self.assertEqual(dd.effect_text["zh"], "两面派中文效果")
+            self.assertTrue(dd.confirmed["zh"])
+
+            # Custom card preserved; user_cards.json must not carry stale bandit overrides
+            self.assertEqual(cu.name["zh"], "旧版自定义")
+            saved_edits = json.loads((user_dir / "user_cards.json").read_text("utf-8"))
+            self.assertEqual(set(saved_edits["inf_bandit"].keys()), {"ocr_aliases"})
+
+    def test_frozen_portable_cards_activates_on_unnormalized_path_and_handles_write_oserror(self) -> None:
+        """Frozen mode activates PortableCards even for unnormalized/relative default cards_path, and OSError on save returns clean error dict."""
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            bundle_dir = tmp_path / "bundle_data"
+            bundle_dir.mkdir()
+            fake_default_cards = bundle_dir / "cards.json"
+            shutil.copy2(DEFAULT_CARDS_PATH, fake_default_cards)
+            base_bytes_before = fake_default_cards.read_bytes()
+
+            user_dir = tmp_path / "frozen_app"
+            user_dir.mkdir()
+            # Truly unnormalized path (contains '..') so naive Path equality fails without .resolve()
+            unnorm_default = bundle_dir / ".." / bundle_dir.name / "cards.json"
+            self.assertNotEqual(unnorm_default, fake_default_cards)
+
+            with (
+                mock.patch("scarlet_gambit.gui.controller.DEFAULT_CARDS_PATH", fake_default_cards),
+                mock.patch("scarlet_gambit.gui.controller.is_frozen", return_value=True),
+                mock.patch("scarlet_gambit.gui.controller.app_root", return_value=user_dir),
+            ):
+                ctrl = GuiController(
+                    cards_path=unnorm_default,
+                    pending_dir=tmp_path / "pending",
+                    enable_hotkeys=False,
+                    enable_env_monitor=False,
+                    enable_auto_update_check=False,
+                    settings_path=tmp_path / "settings.json",
+                    feedback_queue_dir=tmp_path / "fb",
+                )
+            srv = LocalGuiServer(ctrl, host="127.0.0.1", port=0)
+            url = srv.start().rstrip("/")
+            hdrs = {"X-SG-Token": srv.token}
+            try:
+                code, res = _http_json(
+                    f"{url}/api/pending/ingest",
+                    method="POST",
+                    payload={
+                        "id": "inf_frozen_unnorm_test",
+                        "category": "informant",
+                        "rarity": "common",
+                        "base_price": 5,
+                        "name_zh": "冻结核验卡",
+                        "name_en": "Frozen Test Card",
+                    },
+                    headers=hdrs,
+                )
+                self.assertEqual(code, 200)
+                self.assertTrue(res["ok"])
+                self.assertTrue((user_dir / "user_cards.json").is_file())
+                self.assertEqual(fake_default_cards.read_bytes(), base_bytes_before)
+
+                # Simulate unwritable/read-only user_cards.json.tmp (directory collides with tmp file -> OSError)
+                (user_dir / "user_cards.json.tmp").mkdir()
+                code_err, res_err = _http_json(
+                    f"{url}/api/pending/ingest",
+                    method="POST",
+                    payload={
+                        "id": "inf_frozen_readonly_fail",
+                        "category": "informant",
+                        "rarity": "common",
+                        "base_price": 5,
+                        "name_zh": "只读失败卡",
+                    },
+                    headers=hdrs,
+                )
+                self.assertEqual(code_err, 200)
+                self.assertFalse(res_err["ok"])
+                self.assertEqual(res_err.get("error"), "card_storage_write_failed")
+            finally:
+                ctrl.shutdown()
+                srv.stop()
 
 
 if __name__ == "__main__":

@@ -215,7 +215,7 @@ class GuiController:
         enable_auto_update_check: bool | None = None,
         open_url_fn: Callable[[str], Any] | None = None,
     ):
-        self.cards_path = cards_path
+        self.cards_path = Path(cards_path)
         self.pending_dir = pending_dir
         self.icons_dir = icons_dir
         self._runner_factory = runner_factory
@@ -245,9 +245,9 @@ class GuiController:
             )
 
         if user_cards_dir is not None:
-            self._portable_cards: PortableCards | None = PortableCards(cards_path, Path(user_cards_dir))
-        elif is_frozen() and cards_path == DEFAULT_CARDS_PATH:
-            self._portable_cards = PortableCards(cards_path, app_root())
+            self._portable_cards: PortableCards | None = PortableCards(self.cards_path, Path(user_cards_dir))
+        elif is_frozen() and self.cards_path.resolve() == DEFAULT_CARDS_PATH.resolve():
+            self._portable_cards = PortableCards(self.cards_path, app_root())
         else:
             self._portable_cards = None
         self.card_db = self._load_cards()
@@ -730,7 +730,8 @@ class GuiController:
             except Exception:
                 self._runner_thread = None
                 raise
-        return {"ok": True, "status": self._runner_status}
+            status = self._runner_status
+        return {"ok": True, "status": status}
 
     def stop_runner(self) -> dict[str, Any]:
         with self._lock:
@@ -740,8 +741,9 @@ class GuiController:
             if self._runner_status in ("running", "standby"):
                 self._runner_status = "stopping"
                 self._bump()
+            status = self._runner_status
         self._append_log("info", "runner", "正在安全停止挂机助手…")
-        return {"ok": True, "status": self._runner_status}
+        return {"ok": True, "status": status}
 
     def toggle_runner(self) -> dict[str, Any]:
         if self.is_runner_active():
@@ -985,11 +987,18 @@ class GuiController:
                     notes=f"Ingested via GUI from {queue_id}" if queue_id else "Added via GUI",
                 )
             action = db.upsert(card)
-            if self._portable_cards is not None:
-                self._portable_cards.save_card(card)
-                db = self._load_cards()
-            else:
-                db.save(self.cards_path)
+            try:
+                if self._portable_cards is not None:
+                    self._portable_cards.save_card(card)
+                    db = self._load_cards()
+                else:
+                    db.save(self.cards_path)
+            except OSError as exc:
+                return {
+                    "ok": False,
+                    "error": "card_storage_write_failed",
+                    "message": f"保存卡库失败（请检查目录写入权限）: {exc}",
+                }
             self.card_db = db
 
             if queue_id:

@@ -48,12 +48,12 @@ def _extract_lines(ocr_or_lines: Any) -> list[dict[str, Any]]:
 
 
 def _line_bbox(line: dict[str, Any]) -> tuple[float, float, float, float]:
-    words = line.get("words") or []
+    words = [w for w in (line.get("words") or []) if "x" in w and "y" in w]
     if words:
         xs = [w["x"] for w in words]
         ys = [w["y"] for w in words]
-        x2s = [w["x"] + w["w"] for w in words]
-        y2s = [w["y"] + w["h"] for w in words]
+        x2s = [w["x"] + w.get("w", 0) for w in words]
+        y2s = [w["y"] + w.get("h", 0) for w in words]
         return float(min(xs)), float(min(ys)), float(max(x2s)), float(max(y2s))
     return 0.0, 0.0, 0.0, 0.0
 

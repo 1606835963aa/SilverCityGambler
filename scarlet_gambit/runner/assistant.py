@@ -366,11 +366,12 @@ class ScarletGambitAssistant:
         for ln in ocr_lines:
             compact = re.sub(r"\s+", "", ln.get("text") or "").lower()
             words = ln.get("words") or []
-            if words and min(w["x"] for w in words if "x" in w) < 960:
+            xs = [w["x"] for w in words if "x" in w]
+            if xs and min(xs) < 960:
                 continue
             for token in re.findall(r"(?:难度|difficulty)([ivx1l|丨]+)", compact):
                 roman = re.sub(r"[1l|丨]", "i", token).upper()
-                (detail if words else unlocated).add(roman)
+                (detail if xs else unlocated).add(roman)
         return detail or unlocated
 
     def _set_active_difficulty(self, difficulty: str) -> None:
@@ -1961,6 +1962,10 @@ class ScarletGambitAssistant:
                             self.log(f"[stamina] 多次下调份数后体力仍不足（{ft} < {cost}），拒绝盲领")
                         elif 1130 <= claim_btn[0] <= 1470:
                             return self._request_claim(claim_btn, ft, cost, "failure_rewards_claim")
+                        else:
+                            self.log("[stamina] 失败领奖页领取按钮位置异常，停止操作")
+                            self._emit_telemetry(screen_state="stopped_unconfirmed", last_outcome="stopped_unconfirmed")
+                            return "stopped_unconfirmed"
 
                 # Not claiming (off / exhausted / limit reached / unreadable): NEVER click Claim Rewards!
                 if not self.cfg.auto_progress and not self.cfg.auto_continue and self._stamina_goal_finished():
@@ -2053,7 +2058,8 @@ class ScarletGambitAssistant:
                         self.log("[progress] 未检测到可挑战的未通关关卡（均处于锁定状态）")
                         return "stage_locked"
                     self._set_active_difficulty(nxt.difficulty)
-                selected_visually = [s.difficulty for s in stages if s.selected] == [self.cfg.difficulty]
+                norm_cfg = normalize_opponent_difficulty(self.opponent.id, self.cfg.difficulty)
+                selected_visually = [s.difficulty for s in stages if s.selected] == [norm_cfg]
             elif obs.frame_rgb is not None:
                 stages = inspect_level_select_stages(obs.frame_rgb, opponent_id=self.opponent.id)
                 norm_cfg = normalize_opponent_difficulty(self.opponent.id, self.cfg.difficulty)

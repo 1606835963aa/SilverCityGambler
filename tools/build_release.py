@@ -36,7 +36,7 @@ QUICKSTART_TXT = """============================================================
 
 3. 随时安全急停
    - F9  : 启动 / 停止助手
-   - F12 : 立即急停
+   - F12 / Pause : 立即急停
    - 也可直接将鼠标快速甩到屏幕左上角 (0, 0) 触发急停。
    - 体力领奖默认关闭：仅在你手动开启「消耗体力领奖」后按设定轮数领取，
      且内置硬保护绝不会花「反应堆结晶」补体力。
@@ -63,6 +63,8 @@ def _sha256_file(path: Path) -> str:
 
 
 def _inventory(root: Path) -> dict[str, str]:
+    if root.is_symlink():
+        raise ValueError(f"Unexpected symlink in release: {root.name}")
     files: dict[str, str] = {}
     for item in sorted(root.rglob("*")):
         if item.is_symlink():

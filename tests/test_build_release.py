@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import tempfile
@@ -20,33 +21,36 @@ class TestBuildRelease(unittest.TestCase):
         (root / "README_EN.md").write_text("# README EN", encoding="utf-8")
         dist_dir = root / "dist"
         app_dir = dist_dir / build_release_mod.APP_NAME
-        app_dir.mkdir(parents=True, exist_ok=True)
-        exe_path = app_dir / f"{build_release_mod.APP_NAME}.exe"
-        exe_path.write_bytes(b"MZ-fake-exe-v1")
         manifest = dist_dir / f"{build_release_mod.APP_NAME}.files.json"
         return dist_dir, app_dir, manifest
 
     def test_build_release_zip_only_manifest_rejects_modified_untracked_or_symlink(self) -> None:
+        self.assertIn("Pause", build_release_mod.QUICKSTART_TXT)
+
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             dist_dir, app_dir, manifest = self._seed_fake_repo(root)
 
+            def _fake_pyinstaller(cmd, **kwargs):
+                app_dir.mkdir(parents=True, exist_ok=True)
+                (app_dir / f"{build_release_mod.APP_NAME}.exe").write_bytes(b"MZ-fake-exe-v1")
+                return mock.MagicMock(returncode=0)
+
             with mock.patch.object(build_release_mod, "REPO_ROOT", root):
-                # 1. Missing manifest must be rejected
-                with self.assertRaises(ValueError):
-                    build_release_mod.build_release("v1.0.2", skip_pyinstaller=True)
+                # 1. Seed pristine bundle + manifest through public full build_release(skip_pyinstaller=False)
+                with mock.patch("tools.build_release.subprocess.run", side_effect=_fake_pyinstaller):
+                    zip0, sums0 = build_release_mod.build_release("v1.0.2", skip_pyinstaller=False)
+                self.assertTrue(zip0.is_file())
+                self.assertTrue(manifest.is_file())
+                expected_sha0 = hashlib.sha256(zip0.read_bytes()).hexdigest()
+                self.assertEqual(sums0.read_text("utf-8").strip(), f"{expected_sha0}  {zip0.name}")
 
-                # 2. Corrupt JSON manifest must be rejected
-                manifest.write_text("{corrupt-json", encoding="utf-8")
-                with self.assertRaises(ValueError):
-                    build_release_mod.build_release("v1.0.2", skip_pyinstaller=True)
-
-                # 3. Valid manifest succeeds, emits ZIP + SHA256SUMS.txt, and refreshes manifest
-                initial_inv = build_release_mod._inventory(app_dir)
-                manifest.write_text(json.dumps(initial_inv, indent=2), encoding="utf-8")
+                # 2. Pristine --zip-only succeeds, emits ZIP + exact SHA256SUMS.txt, and refreshes manifest
                 zip_path, sums_path = build_release_mod.build_release("v1.0.2", skip_pyinstaller=True)
                 self.assertTrue(zip_path.is_file())
                 self.assertTrue(sums_path.is_file())
+                expected_sha = hashlib.sha256(zip_path.read_bytes()).hexdigest()
+                self.assertEqual(sums_path.read_text("utf-8").strip(), f"{expected_sha}  {zip_path.name}")
                 refreshed = json.loads(manifest.read_text("utf-8"))
                 self.assertIn("LICENSE", refreshed)
                 self.assertIn("使用说明.txt", refreshed)
@@ -55,6 +59,21 @@ class TestBuildRelease(unittest.TestCase):
                     names = set(zf.namelist())
                     self.assertIn(f"{build_release_mod.APP_NAME}/{build_release_mod.APP_NAME}.exe", names)
                     self.assertIn(f"{build_release_mod.APP_NAME}/LICENSE", names)
+
+                # 3. Missing manifest, corrupt JSON manifest, and non-dict JSON manifest must be rejected
+                saved_manifest = manifest.read_text("utf-8")
+                manifest.unlink()
+                with self.assertRaises(ValueError):
+                    build_release_mod.build_release("v1.0.2", skip_pyinstaller=True)
+
+                manifest.write_text("{corrupt-json", encoding="utf-8")
+                with self.assertRaises(ValueError):
+                    build_release_mod.build_release("v1.0.2", skip_pyinstaller=True)
+
+                manifest.write_text("[]", encoding="utf-8")
+                with self.assertRaises(ValueError):
+                    build_release_mod.build_release("v1.0.2", skip_pyinstaller=True)
+                manifest.write_text(saved_manifest, encoding="utf-8")
 
                 # 4. Mutated .exe must be rejected
                 exe_path = app_dir / f"{build_release_mod.APP_NAME}.exe"
@@ -79,7 +98,7 @@ class TestBuildRelease(unittest.TestCase):
                     build_release_mod.build_release("v1.0.2", skip_pyinstaller=True)
                 user_cards.unlink()
 
-                # 6. Symlink inside app_dir must be rejected (skip cleanly if OS denies symlink privilege)
+                # 6. Symlink inside app_dir (and symlinked root) rejected (skip cleanly if OS denies symlink privilege)
                 outside = root / "secret.txt"
                 outside.write_text("private", encoding="utf-8")
                 link = app_dir / "leak.txt"
@@ -94,6 +113,22 @@ class TestBuildRelease(unittest.TestCase):
                         self.assertIn("symlink", str(ctx.exception).lower())
                     finally:
                         link.unlink(missing_ok=True)
+
+                # Also verify symlinked app_dir root is rejected via public skip_pyinstaller=True
+                real_app = dist_dir / f"{build_release_mod.APP_NAME}_real"
+                app_dir.rename(real_app)
+                try:
+                    os.symlink(real_app, app_dir, target_is_directory=True)
+                except OSError:
+                    real_app.rename(app_dir)
+                else:
+                    try:
+                        with self.assertRaises(ValueError) as ctx_root:
+                            build_release_mod.build_release("v1.0.2", skip_pyinstaller=True)
+                        self.assertIn("symlink", str(ctx_root.exception).lower())
+                    finally:
+                        app_dir.unlink()
+                        real_app.rename(app_dir)
 
 
 if __name__ == "__main__":

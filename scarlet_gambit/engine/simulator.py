@@ -302,9 +302,9 @@ class HeadlessSimulator:
                         pos = self._find_deck_index(tracker.full_deck, card)
                         if pos is not None:
                             tracker.full_deck.pop(pos)
-                        for inf in informants:
-                            if inf.card_id == "inf_bandit":
-                                inf.scaled_chips += 20
+                            for inf in informants:
+                                if inf.card_id == "inf_bandit":
+                                    inf.scaled_chips += 20
                 consec_hc = (consec_hc + 1) if br.hand_type == "high_card" else 0
 
                 for i in reversed(idxs):
