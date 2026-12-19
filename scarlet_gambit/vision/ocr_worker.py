@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import json
 import os
+import queue
 import subprocess
 import tempfile
+import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -51,7 +54,11 @@ class OcrResult:
 class PersistentWinRTOcr:
     """Maintains a single warm PowerShell WinRT OCR process (~50-90ms/frame vs ~800ms cold start)."""
 
-    def __init__(self, default_lang: str = "zh-Hans-CN", temp_dir: Path | None = None):
+    def __init__(self, default_lang: str = "zh-Hans-CN", temp_dir: Path | None = None,
+                 *, stop_event: threading.Event | None = None, timeout_s: float = 15.0):
+        self._stop_event = stop_event
+        self._timeout_s = timeout_s
+        self._responses: queue.Queue[str]
         self.default_lang = default_lang
         self._proc: subprocess.Popen[str] | None = None
         self._owns_temp_dir = temp_dir is None
@@ -59,9 +66,38 @@ class PersistentWinRTOcr:
         self._temp_dir.mkdir(parents=True, exist_ok=True)
         self._shot_counter = 0
 
+    def _read_response(self) -> str:
+        deadline = time.monotonic() + self._timeout_s
+        while True:
+            if self._stop_event is not None and self._stop_event.is_set():
+                self._terminate()
+                raise InterruptedError("OCR cancelled")
+            left = deadline - time.monotonic()
+            if left <= 0:
+                self._terminate()
+                raise TimeoutError("WinRT OCR worker timed out")
+            try:
+                return self._responses.get(timeout=min(left, 0.1))
+            except queue.Empty:
+                continue
+
+    def _terminate(self) -> None:
+        proc, self._proc = self._proc, None
+        if proc is None:
+            return
+        if proc.poll() is None:
+            proc.kill()
+        proc.wait(timeout=2)
+        if proc.stdin:
+            try:
+                proc.stdin.close()
+            except OSError:
+                pass
+
     def start(self) -> None:
         if self._proc is not None and self._proc.poll() is None:
             return
+        self._terminate()
         self._proc = subprocess.Popen(
             [
                 "powershell.exe",
@@ -73,7 +109,7 @@ class PersistentWinRTOcr:
             ],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
             text=True,
             encoding="utf-8",
             errors="replace",
@@ -81,11 +117,21 @@ class PersistentWinRTOcr:
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         assert self._proc.stdout is not None
-        ready = self._proc.stdout.readline()
-        if not ready or '"ready":true' not in ready:
-            stderr = self._proc.stderr.read() if self._proc.stderr else ""
-            self.close()
-            raise RuntimeError(f"OCR worker failed to initialize: {stderr.strip()}")
+        stream = self._proc.stdout
+        responses = self._responses = queue.Queue()
+
+        def read_lines() -> None:
+            try:
+                with stream:
+                    for line in stream:
+                        responses.put(line)
+            finally:
+                responses.put("")
+
+        threading.Thread(target=read_lines, name="sg-ocr-reader", daemon=True).start()
+        if '"ready":true' not in self._read_response():
+            self._terminate()
+            raise RuntimeError("OCR worker failed to initialize")
 
     def recognize_file(self, image_path: Path | str, lang: str | None = None) -> OcrResult:
         self.start()
@@ -94,15 +140,14 @@ class PersistentWinRTOcr:
         try:
             self._proc.stdin.write(req + "\n")
             self._proc.stdin.flush()
-            resp_raw = self._proc.stdout.readline()
         except OSError:
             # Restart once on broken pipe
-            self.close()
+            self._terminate()
             self.start()
             assert self._proc is not None and self._proc.stdin is not None and self._proc.stdout is not None
             self._proc.stdin.write(req + "\n")
             self._proc.stdin.flush()
-            resp_raw = self._proc.stdout.readline()
+        resp_raw = self._read_response()
 
         if not resp_raw:
             raise RuntimeError("OCR worker returned empty response")
@@ -135,19 +180,7 @@ class PersistentWinRTOcr:
                 pass
 
     def close(self) -> None:
-        if self._proc is not None:
-            try:
-                if self._proc.poll() is None and self._proc.stdin:
-                    self._proc.stdin.write('{"cmd":"quit"}\n')
-                    self._proc.stdin.flush()
-                self._proc.wait(timeout=2.0)
-            except Exception:
-                try:
-                    self._proc.kill()
-                except Exception:
-                    pass
-            finally:
-                self._proc = None
+        self._terminate()
         if self._owns_temp_dir and self._temp_dir.exists():
             for child in self._temp_dir.glob("*"):
                 try:

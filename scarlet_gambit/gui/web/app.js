@@ -707,6 +707,7 @@ function renderSnapshot(snap) {
   $("#cfg-verify-selection").checked = cfg.verify_card_selection !== false;
   $("#cfg-auto-progress").checked = Boolean(cfg.auto_progress);
   $("#cfg-opponent").disabled = active;
+  $("#cfg-mc").disabled = active;
   $("#cfg-difficulty").disabled = Boolean(cfg.auto_progress);
   $("#cfg-auto-shop").checked = Boolean(cfg.auto_shop);
   $("#cfg-auto-continue").checked = Boolean(cfg.auto_continue);

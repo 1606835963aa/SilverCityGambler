@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import random
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from scarlet_gambit.data_loader import CardDatabase, load_rules
@@ -15,6 +15,7 @@ from .models import (
     RoundState,
     ShopOffer,
     ShopState,
+    automated_offers,
 )
 from .play_planner import PlayPlanner
 from .scoring import ScoringEngine, default_hand_levels
@@ -185,6 +186,7 @@ class HeadlessSimulator:
             plays_left = opp.plays_per_round
             discards_left = max(1, opp.discards_per_round + discard_delta + mods["discards_delta"])
 
+            self.scoring.reset_round_counters(informants)
             tracker.start_round(rng)
             hand = tracker.draw(hand_size)
             score_cur = 0
@@ -251,6 +253,20 @@ class HeadlessSimulator:
                     mutate_informants=True,
                     expected_value_mode=True,
                 )
+                discards_left += br.discards_gained
+                # Only sample actual plays. Planning must not modify the deck or
+                # advance the random stream for unchosen combinations.
+                for idx in br.random_insignia_indices:
+                    card = played[idx]
+                    mark = rng.choice(tuple(self.scoring.insignias_table))
+                    pos = tracker.full_deck.index(card)
+                    tracker.full_deck[pos] = replace(card, insignia=mark)
+                for card in played:
+                    if card.insignia == "sacrifice" and rng.random() < self.scoring.insignias_table["sacrifice"]["destroy_chance"]:
+                        tracker.full_deck.remove(card)
+                        for inf in informants:
+                            if inf.card_id == "inf_bandit":
+                                inf.scaled_chips += 20
                 score_cur += br.total_score
                 if br.total_score > highest_hand:
                     highest_hand = br.total_score
@@ -307,7 +323,7 @@ class HeadlessSimulator:
 
             for _step in range(15):
                 sstate = ShopState(
-                    offers=offers,
+                    offers=automated_offers(offers),
                     clues=clues,
                     informants=informants,
                     hand_levels=hand_levels,
@@ -341,7 +357,7 @@ class HeadlessSimulator:
                     continue
                 if sdec.action == "buy" and 0 <= sdec.slot_index < len(offers):
                     off = offers[sdec.slot_index]
-                    if off.sold_out or clues < off.price:
+                    if off.sold_out or off.category == "seal" or clues < off.price:
                         break
                     clues -= off.price
                     offers[sdec.slot_index] = ShopOffer(
@@ -372,12 +388,6 @@ class HeadlessSimulator:
                                     buy_price=off.price,
                                 )
                             )
-                    elif off.category == "seal" and off.card_id == "seal_data_leak":
-                        clues += min(20, clues)
-                        seals_used += 1
-                        for inf in informants:
-                            if inf.card_id == "inf_wax_collector":
-                                inf.scaled_mul_mult += 0.1
 
         return RunResult(
             won=True,

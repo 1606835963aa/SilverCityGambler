@@ -78,6 +78,8 @@ No Python installation required — download the standalone Windows desktop app:
 
 ---
 
+**Portable card migration**  If you edited cards in v1.0.1, back up `_internal/data/cards.json` (or `data/cards.json` on older layouts) before upgrading. Place the copy beside the new EXE as `cards-v1.0.1.json`. First launch imports differences and keeps the backup. Copy `user_cards.json` alongside the EXE if moving to another folder. Repacking with `--zip-only` requires the manifest from a full build and an unchanged app directory.
+
 <a id="highlights"></a>
 
 ## ✨ Highlights
@@ -111,7 +113,7 @@ Verified end-to-end on live *Silver Palace* (`1920×1080`) with **Auto Sequentia
 
 > **Data Honesty Note**: Per-round score thresholds in `data/rules.json` are fully verified for Difficulties I–V and VI R11 (`12000`). A few intermediate rounds in VI (R12), VII (R11–12), and VIII (R10–11) remain flagged `thresholds_verified: false` (live runs always prioritize real-time OCR targets). Opponents 02–06 (Alf through Gratia) support `I/II/III` lounge mapping and pagination in the engine; community live feedback is welcome.
 
-Deterministic seeded benchmark across randomized decks and shops (`python -X utf8 tools/benchmark_sim.py`):
+These are historical v1.0.1 results. Current simulations and live play skip manually activated seals. The simulator samples Unicorn Crown marks uniformly from the rules table. Live play uses localized insignia labels and leaves unidentified artwork unclassified.
 
 | Opponent | Difficulty | Win Rate | Avg Peak Hand | Avg Ending Clues |
 | :--- | :--- | :---: | :---: | :---: |
@@ -167,7 +169,7 @@ python -X utf8 tools/build_release.py --version v1.0.1
 Before opening a Pull Request, run all three checks:
 
 ```powershell
-# 1. Deterministic offline test suite (engine + vision/FSM + updater/feedback security + GUI API + privacy contracts, 118 tests)
+# 1. Deterministic offline test suite (engine + vision/FSM + updater/feedback security + GUI API + privacy contracts)
 python -X utf8 -m unittest discover -s tests -v
 
 # 2. Offline strategy win-rate benchmark

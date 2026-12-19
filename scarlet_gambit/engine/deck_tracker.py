@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import random
 from collections import Counter
+from dataclasses import replace
 
 from .models import FACE_RANKS, OpponentConfig, PlayingCard
 
@@ -74,6 +75,13 @@ class DeckTracker:
         for hc in hand:
             if hc.suit != "unknown":
                 curr_counts[(hc.rank, hc.suit)] += 1
+                if hc.insignia:
+                    # Gratia can have indistinguishable copies. Do not assign a
+                    # permanent mark unless the original card is unambiguous.
+                    copies = [i for i, c in enumerate(self.full_deck) if (c.rank, c.suit) == (hc.rank, hc.suit)]
+                    if len(copies) == 1:
+                        idx = copies[0]
+                        self.full_deck[idx] = replace(self.full_deck[idx], insignia=hc.insignia)
         if not curr_counts:
             return
         delta = curr_counts - self._last_observed_counts

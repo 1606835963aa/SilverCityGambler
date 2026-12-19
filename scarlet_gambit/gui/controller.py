@@ -24,6 +24,7 @@ from scarlet_gambit.data_loader import (
 )
 from scarlet_gambit.engine.simulator import HeadlessSimulator
 from scarlet_gambit.feedback.collector import AnomalyCollector, GITHUB_REPO
+from scarlet_gambit.gui.card_storage import PortableCards
 from scarlet_gambit.paths import app_root, is_frozen, resource_path
 from scarlet_gambit.runner.assistant import (
     LiveWindowFrameSource,
@@ -31,7 +32,7 @@ from scarlet_gambit.runner.assistant import (
     ScarletGambitAssistant,
     _enable_dpi_awareness,
 )
-from scarlet_gambit.runner.input_driver import Win32InputDriver
+from scarlet_gambit.runner.input_driver import Win32InputDriver, find_game_window
 from scarlet_gambit.settings_store import SettingsStore
 from scarlet_gambit.updater import AppUpdater, RELEASES_PAGE_URL
 from scarlet_gambit.vision.coordinates import (
@@ -111,25 +112,8 @@ def detect_game_window() -> dict[str, Any]:
     try:
         import win32gui
 
-        found: list[tuple[int, int, str, int]] = []
-
-        def _cb(hwnd: int, _: Any) -> bool:
-            if not win32gui.IsWindowVisible(hwnd):
-                return True
-            if win32gui.GetClassName(hwnd) != "UnrealWindow":
-                return True
-            title = win32gui.GetWindowText(hwnd)
-            l, t, r, b = win32gui.GetWindowRect(hwnd)
-            area = max(0, (r - l) * (b - t))
-            pri = 0 if "silverpalace" in title.lower() else 1
-            found.append((pri, -area, title, int(hwnd)))
-            return True
-
-        win32gui.EnumWindows(_cb, None)
-        if not found:
-            return {"found": False, "title": "", "hwnd": None, "width": 0, "height": 0, "focused": False}
-        found.sort()
-        _, _, title, hwnd = found[0]
+        hwnd = find_game_window()
+        title = win32gui.GetWindowText(hwnd)
         cl, ct, cr, cb = win32gui.GetClientRect(hwnd)
         fg = int(win32gui.GetForegroundWindow())
         return {
@@ -221,7 +205,8 @@ class GuiController:
                 on_state_change=lambda _st: self._bump_safe(),
             )
 
-        self.card_db = CardDatabase.load(self.cards_path)
+        self._portable_cards = PortableCards(cards_path, app_root()) if is_frozen() and cards_path == DEFAULT_CARDS_PATH else None
+        self.card_db = self._load_cards()
         self.rules = load_rules()
 
         self._is_admin = is_process_admin()
@@ -456,12 +441,12 @@ class GuiController:
         while not self._shutdown_event.wait(0.07):
             try:
                 f9 = bool(user32.GetAsyncKeyState(VK_F9) & 0x8000)
-                f12 = bool(user32.GetAsyncKeyState(VK_F12) & 0x8000)
+                f12 = bool((user32.GetAsyncKeyState(VK_F12) | user32.GetAsyncKeyState(0x13)) & 0x8000)
                 if f9 and not prev_f9:
                     self.toggle_runner()
                 if f12 and not prev_f12:
                     if self.is_runner_active():
-                        self._append_log("danger", "hotkey", "检测到全局热键 F12，立即安全急停")
+                        self._append_log("danger", "hotkey", "检测到全局热键 F12 / Pause，立即安全急停")
                         self.stop_runner()
                 prev_f9 = f9
                 prev_f12 = f12
@@ -474,12 +459,15 @@ class GuiController:
 
     def is_runner_active(self) -> bool:
         with self._lock:
-            return self._runner_status in ("running", "standby", "stopping")
+            return self._runner_stop is not None
 
     def update_config(self, patch: dict[str, Any]) -> dict[str, Any]:
         valid_opponents = set(self.rules.get("opponents", {}).keys())
         valid_diffs = set(self.rules.get("difficulties", {}).keys())
         with self._lock:
+            if self._active_rcfg is not None:
+                # Driver, opponent and planner are constructed once per session.
+                patch = {k: v for k, v in patch.items() if k not in ("dry_run", "opponent_id", "mc_samples")}
             if "opponent_id" in patch and patch["opponent_id"] in valid_opponents:
                 opp_id = str(patch["opponent_id"])
                 self._config["opponent_id"] = opp_id
@@ -550,45 +538,37 @@ class GuiController:
 
     def start_runner(self) -> dict[str, Any]:
         with self._lock:
-            if self._runner_thread is not None and self._runner_thread.is_alive():
+            if self._runner_stop is not None:
                 return {"ok": True, "status": self._runner_status}
-            cfg_dict = dict(self._config)
+            if self._shutdown_event.is_set():
+                return {"ok": False, "error": "shutdown"}
+            stop_ev = threading.Event()
+            self._runner_stop = stop_ev
+            self._runner_status = "standby"
+            self._bump()
+        try:
+            return self._launch_runner(stop_ev)
+        finally:
+            with self._lock:
+                if self._runner_stop is stop_ev and self._runner_thread is None:
+                    self._runner_stop = None
+                    self._active_rcfg = None
+                    self._runner_status = "idle"
+                    self._bump()
 
+    def _launch_runner(self, stop_ev: threading.Event) -> dict[str, Any]:
         env = self.refresh_environment()
         gw = env["game_window"]
         if not gw["found"] and self._runner_factory is None:
             self._append_log("warning", "system", "未检测到《白银之城》游戏窗口，请先启动游戏后再开始")
             return {"ok": False, "error": "no_game_window", "message": "未检测到《白银之城》游戏窗口"}
 
-        if not cfg_dict["dry_run"] and not env["is_admin"] and self._runner_factory is None:
-            self._append_log(
-                "warning",
-                "uipi",
-                "当前为普通权限：若游戏以管理员权限运行，模拟点击可能被系统拦截；可点击顶部「以管理员重启」",
-            )
-
-        stop_ev = threading.Event()
-        rcfg = RunnerConfig(
-            locale=cfg_dict["locale"],
-            opponent_id=cfg_dict["opponent_id"],
-            difficulty=cfg_dict["difficulty"],
-            auto_shop=cfg_dict["auto_shop"],
-            auto_continue=cfg_dict["auto_continue"],
-            auto_progress=cfg_dict["auto_progress"],
-            enter_finale=cfg_dict["enter_finale"],
-            click_delay_ms=cfg_dict["click_delay_ms"],
-            verify_card_selection=cfg_dict["verify_card_selection"],
-            claim_rewards_mode=cfg_dict["claim_rewards_mode"],
-            claim_rewards_limit=cfg_dict["claim_rewards_limit"],
-            post_play_timeout_s=cfg_dict["post_play_timeout_s"],
-            mc_samples=cfg_dict["mc_samples"],
-            pending_dir=self.pending_dir,
-            save_unknown_cards=cfg_dict["save_unknown_cards"],
-            dry_run=cfg_dict["dry_run"],
-        )
-
         with self._lock:
-            self._runner_stop = stop_ev
+            if stop_ev.is_set():
+                return {"ok": False, "error": "cancelled"}
+            # Snapshot and register under one lock so settings changed during
+            # window detection are honored and subsequent updates reach rcfg.
+            rcfg = RunnerConfig(**self._config, pending_dir=self.pending_dir)
             self._active_rcfg = rcfg
             self._runner_error = ""
             self._runner_started_at = time.time()
@@ -600,6 +580,13 @@ class GuiController:
             )
             self._runner_status = "running" if gw.get("focused") else "standby"
             self._bump()
+
+        if not rcfg.dry_run and not env["is_admin"] and self._runner_factory is None:
+            self._append_log(
+                "warning",
+                "uipi",
+                "当前为普通权限：若游戏以管理员权限运行，模拟点击可能被系统拦截；可点击顶部「以管理员重启」",
+            )
 
         mode_label = "只读演练 (Dry-Run)" if rcfg.dry_run else "自动实战"
         avail_stages = self.rules.get("opponents", {}).get(rcfg.opponent_id, {}).get("available_difficulties") or ["I", "VIII"]
@@ -619,8 +606,8 @@ class GuiController:
                     assistant = self._runner_factory(rcfg, hwnd, self._runner_logger, self._on_telemetry, stop_ev)
                 else:
                     _enable_dpi_awareness()
-                    source = LiveWindowFrameSource(hwnd)
-                    driver = Win32InputDriver(hwnd, dry_run=rcfg.dry_run)
+                    driver = Win32InputDriver(hwnd, dry_run=rcfg.dry_run, stop_event=stop_ev)
+                    source = LiveWindowFrameSource(hwnd, stop_event=stop_ev)
                     assistant = ScarletGambitAssistant(
                         rcfg,
                         source,
@@ -652,8 +639,14 @@ class GuiController:
 
         th = threading.Thread(target=_worker, name="sg-runner", daemon=True)
         with self._lock:
+            if stop_ev.is_set():
+                return {"ok": False, "error": "cancelled"}
             self._runner_thread = th
-        th.start()
+            try:
+                th.start()
+            except Exception:
+                self._runner_thread = None
+                raise
         return {"ok": True, "status": self._runner_status}
 
     def stop_runner(self) -> dict[str, Any]:
@@ -834,6 +827,9 @@ class GuiController:
             "items": pending,
         }
 
+    def _load_cards(self) -> CardDatabase:
+        return self._portable_cards.load() if self._portable_cards else CardDatabase.load(self.cards_path)
+
     def ingest_pending_card(self, payload: dict[str, Any]) -> dict[str, Any]:
         cid = str(payload.get("id") or "").strip()
         if not cid:
@@ -862,15 +858,15 @@ class GuiController:
         queue_id = str(payload.get("queue_id") or "").strip()
 
         with self._lock:
-            db = CardDatabase.load(self.cards_path)
+            db = self._load_cards()
             existing = db.get(cid)
             if existing is not None:
                 merged_aliases_zh = list(dict.fromkeys([*(existing.ocr_aliases.get("zh") or []), *aliases_zh]))
                 merged_aliases_en = list(dict.fromkeys([*(existing.ocr_aliases.get("en") or []), *aliases_en]))
                 card = CardDef(
                     id=cid,
-                    category=category or existing.category,
-                    rarity=rarity or existing.rarity,
+                    category=category if payload.get("category") else existing.category,
+                    rarity=rarity if payload.get("rarity") else existing.rarity,
                     base_price=base_price if base_price is not None else existing.base_price,
                     name={
                         "en": name_en or existing.name.get("en", ""),
@@ -904,7 +900,11 @@ class GuiController:
                     notes=f"Ingested via GUI from {queue_id}" if queue_id else "Added via GUI",
                 )
             action = db.upsert(card)
-            db.save(self.cards_path)
+            if self._portable_cards:
+                self._portable_cards.save_card(card)
+                db = self._load_cards()
+            else:
+                db.save(self.cards_path)
             self.card_db = db
 
             if queue_id:

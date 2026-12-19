@@ -954,8 +954,9 @@ class TestRunnerVisionDataSeam(unittest.TestCase):
             logger=lambda _: None,
         )
         self.assertEqual(bot_cnt.step_once(), "clear_rewards_claim")
-        self.assertEqual(bot_cnt._rewards_claimed_runs, 1)
+        self.assertEqual(bot_cnt._rewards_claimed_runs, 0)
         self.assertEqual(bot_cnt.step_once(), "stopped_rewards_done")
+        self.assertEqual(bot_cnt._rewards_claimed_runs, 1)
         self.assertEqual([a.reason for a in sink_cnt.actions if a.kind == "click"], ["clear_rewards_claim", "first_clear_exit"])
 
         # 4. Mode 'drain': partial stamina (15 < 30) clicks [-] until batch fits (3/6 = 15), claims, then stops at <5
@@ -1304,7 +1305,7 @@ class TestRunnerVisionDataSeam(unittest.TestCase):
         bot_c3._claimed_this_settlement = True
         bot_c3._rewards_claimed_runs = 1
         self.assertEqual(bot_c3.step_once(), "stamina_popup_cancel")
-        self.assertEqual(bot_c3._rewards_claimed_runs, 0)  # Rolled back!
+        self.assertEqual(bot_c3._rewards_claimed_runs, 1)  # Keep prior confirmed claims.
         self.assertEqual(bot_c3.step_once(), "stamina_popup_cancel")
         self.assertEqual(bot_c3.step_once(), "stamina_popup_cancel")
         self.assertEqual(bot_c3.step_once(), "stopped_stamina_empty")  # Retry cap stops cleanly!
@@ -1334,7 +1335,12 @@ class TestRunnerVisionDataSeam(unittest.TestCase):
         bot_c7.current_round = 11
         bot_c7.informants = [OwnedInformant("inf_bandit"), OwnedInformant("inf_radiation")]
         bot_c7.hand_levels["one_pair"] = 5
+        bot_c7.tracker.draw(30)
+        bot_c7._round_score_max = 4530
         bot_c7.step_once()
+        self.assertEqual(bot_c7.current_round, 11)
+        self.assertEqual(len(bot_c7.tracker.remaining), 22)
+        self.assertEqual(bot_c7._round_score_max, 4530)
         self.assertEqual(len(bot_c7.informants), 2)
         self.assertEqual(bot_c7.hand_levels["one_pair"], 5)
 
@@ -1762,9 +1768,10 @@ class TestRunnerVisionDataSeam(unittest.TestCase):
         )
         self.assertEqual(bot.step_once(), "in_game_play")
         self.assertEqual(bot.step_once(), "failure_rewards_claim")
-        self.assertEqual(telemetry_log[-1]["rewards_claimed"], 1)
+        self.assertEqual(telemetry_log[-1]["rewards_claimed"], 0)
         clicks_before = len(sink.physical_clicks)
         self.assertEqual(bot.step_once(), "stopped_rewards_done")
+        self.assertEqual(telemetry_log[-1]["rewards_claimed"], 1)
         # Zero clicks on post-claim defeat screen (must NOT click Exit to 01 Red Rose!)
         self.assertEqual(len(sink.physical_clicks), clicks_before)
 
@@ -2215,7 +2222,7 @@ class TestRunnerVisionDataSeam(unittest.TestCase):
         )
         self.assertEqual(bot.step_once(), "in_game_play")
         self.assertEqual(bot.step_once(), "failure_rewards_claim")
-        self.assertEqual(telem[-1]["rewards_claimed"], 1)
+        self.assertEqual(telem[-1]["rewards_claimed"], 0)
         self.assertEqual(bot.step_once(), "failure_retry")
         self.assertEqual(bot.step_once(), "in_game_play")
         # Limit 1/1 already reached -> MUST refuse Claim and click middle Rechallenge (x < 1130)!
@@ -2305,7 +2312,7 @@ class TestRunnerVisionDataSeam(unittest.TestCase):
             logger=lambda _: None,
         )
         self.assertEqual(bot.step_once(), "failure_rewards_claim")
-        self.assertEqual(telem[-1]["rewards_claimed"], 1)
+        self.assertEqual(telem[-1]["rewards_claimed"], 0)
         self.assertEqual(bot.step_once(), "stamina_popup_cancel")
         # Subsequent defeat 3-button sees stamina exhausted, rolls back count to 0, and stops without clicking Claim!
         self.assertEqual(bot.step_once(), "stopped_stamina_empty")

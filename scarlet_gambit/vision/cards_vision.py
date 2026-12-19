@@ -43,6 +43,34 @@ class CardVisionResult:
     rank_distance: float
     rank_margin: float
     suit_votes: int
+    insignia: str | None = None
+
+
+_INSIGNIA_NAMES = {
+    "劫夺": "seize", "重啸": "bellow", "形变": "morph", "混沌": "chaos",
+    "挟持": "bind", "蛰伏": "lurk", "献身": "sacrifice", "契机": "opportunity",
+    "恐惧": "fear", "狡猾": "cunning", "愉悦": "delight",
+}
+
+
+def read_insignia_labels(lines: list[dict[str, Any]], cards: list[CardVisionResult]) -> dict[int, str]:
+    """Only accept explicit OCR labels contained in one card. Never infer a random roll."""
+    marks: dict[int, set[str]] = {}
+    for line in lines:
+        label = "".join(line.get("text", "").lower().split()).removesuffix("印记").removesuffix("insignia")
+        name = _INSIGNIA_NAMES.get(label, label)
+        words = line.get("words") or []
+        if name not in _INSIGNIA_NAMES.values() or not words:
+            continue
+        left = min(w["x"] for w in words)
+        right = max(w["x"] + w["w"] for w in words)
+        top = min(w["y"] for w in words)
+        bottom = max(w["y"] + w["h"] for w in words)
+        for c in cards:
+            if (c.center_x - 54 <= left < right <= c.center_x + 54
+                    and c.center_y - 86 <= top < bottom <= c.center_y + 86):
+                marks.setdefault(c.slot, set()).add(name)
+    return {slot: next(iter(names)) for slot, names in marks.items() if len(names) == 1}
 
 
 def load_rgb_image(path: str | Path) -> np.ndarray:

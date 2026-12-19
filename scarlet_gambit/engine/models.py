@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 
@@ -170,6 +170,8 @@ class ScoreBreakdown:
     scaling_mult_gained: float = 0.0
     clues_gained: float = 0.0
     hand_upgrade_triggered: str | None = None
+    discards_gained: int = 0
+    random_insignia_indices: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -191,6 +193,11 @@ class ShopOffer:
     fated: bool = False
     raw_name: str = ""
     sold_out: bool = False
+
+
+def automated_offers(offers: list[ShopOffer]) -> list[ShopOffer]:
+    """Keep slot indices intact but exclude seals requiring manual activation."""
+    return [replace(o, sold_out=True) if o.category == "seal" else o for o in offers]
 
 
 @dataclass

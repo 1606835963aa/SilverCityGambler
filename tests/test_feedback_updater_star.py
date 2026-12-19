@@ -1553,8 +1553,8 @@ class TestGuiNewEndpointsAndSecurity(unittest.TestCase):
                 f"{self.base_url}/api/feedback/open-folder", method="POST", payload={}, headers=self.auth_headers
             )
             self.assertEqual(code_of, 200)
-            self.assertTrue(res_of["ok"])
-            self.assertTrue(mock_startfile.called)
+            self.assertEqual(res_of["ok"], sys.platform == "win32")
+            self.assertEqual(mock_startfile.called, sys.platform == "win32")
 
         code_iu, iu = _http_json(
             f"{self.base_url}/api/feedback/issue-url",
