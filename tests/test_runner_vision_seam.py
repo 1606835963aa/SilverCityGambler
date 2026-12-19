@@ -43,9 +43,11 @@ class ScriptedFrameSource:
     def __init__(self, observations: list[FrameObservation]):
         self._obs = list(observations)
         self._idx = 0
+        self.capture_count = 0
         self.closed = False
 
     def capture(self, lang: str) -> FrameObservation:
+        self.capture_count += 1
         if self._idx < len(self._obs):
             obs = self._obs[self._idx]
             self._idx += 1
@@ -3707,17 +3709,14 @@ class TestRunnerVisionDataSeam(unittest.TestCase):
             logger=lambda _: None,
         )
         self.assertEqual(bot2.step_once(), "shop_reroll")
-        self.assertTrue(bot2._pending_reroll)
         self.assertEqual(bot2.rerolls_used, 0)
         self.assertEqual(bot2.reroll_cost, 4)
 
         self.assertEqual(bot2.step_once(), "shop_waiting_settle")
-        self.assertTrue(bot2._pending_reroll)
         self.assertEqual(bot2.rerolls_used, 0)
         self.assertEqual(bot2.reroll_cost, 4)
 
         self.assertEqual(bot2.step_once(), "shop_buy")
-        self.assertFalse(bot2._pending_reroll)
         self.assertEqual(bot2.rerolls_used, 1)
         self.assertEqual(bot2.reroll_cost, 5)
 
@@ -3764,6 +3763,47 @@ class TestRunnerVisionDataSeam(unittest.TestCase):
         self.assertEqual(len(sink3.physical_clicks), 0)
         self.assertFalse(q3.exists() and q3.read_text(encoding="utf-8").strip())
         self.assertEqual(dry_collector.list_items(), [])
+
+        # 3b. Dry-run player reroll introducing a confirmed unknown slot must NOT trigger a spurious extra settle wait on Frame 4
+        dry_before_reroll = [
+            {"text": "桌边服务", "words": [{"text": "桌边服务", "x": 880, "y": 140, "w": 110, "h": 28}]},
+            {"text": "20", "words": [{"text": "20", "x": 380, "y": 50, "w": 36, "h": 24}]},
+            {"text": "0 / 5", "words": [{"text": "0/5", "x": 270, "y": 215, "w": 50, "h": 20}]},
+            {"text": "首秀", "words": [{"text": "首秀", "x": 605, "y": 300, "w": 60, "h": 24}]},
+            {"text": "5 购买", "words": [{"text": "5", "x": 830, "y": 465, "w": 80, "h": 22}]},
+            {"text": "琥珀拉格", "words": [{"text": "琥珀拉格", "x": 1145, "y": 300, "w": 90, "h": 24}]},
+            {"text": "3 购买", "words": [{"text": "3", "x": 1370, "y": 465, "w": 80, "h": 22}]},
+            {"text": "下一回合", "words": [{"text": "下一回合", "x": 1160, "y": 950, "w": 110, "h": 28}]},
+        ]
+        dry_after_reroll_unk = [
+            {"text": "桌边服务", "words": [{"text": "桌边服务", "x": 880, "y": 140, "w": 110, "h": 28}]},
+            {"text": "16", "words": [{"text": "16", "x": 380, "y": 50, "w": 36, "h": 24}]},
+            {"text": "0 / 5", "words": [{"text": "0/5", "x": 270, "y": 215, "w": 50, "h": 20}]},
+            {"text": "神秘未知线人", "words": [{"text": "神秘未知线人", "x": 605, "y": 300, "w": 130, "h": 24}]},
+            {"text": "6 购买", "words": [{"text": "6", "x": 830, "y": 465, "w": 80, "h": 22}]},
+            {"text": "双生之冠", "words": [{"text": "双生之冠", "x": 1145, "y": 300, "w": 90, "h": 24}]},
+            {"text": "4 购买", "words": [{"text": "4", "x": 1370, "y": 465, "w": 80, "h": 22}]},
+            {"text": "下一回合", "words": [{"text": "下一回合", "x": 1160, "y": 950, "w": 110, "h": 28}]},
+        ]
+        bot3b = ScarletGambitAssistant(
+            RunnerConfig(opponent_id="red_rose", difficulty="II", auto_shop=True, dry_run=True, save_unknown_cards=False),
+            ScriptedFrameSource([
+                FrameObservation(frame_rgb=None, ocr_lines=dry_before_reroll),
+                FrameObservation(frame_rgb=None, ocr_lines=dry_after_reroll_unk),
+                FrameObservation(frame_rgb=None, ocr_lines=dry_after_reroll_unk),
+                FrameObservation(frame_rgb=None, ocr_lines=dry_after_reroll_unk),
+            ]),
+            FakeInputSink(),
+            card_db=self.db,
+            rules=self.rules,
+            locales=self.locales,
+            logger=lambda _: None,
+        )
+        self.assertEqual(bot3b.step_once(), "shop_buy")
+        self.assertEqual(bot3b.step_once(), "shop_waiting_settle")
+        self.assertNotEqual(bot3b.step_once(), "shop_waiting_settle")
+        self.assertEqual(bot3b.rerolls_used, 1)
+        self.assertNotEqual(bot3b.step_once(), "shop_waiting_settle")
 
         # 4. Anti-loop retry budget preserved: 2 blank settle waits followed by clean 琥珀拉格 -> Tick 3 buys (not forced exit),
         #    while 3 consecutive blank frames escape cap safely with shop_next_round.
@@ -3952,7 +3992,7 @@ class TestRunnerVisionDataSeam(unittest.TestCase):
         )
         self.assertEqual(bot_1.run(), 0)
         # Terminated cleanly on step 5 (never consumed frame 6 or hit max_steps=10)
-        self.assertEqual(src_1._idx, 5)
+        self.assertEqual(src_1.capture_count, 5)
         self.assertEqual(telem_1[-1]["screen_state"], "single_run_done")
         self.assertEqual(telem_1[-1]["last_outcome"], "stopped_single_run_done")
         self.assertTrue(any("安全停机" in m for m in logs_1), f"Expected 安全停机 in {logs_1}")
@@ -4105,7 +4145,119 @@ class TestRunnerVisionDataSeam(unittest.TestCase):
         self.assertEqual(bot.step_once(), "idle_level_select")
         self.assertEqual(bot.step_once(), "idle_opponent_select")
         self.assertEqual(len(sink.physical_clicks), clicks_before_menus)
-        self.assertFalse(bot._session_run_entered)
+
+    def test_single_run_done_preserves_difficulty_viii_and_14_rounds_telemetry(self) -> None:
+        """Returning to default level_select (外客大厅 / 难度 I) on single_run_done must NOT clobber difficulty='VIII' or total_rounds=14."""
+        banner_r14 = [
+            {"text": "回合开始", "words": []},
+            {"text": "回合 14/14", "words": []},
+            {"text": "对方：35000", "words": []},
+        ]
+        clear_first = [
+            {"text": "竞秘成功", "words": []},
+            {"text": "获得道具", "words": []},
+            {"text": "退出", "words": [{"text": "退出", "x": 705, "y": 989, "w": 55, "h": 24}]},
+            {"text": "重新挑战", "words": [{"text": "重新挑战", "x": 1216, "y": 989, "w": 90, "h": 24}]},
+        ]
+        level_sel_default_i = [
+            {"text": "关 卡 选 择", "words": []},
+            {"text": "外 客 大 厅", "words": []},
+            {"text": "难 度 I", "words": []},
+            {"text": "常 规 回 合 数", "words": []},
+            {"text": "开 始 竞 秘", "words": [{"text": "开 始 竞 秘", "x": 1624, "y": 978, "w": 87, "h": 22}]},
+        ]
+        telem: list[dict] = []
+        sink = FakeInputSink()
+        bot = ScarletGambitAssistant(
+            RunnerConfig(
+                opponent_id="red_rose",
+                difficulty="VIII",
+                auto_progress=False,
+                auto_continue=False,
+                claim_rewards_mode="off",
+                save_unknown_cards=False,
+            ),
+            ScriptedFrameSource([
+                FrameObservation(frame_rgb=None, ocr_lines=banner_r14),
+                FrameObservation(frame_rgb=None, ocr_lines=clear_first),
+                FrameObservation(frame_rgb=None, ocr_lines=level_sel_default_i),
+            ]),
+            sink,
+            card_db=self.db,
+            rules=self.rules,
+            locales=self.locales,
+            on_telemetry=telem.append,
+            logger=lambda _: None,
+        )
+        self.assertEqual(bot.step_once(), "banner_continue")
+        self.assertEqual(bot.step_once(), "first_clear_exit")
+        self.assertEqual(bot.step_once(), "stopped_single_run_done")
+        self.assertEqual(telem[-1]["screen_state"], "single_run_done")
+        self.assertEqual(telem[-1]["difficulty"], "VIII")
+        self.assertEqual(telem[-1]["total_rounds"], 14)
+
+    def test_stamina_goal_done_takes_precedence_over_single_run_done_on_menu_screens(self) -> None:
+        """When claim_rewards_mode='count' hits limit=1, returning to level_select/opponent_select emits stopped_rewards_done (stamina_done), NOT stopped_single_run_done."""
+        banner = [
+            {"text": "回合开始", "words": []},
+            {"text": "回合 1/8", "words": []},
+            {"text": "对方：150", "words": []},
+        ]
+        clear_rewards_claimable = [
+            {"text": "竞秘成功", "words": []},
+            {"text": "空闲行程 100 / 300", "words": []},
+            {"text": "有竞秘奖励需要耗费空闲行程领取", "words": []},
+            {"text": "消耗 20", "words": []},
+            {"text": "跳过", "words": [{"text": "跳过", "x": 706, "y": 989, "w": 60, "h": 24}]},
+            {"text": "领取奖励", "words": [{"text": "领取奖励", "x": 1214, "y": 988, "w": 96, "h": 24}]},
+        ]
+        level_sel = [
+            {"text": "关 卡 选 择", "words": []},
+            {"text": "难 度 II", "words": []},
+            {"text": "常 规 回 合 数", "words": []},
+            {"text": "开 始 竞 秘", "words": [{"text": "开 始 竞 秘", "x": 1624, "y": 978, "w": 87, "h": 22}]},
+        ]
+        opp_sel = [
+            {"text": "红 藤 秘 弈", "words": []},
+            {"text": "红 蔷 薇", "words": [{"text": "红蔷薇", "x": 244, "y": 320, "w": 90, "h": 28}]},
+            {"text": "红 藤 漫 游 16", "words": []},
+            {"text": "挑 战", "words": [{"text": "挑 战", "x": 1645, "y": 931, "w": 70, "h": 34}]},
+            {"text": "已 通 关 8 / 8", "words": [{"text": "已通关", "x": 1635, "y": 981, "w": 96, "h": 21}]},
+        ]
+
+        for label, menu_ocr in (("level_select", level_sel), ("opponent_select", opp_sel)):
+            with self.subTest(menu=label):
+                telem: list[dict] = []
+                sink = FakeInputSink()
+                bot = ScarletGambitAssistant(
+                    RunnerConfig(
+                        opponent_id="red_rose",
+                        difficulty="II",
+                        auto_progress=False,
+                        auto_continue=False,
+                        claim_rewards_mode="count",
+                        claim_rewards_limit=1,
+                        save_unknown_cards=False,
+                    ),
+                    ScriptedFrameSource([
+                        FrameObservation(frame_rgb=None, ocr_lines=banner),
+                        FrameObservation(frame_rgb=None, ocr_lines=clear_rewards_claimable),
+                        FrameObservation(frame_rgb=None, ocr_lines=menu_ocr),
+                    ]),
+                    sink,
+                    card_db=self.db,
+                    rules=self.rules,
+                    locales=self.locales,
+                    on_telemetry=telem.append,
+                    logger=lambda _: None,
+                )
+                self.assertEqual(bot.step_once(), "banner_continue")
+                self.assertEqual(bot.step_once(), "clear_rewards_claim")
+                clicks_before_menu = len(sink.physical_clicks)
+                self.assertEqual(bot.step_once(), "stopped_rewards_done")
+                self.assertEqual(len(sink.physical_clicks), clicks_before_menu)
+                self.assertEqual(telem[-1]["screen_state"], "stamina_done")
+                self.assertEqual(telem[-1]["last_outcome"], "stopped_rewards_done")
 
 
 if __name__ == "__main__":

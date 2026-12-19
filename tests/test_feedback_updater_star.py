@@ -874,6 +874,7 @@ class TestAppUpdater(unittest.TestCase):
         self.assertRegex(step2_block, r"for\s*\(\s*\$\w+\s*=\s*1;\s*\$\w+\s*-le\s*3;")
         self.assertIn("try {", step2_block)
         self.assertIn("catch {", step2_block)
+        self.assertIn("Start-Process -FilePath $ExePath -WorkingDirectory $TargetDir", step2_block)
         self.assertIn("exit 1", step2_block)
 
         # Parse generated script with real Windows PowerShell 5.1 AST parser (0 syntax errors)

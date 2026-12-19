@@ -839,7 +839,7 @@ class TestEngineSeam(unittest.TestCase):
                     return [self.get("inf_double_dealer")]
                 return super().by_category(category)
 
-        def _run_case(*, target_r2: int, force_two_plays_r2: bool) -> tuple[RunResult, int, float]:
+        def _run_case(*, target_r2: int) -> tuple[RunResult, int, float]:
             rules_mod = copy.deepcopy(self.rules)
             rules_mod["opponents"]["red_rose"]["informant_slots"] = 1
             rules_mod["opponents"]["red_rose"]["no_interest_bonus"] = True
@@ -863,8 +863,6 @@ class TestEngineSeam(unittest.TestCase):
                             dd_refs.append(inf)
                 # Always play lowest-rank single card so High Card scores deterministically (~12-21)
                 low_idx = min(range(len(st.hand)), key=lambda i: st.hand[i].chip_value)
-                if st.round_num == 2 and force_two_plays_r2 and st.plays_left == 4:
-                    return PlayDecision(action="play", indices=[low_idx], hand_type="high_card", expected_score=12.0, reason="controlled_r2_play1")
                 return PlayDecision(action="play", indices=[low_idx], hand_type="high_card", expected_score=12.0, reason="controlled_play")
 
             sim.play_planner.choose_action = _controlled_play
@@ -877,13 +875,13 @@ class TestEngineSeam(unittest.TestCase):
 
         # 1-play win on Round 2 (plays_used == 1, plays_left == 3):
         # scaled_mul_mult becomes 1.1; victory economy = +4 base + 3 remaining plays = +7 (NO +3 Double Dealer bonus)
-        res_1p, r2_clues_1p, mult_1p = _run_case(target_r2=1, force_two_plays_r2=False)
+        res_1p, r2_clues_1p, mult_1p = _run_case(target_r2=1)
         self.assertAlmostEqual(mult_1p, 1.1, places=5)
         self.assertEqual(res_1p.final_clues - r2_clues_1p, 7)
 
         # 2-play win on Round 2 (threshold=20 requires 2 low single-card plays, plays_used == 2, plays_left == 2):
         # scaled_mul_mult stays 1.0; victory economy = +4 base + 2 remaining plays + 3 Double Dealer = +9!
-        res_2p, r2_clues_2p, mult_2p = _run_case(target_r2=20, force_two_plays_r2=True)
+        res_2p, r2_clues_2p, mult_2p = _run_case(target_r2=20)
         self.assertEqual(r2_clues_2p, r2_clues_1p)
         self.assertAlmostEqual(mult_2p, 1.0, places=5)
         self.assertEqual(res_2p.final_clues - r2_clues_2p, 9)

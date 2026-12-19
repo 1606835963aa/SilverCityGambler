@@ -103,7 +103,6 @@ from .state_machine import (
 )
 
 REPO_ROOT = app_root()
-SHOP_SETTLE_CONFIRM_FRAMES = 2
 SHOP_MAX_SETTLE_WAITS = 2
 
 
@@ -410,7 +409,6 @@ class ScarletGambitAssistant:
                 state == "round_banner"
                 or opp_changed
                 or self.cfg.dry_run
-                or (not self._want_multi_run() and self._session_run_entered)
             )
             if det_stage is not None and should_sync_diff:
                 self._set_active_difficulty(det_stage)
@@ -840,7 +838,6 @@ class ScarletGambitAssistant:
                 if self.cfg.dry_run:
                     self.rerolls_used += 1
                     self.reroll_cost += int(self.rules["economy"]["reroll_increment"])
-                    self._reset_shop_settle_state(leaving_shop=False)
                 self._recorded_shop_buys.clear()
                 self._pending_buy_offer = None
                 self._pending_buy_clues_before = None

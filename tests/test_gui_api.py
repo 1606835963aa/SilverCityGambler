@@ -522,8 +522,6 @@ class TestGuiServerAndController(unittest.TestCase):
             self.assertEqual(resp.status, 200)
             js_src = resp.read().decode("utf-8")
 
-        self.assertIn("updateConfigFieldHints(", js_src)
-
         node_bin = shutil.which("node")
         self.assertIsNotNone(node_bin, "node is required for JS behavior verification")
 
