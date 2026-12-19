@@ -1543,6 +1543,166 @@ class TestEngineSeam(unittest.TestCase):
         self.assertEqual(infs_6["inf_bandit"].scaled_chips, 20.0)
         self.assertFalse(any(c.insignia == "sacrifice" for c in trackers_6[0].full_deck))
 
+    def test_canvassing_and_acquaintances_exact_worked_scores_scaling_morph_and_tier_order(self) -> None:
+        """Canvassing (笼络) scales +50 chips on Straight + >=3 same-suit (respecting chaos/morph); Acquaintances (同谋) +3/inf; tier order 0 < 1 < 3."""
+        c_canv = self.db.get("inf_canvassing")
+        self.assertIsNotNone(c_canv)
+        assert c_canv is not None
+        self.assertEqual(c_canv.name["zh"], "笼络")
+        self.assertEqual(c_canv.base_price, 5)
+        self.assertTrue(c_canv.confirmed["zh"])
+        self.assertFalse(c_canv.confirmed["en"])
+
+        c_acq = self.db.get("inf_acquaintances")
+        self.assertIsNotNone(c_acq)
+        assert c_acq is not None
+        self.assertEqual(c_acq.name["zh"], "同谋")
+        self.assertEqual(c_acq.base_price, 4)
+        self.assertTrue(c_acq.confirmed["zh"])
+        self.assertTrue(c_acq.confirmed["en"])
+
+        canv = OwnedInformant("inf_canvassing")
+
+        # 1. Non-triggering High Card A-moon: base 10 + A(11) + canv base(50) = 71 chips, mult 1 -> 71
+        high_card = [PlayingCard("A", "moon")]
+        br_hc = self.scoring.score_play(high_card, informants=[canv], mutate_informants=True)
+        self.assertEqual(br_hc.hand_type, "high_card")
+        self.assertEqual(br_hc.chips, 71.0)
+        self.assertEqual(br_hc.mult, 1.0)
+        self.assertEqual(br_hc.total_score, 71)
+        self.assertEqual(br_hc.scaling_chips_gained, 0.0)
+        self.assertEqual(canv.scaled_chips, 0.0)
+
+        # 2. Triggering Straight with 3 moon cards: 9M 8M 7M 6R 5F
+        #    Base 40 + (9+8+7+6+5=35) + 50 base + 50 newly scaled = 175 chips, mult 4 -> 700
+        trigger_straight = [
+            PlayingCard("9", "moon"),
+            PlayingCard("8", "moon"),
+            PlayingCard("7", "moon"),
+            PlayingCard("6", "rose"),
+            PlayingCard("5", "feather"),
+        ]
+        br_nomut = self.scoring.score_play(trigger_straight, informants=[canv], mutate_informants=False)
+        self.assertEqual(br_nomut.hand_type, "straight")
+        self.assertEqual(br_nomut.chips, 175.0)
+        self.assertEqual(br_nomut.mult, 4.0)
+        self.assertEqual(br_nomut.total_score, 700)
+        self.assertEqual(br_nomut.scaling_chips_gained, 50.0)
+        self.assertEqual(canv.scaled_chips, 0.0)
+
+        br_mut = self.scoring.score_play(trigger_straight, informants=[canv], mutate_informants=True)
+        self.assertEqual(br_mut.total_score, 700)
+        self.assertEqual(canv.scaled_chips, 50.0)
+
+        # Next non-triggering hand applies 50 base + 50 persisted scaled = +100 chips -> (10 + 11 + 100) * 1 = 121
+        br_after = self.scoring.score_play(high_card, informants=[canv], mutate_informants=True)
+        self.assertEqual(br_after.chips, 121.0)
+        self.assertEqual(br_after.total_score, 121)
+        self.assertEqual(br_after.scaling_chips_gained, 0.0)
+        self.assertEqual(canv.scaled_chips, 50.0)
+
+        # 3. Negative cases (fresh canvassing)
+        # 3a. Straight with max 2 same-suit (9M 8M 7R 6R 5F) -> does NOT scale
+        canv_neg = OwnedInformant("inf_canvassing")
+        st_two_suit = [
+            PlayingCard("9", "moon"),
+            PlayingCard("8", "moon"),
+            PlayingCard("7", "rose"),
+            PlayingCard("6", "rose"),
+            PlayingCard("5", "feather"),
+        ]
+        br_2suit = self.scoring.score_play(st_two_suit, informants=[canv_neg], mutate_informants=True)
+        self.assertIn("straight", br_2suit.contained_hands)
+        self.assertEqual(br_2suit.scaling_chips_gained, 0.0)
+        self.assertEqual(br_2suit.chips, 125.0)
+        self.assertEqual(br_2suit.total_score, 500)
+        self.assertEqual(canv_neg.scaled_chips, 0.0)
+
+        # 3b. High Card / Flush with 3+ same-suit but NO Straight -> does NOT scale
+        hc_3moon = [
+            PlayingCard("A", "moon"),
+            PlayingCard("K", "moon"),
+            PlayingCard("9", "moon"),
+            PlayingCard("4", "rose"),
+            PlayingCard("2", "feather"),
+        ]
+        br_hc3 = self.scoring.score_play(hc_3moon, informants=[canv_neg], mutate_informants=True)
+        self.assertNotIn("straight", br_hc3.contained_hands)
+        self.assertEqual(br_hc3.scaling_chips_gained, 0.0)
+        self.assertEqual(canv_neg.scaled_chips, 0.0)
+
+        flush_no_st = [
+            PlayingCard("A", "moon"),
+            PlayingCard("K", "moon"),
+            PlayingCard("9", "moon"),
+            PlayingCard("4", "moon"),
+            PlayingCard("2", "moon"),
+        ]
+        br_fl = self.scoring.score_play(flush_no_st, informants=[canv_neg], mutate_informants=True)
+        self.assertEqual(br_fl.hand_type, "flush")
+        self.assertNotIn("straight", br_fl.contained_hands)
+        self.assertEqual(br_fl.scaling_chips_gained, 0.0)
+
+        # 3c. Straight with 2 moon + 1 chaos (using Clemency so 4-card straight still triggers) -> chaos has NO suit!
+        st_chaos = [
+            PlayingCard("9", "moon"),
+            PlayingCard("8", "moon"),
+            PlayingCard("7", "rose"),
+            PlayingCard("6", "feather"),
+            PlayingCard("5", "moon", insignia="chaos"),
+        ]
+        br_chaos = self.scoring.score_play(
+            st_chaos,
+            informants=[OwnedInformant("inf_clemency"), canv_neg],
+            mutate_informants=True,
+        )
+        self.assertIn("straight", br_chaos.contained_hands)
+        self.assertEqual(br_chaos.scaling_chips_gained, 0.0)
+        self.assertEqual(canv_neg.scaled_chips, 0.0)
+
+        # 3d. Morph wild counts as any suit (without double-counting itself!)
+        st_morph_1plus1 = [
+            PlayingCard("9", "moon"),
+            PlayingCard("8", "rose"),
+            PlayingCard("7", "moon", insignia="morph"),
+            PlayingCard("6", "feather"),
+            PlayingCard("5", "snowflake"),
+        ]
+        br_m_no = self.scoring.score_play(st_morph_1plus1, informants=[canv_neg], mutate_informants=True)
+        self.assertIn("straight", br_m_no.contained_hands)
+        self.assertEqual(br_m_no.scaling_chips_gained, 0.0)
+        self.assertEqual(canv_neg.scaled_chips, 0.0)
+
+        st_morph_2plus1 = [
+            PlayingCard("9", "moon"),
+            PlayingCard("8", "moon"),
+            PlayingCard("7", "rose", insignia="morph"),
+            PlayingCard("6", "rose"),
+            PlayingCard("5", "feather"),
+        ]
+        br_m_yes = self.scoring.score_play(st_morph_2plus1, informants=[canv_neg], mutate_informants=True)
+        self.assertIn("straight", br_m_yes.contained_hands)
+        self.assertEqual(br_m_yes.scaling_chips_gained, 50.0)
+        self.assertEqual(br_m_yes.total_score, 700)
+        self.assertEqual(canv_neg.scaled_chips, 50.0)
+
+        # 4. Acquaintances (同谋): with 2 owned informants, adds +6 mult (3 * 2)
+        infs_pair = [OwnedInformant("inf_canvassing"), OwnedInformant("inf_acquaintances")]
+        br_acq = self.scoring.score_play(high_card, informants=infs_pair)
+        # chips = 10 + 11 + 50 = 71; mult = 1 + 3*2 = 7 -> 497
+        self.assertEqual(br_acq.chips, 71.0)
+        self.assertEqual(br_acq.mult, 7.0)
+        self.assertEqual(br_acq.total_score, 497)
+
+        # 5. optimal_informant_order: Tier 0 (Canvassing) < Tier 1 (Acquaintances) < Tier 3 (Last Stand xMult)
+        unordered = [
+            OwnedInformant("inf_last_stand"),
+            OwnedInformant("inf_acquaintances"),
+            OwnedInformant("inf_canvassing"),
+        ]
+        order = self.scoring.optimal_informant_order(unordered)
+        self.assertEqual([unordered[i].card_id for i in order], ["inf_canvassing", "inf_acquaintances", "inf_last_stand"])
+
 
 if __name__ == "__main__":
     unittest.main()

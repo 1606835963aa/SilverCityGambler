@@ -5634,6 +5634,73 @@ class TestRunnerVisionDataSeam(unittest.TestCase):
         self.assertEqual(telem_noisy[-1]["last_decision"]["action"], "shop_next_round")
         self.assertIn("proceed", telem_noisy[-1]["last_decision"]["reason"])
 
+    def test_shop_ocr_and_icon_bank_recognize_acquaintances_and_canvassing(self) -> None:
+        """Real ZH shop OCR ('同 谋', '笼 络') and CardIconBank recover inf_acquaintances & inf_canvassing even with dropped titles."""
+        import cv2
+        import numpy as np
+        from scarlet_gambit.vision.coordinates import SHOP_PORTRAIT_REL, SHOP_SLOT_BOXES
+
+        # 1. Real ZH shop OCR with spaced WinRT tokens ('同 谋' price 4, '笼 络' price 5)
+        ocr_zh = [
+            {"text": "同 谋", "words": [{"text": "同", "x": 605, "y": 300, "w": 64, "h": 24}]},
+            {"text": "每有1名知情者，这名知情者获得+3可信度", "words": [{"text": "每有1名", "x": 605, "y": 345, "w": 280, "h": 22}]},
+            {"text": "4 | 购 买", "words": [{"text": "4", "x": 830, "y": 465, "w": 80, "h": 22}]},
+            {"text": "笼 络", "words": [{"text": "笼", "x": 1145, "y": 300, "w": 64, "h": 24}]},
+            {"text": "若打出的传闻包含连环类型且有3张相同族色的传闻时，这名知情者获得+50传闻", "words": [{"text": "若打出", "x": 1145, "y": 345, "w": 290, "h": 22}]},
+            {"text": "5 | 购 买", "words": [{"text": "5", "x": 1370, "y": 465, "w": 80, "h": 22}]},
+        ]
+        offers_zh = {o.slot_index: o for o in parse_shop_offers(ocr_zh, self.db, self.locale_list)}
+        self.assertEqual(offers_zh[0].card_id, "inf_acquaintances")
+        self.assertEqual(offers_zh[0].category, "informant")
+        self.assertEqual(offers_zh[0].price, 4)
+        self.assertEqual(offers_zh[1].card_id, "inf_canvassing")
+        self.assertEqual(offers_zh[1].category, "informant")
+        self.assertEqual(offers_zh[1].price, 5)
+
+        # 2. CardIconBank contains both icons (>= 49 total) and matches each portrait directly
+        bank = CardIconBank.load()
+        self.assertIsNotNone(bank)
+        assert bank is not None
+        self.assertGreaterEqual(len(bank.card_ids), 49)
+
+        frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
+        px0, py0, px1, py1 = SHOP_PORTRAIT_REL
+        icons_dir = REPO_ROOT / "data" / "card_icons"
+        for slot_idx, cid in [(0, "inf_acquaintances"), (1, "inf_canvassing")]:
+            with self.subTest(card_id=cid):
+                png = icons_dir / f"{cid}.png"
+                self.assertTrue(png.is_file(), f"Missing icon file: {png}")
+                self.assertLessEqual(png.stat().st_size, 100 * 1024)
+                rgb = load_rgb_image(png)
+                self.assertEqual(rgb.shape[:2], (128, 96))
+                self.assertEqual(classify_card_border_category(rgb), "informant")
+                m = bank.match(rgb, category_hint="informant")
+                self.assertIsNotNone(m)
+                assert m is not None
+                self.assertTrue(m["ok"], f"Direct icon match failed for {cid}: {m}")
+                self.assertEqual(m["card_id"], cid)
+
+                # Embed into 1080p shop slot portrait box for dropped-title recovery test
+                sx0, sy0, _, _ = SHOP_SLOT_BOXES[slot_idx]
+                resized = cv2.resize(rgb, (px1 - px0, py1 - py0), interpolation=cv2.INTER_CUBIC)
+                frame[sy0 + py0 : sy0 + py1, sx0 + px0 : sx0 + px1] = resized
+
+        # 3. Dropped-title shop OCR -> CardIconBank recovers BOTH inf_acquaintances & inf_canvassing!
+        dropped_ocr = [
+            {"text": "4 | 购 买", "words": [{"text": "4", "x": SHOP_SLOT_BOXES[0][0] + 380, "y": SHOP_SLOT_BOXES[0][1] + 180, "w": 85, "h": 22}]},
+            {"text": "5 | 购 买", "words": [{"text": "5", "x": SHOP_SLOT_BOXES[1][0] + 380, "y": SHOP_SLOT_BOXES[1][1] + 180, "w": 85, "h": 22}]},
+        ]
+        recovered = {
+            o.slot_index: o
+            for o in parse_shop_offers(dropped_ocr, self.db, self.locale_list, frame_rgb=frame, icon_bank=bank)
+        }
+        self.assertEqual(recovered[0].card_id, "inf_acquaintances")
+        self.assertEqual(recovered[0].category, "informant")
+        self.assertEqual(recovered[0].price, 4)
+        self.assertEqual(recovered[1].card_id, "inf_canvassing")
+        self.assertEqual(recovered[1].category, "informant")
+        self.assertEqual(recovered[1].price, 5)
+
 
 if __name__ == "__main__":
     unittest.main()

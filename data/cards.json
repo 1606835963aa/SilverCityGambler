@@ -1076,16 +1076,16 @@
       "category": "informant",
       "rarity": "common",
       "base_price": 4,
-      "name": { "en": "Acquaintances", "zh": "" },
+      "name": { "en": "Acquaintances", "zh": "同谋" },
       "ocr_aliases": { "zh": [], "en": [] },
       "effect_text": {
         "en": "+3 Integrity for each Informant you own",
-        "zh": "每拥有1名知情者 +3可信度"
+        "zh": "每有1名知情者，这名知情者获得+3可信度"
       },
       "upgrade_hand_type": null,
       "effects": [{ "trigger": "on_hand_played", "op": "add_mult_per_owned_informant", "value": 3 }],
-      "confirmed": { "en": true, "zh": false },
-      "notes": "Verified from AllThingsHow; awaiting Chinese screenshot."
+      "confirmed": { "en": true, "zh": true },
+      "notes": "Verified from AllThingsHow and live shop capture (common, base price 4)."
     },
     {
       "id": "inf_high_stability",
@@ -1307,6 +1307,26 @@
       ],
       "confirmed": { "en": true, "zh": true },
       "notes": "Verified from live Alf run (uncommon, base price 7) and Silver Palace wiki."
+    },
+    {
+      "id": "inf_canvassing",
+      "category": "informant",
+      "rarity": "common",
+      "base_price": 5,
+      "name": { "en": "Canvassing", "zh": "笼络" },
+      "ocr_aliases": { "zh": [], "en": [] },
+      "effect_text": {
+        "en": "Starts at +50 Chips; gains +50 Chips whenever played hand contains a Straight and at least 3 cards of the same suit",
+        "zh": "若打出的传闻包含连环类型且有3张相同族色的传闻时，这名知情者获得+50传闻（初始+50传闻）"
+      },
+      "upgrade_hand_type": null,
+      "effects": [
+        { "trigger": "on_hand_played", "condition": { "contains_hand": "straight", "min_same_suit_cards": 3 }, "op": "scale_stat", "stat": "chips", "value": 50 },
+        { "trigger": "on_hand_played", "op": "add_chips", "value": 50 },
+        { "trigger": "on_hand_played", "op": "add_scaled_chips" }
+      ],
+      "confirmed": { "en": false, "zh": true },
+      "notes": "Verified from live shop capture (common, base price 5)."
     }
   ]
 }

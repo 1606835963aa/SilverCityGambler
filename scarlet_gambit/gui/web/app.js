@@ -615,7 +615,7 @@ function renderSnapshot(snap) {
   const counts = snap.counts || {};
 
   // Badges
-  $("#badge-cards").textContent = counts.cards_total ?? 79;
+  $("#badge-cards").textContent = counts.cards_total ?? 80;
   const pCount = counts.pending_total ?? 0;
   const pBadge = $("#badge-pending");
   pBadge.textContent = pCount;

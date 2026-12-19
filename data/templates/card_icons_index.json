@@ -1,28 +1,8 @@
 [
   {
-    "id": "inf_rhythm_crown",
+    "id": "inf_acquaintances",
     "category": "informant",
-    "icon": "data/card_icons/inf_rhythm_crown.png"
-  },
-  {
-    "id": "inf_radiation",
-    "category": "informant",
-    "icon": "data/card_icons/inf_radiation.png"
-  },
-  {
-    "id": "seal_data_leak",
-    "category": "seal",
-    "icon": "data/card_icons/seal_data_leak.png"
-  },
-  {
-    "id": "inf_bloodline_crown",
-    "category": "informant",
-    "icon": "data/card_icons/inf_bloodline_crown.png"
-  },
-  {
-    "id": "seal_opportunity",
-    "category": "seal",
-    "icon": "data/card_icons/seal_opportunity.png"
+    "icon": "data/card_icons/inf_acquaintances.png"
   },
   {
     "id": "inf_asceticism",
@@ -30,9 +10,9 @@
     "icon": "data/card_icons/inf_asceticism.png"
   },
   {
-    "id": "lager_five_moons",
-    "category": "lager",
-    "icon": "data/card_icons/lager_five_moons.png"
+    "id": "inf_bandit",
+    "category": "informant",
+    "icon": "data/card_icons/inf_bandit.png"
   },
   {
     "id": "inf_betrayer",
@@ -40,9 +20,19 @@
     "icon": "data/card_icons/inf_betrayer.png"
   },
   {
-    "id": "inf_debut",
+    "id": "inf_bijection_crown",
     "category": "informant",
-    "icon": "data/card_icons/inf_debut.png"
+    "icon": "data/card_icons/inf_bijection_crown.png"
+  },
+  {
+    "id": "inf_bloodline_crown",
+    "category": "informant",
+    "icon": "data/card_icons/inf_bloodline_crown.png"
+  },
+  {
+    "id": "inf_canvassing",
+    "category": "informant",
+    "icon": "data/card_icons/inf_canvassing.png"
   },
   {
     "id": "inf_complete_set",
@@ -50,44 +40,19 @@
     "icon": "data/card_icons/inf_complete_set.png"
   },
   {
-    "id": "seal_empowerment",
-    "category": "seal",
-    "icon": "data/card_icons/seal_empowerment.png"
-  },
-  {
-    "id": "inf_unicorn_crown",
+    "id": "inf_crescent_crown",
     "category": "informant",
-    "icon": "data/card_icons/inf_unicorn_crown.png"
+    "icon": "data/card_icons/inf_crescent_crown.png"
   },
   {
-    "id": "seal_offering",
-    "category": "seal",
-    "icon": "data/card_icons/seal_offering.png"
-  },
-  {
-    "id": "seal_verdant_growth",
-    "category": "seal",
-    "icon": "data/card_icons/seal_verdant_growth.png"
-  },
-  {
-    "id": "inf_higher_education",
+    "id": "inf_debut",
     "category": "informant",
-    "icon": "data/card_icons/inf_higher_education.png"
+    "icon": "data/card_icons/inf_debut.png"
   },
   {
-    "id": "inf_gemini_chips_crown",
+    "id": "inf_devouring_crown",
     "category": "informant",
-    "icon": "data/card_icons/inf_gemini_chips_crown.png"
-  },
-  {
-    "id": "inf_succession_crown",
-    "category": "informant",
-    "icon": "data/card_icons/inf_succession_crown.png"
-  },
-  {
-    "id": "inf_shared_joy_crown",
-    "category": "informant",
-    "icon": "data/card_icons/inf_shared_joy_crown.png"
+    "icon": "data/card_icons/inf_devouring_crown.png"
   },
   {
     "id": "inf_discarded_crown",
@@ -95,14 +60,19 @@
     "icon": "data/card_icons/inf_discarded_crown.png"
   },
   {
+    "id": "inf_double_dealer",
+    "category": "informant",
+    "icon": "data/card_icons/inf_double_dealer.png"
+  },
+  {
+    "id": "inf_encore",
+    "category": "informant",
+    "icon": "data/card_icons/inf_encore.png"
+  },
+  {
     "id": "inf_favor_crown",
     "category": "informant",
     "icon": "data/card_icons/inf_favor_crown.png"
-  },
-  {
-    "id": "seal_deterrence",
-    "category": "seal",
-    "icon": "data/card_icons/seal_deterrence.png"
   },
   {
     "id": "inf_frost_crown",
@@ -110,14 +80,14 @@
     "icon": "data/card_icons/inf_frost_crown.png"
   },
   {
-    "id": "lager_golden",
-    "category": "lager",
-    "icon": "data/card_icons/lager_golden.png"
+    "id": "inf_gale_crown",
+    "category": "informant",
+    "icon": "data/card_icons/inf_gale_crown.png"
   },
   {
-    "id": "seal_moonlight_fervour",
-    "category": "seal",
-    "icon": "data/card_icons/seal_moonlight_fervour.png"
+    "id": "inf_gemini_chips_crown",
+    "category": "informant",
+    "icon": "data/card_icons/inf_gemini_chips_crown.png"
   },
   {
     "id": "inf_heir_crown",
@@ -125,29 +95,89 @@
     "icon": "data/card_icons/inf_heir_crown.png"
   },
   {
-    "id": "inf_triad_crown",
+    "id": "inf_higher_education",
     "category": "informant",
-    "icon": "data/card_icons/inf_triad_crown.png"
+    "icon": "data/card_icons/inf_higher_education.png"
   },
   {
-    "id": "lager_triple_brew",
-    "category": "lager",
-    "icon": "data/card_icons/lager_triple_brew.png"
-  },
-  {
-    "id": "seal_decay",
-    "category": "seal",
-    "icon": "data/card_icons/seal_decay.png"
-  },
-  {
-    "id": "inf_bandit",
+    "id": "inf_last_stand",
     "category": "informant",
-    "icon": "data/card_icons/inf_bandit.png"
+    "icon": "data/card_icons/inf_last_stand.png"
   },
   {
     "id": "inf_multitude_crown",
     "category": "informant",
     "icon": "data/card_icons/inf_multitude_crown.png"
+  },
+  {
+    "id": "inf_public_trust_crown",
+    "category": "informant",
+    "icon": "data/card_icons/inf_public_trust_crown.png"
+  },
+  {
+    "id": "inf_radiation",
+    "category": "informant",
+    "icon": "data/card_icons/inf_radiation.png"
+  },
+  {
+    "id": "inf_rhythm_crown",
+    "category": "informant",
+    "icon": "data/card_icons/inf_rhythm_crown.png"
+  },
+  {
+    "id": "inf_shared_joy_crown",
+    "category": "informant",
+    "icon": "data/card_icons/inf_shared_joy_crown.png"
+  },
+  {
+    "id": "inf_succession_crown",
+    "category": "informant",
+    "icon": "data/card_icons/inf_succession_crown.png"
+  },
+  {
+    "id": "inf_triad_crown",
+    "category": "informant",
+    "icon": "data/card_icons/inf_triad_crown.png"
+  },
+  {
+    "id": "inf_unicorn_crown",
+    "category": "informant",
+    "icon": "data/card_icons/inf_unicorn_crown.png"
+  },
+  {
+    "id": "inf_wax_collector",
+    "category": "informant",
+    "icon": "data/card_icons/inf_wax_collector.png"
+  },
+  {
+    "id": "lager_ambrosia",
+    "category": "lager",
+    "icon": "data/card_icons/lager_ambrosia.png"
+  },
+  {
+    "id": "lager_five_moons",
+    "category": "lager",
+    "icon": "data/card_icons/lager_five_moons.png"
+  },
+  {
+    "id": "lager_golden",
+    "category": "lager",
+    "icon": "data/card_icons/lager_golden.png"
+  },
+  {
+    "id": "lager_quadra",
+    "category": "lager",
+    "icon": "data/card_icons/lager_quadra.png"
+  },
+  {
+    "id": "lager_solo",
+    "category": "lager",
+    "icon": "data/card_icons/lager_solo.png"
+  },
+  {
+    "id": "lager_triple_brew",
+    "category": "lager",
+    "icon": "data/card_icons/lager_triple_brew.png"
   },
   {
     "id": "lager_unity",
@@ -160,19 +190,39 @@
     "icon": "data/card_icons/seal_ascension.png"
   },
   {
-    "id": "inf_public_trust_crown",
-    "category": "informant",
-    "icon": "data/card_icons/inf_public_trust_crown.png"
+    "id": "seal_data_leak",
+    "category": "seal",
+    "icon": "data/card_icons/seal_data_leak.png"
   },
   {
-    "id": "inf_crescent_crown",
-    "category": "informant",
-    "icon": "data/card_icons/inf_crescent_crown.png"
+    "id": "seal_decay",
+    "category": "seal",
+    "icon": "data/card_icons/seal_decay.png"
   },
   {
-    "id": "lager_quadra",
-    "category": "lager",
-    "icon": "data/card_icons/lager_quadra.png"
+    "id": "seal_deterrence",
+    "category": "seal",
+    "icon": "data/card_icons/seal_deterrence.png"
+  },
+  {
+    "id": "seal_empowerment",
+    "category": "seal",
+    "icon": "data/card_icons/seal_empowerment.png"
+  },
+  {
+    "id": "seal_moonlight_fervour",
+    "category": "seal",
+    "icon": "data/card_icons/seal_moonlight_fervour.png"
+  },
+  {
+    "id": "seal_offering",
+    "category": "seal",
+    "icon": "data/card_icons/seal_offering.png"
+  },
+  {
+    "id": "seal_opportunity",
+    "category": "seal",
+    "icon": "data/card_icons/seal_opportunity.png"
   },
   {
     "id": "seal_pretense",
@@ -180,58 +230,18 @@
     "icon": "data/card_icons/seal_pretense.png"
   },
   {
-    "id": "inf_gale_crown",
-    "category": "informant",
-    "icon": "data/card_icons/inf_gale_crown.png"
-  },
-  {
-    "id": "inf_last_stand",
-    "category": "informant",
-    "icon": "data/card_icons/inf_last_stand.png"
-  },
-  {
-    "id": "inf_encore",
-    "category": "informant",
-    "icon": "data/card_icons/inf_encore.png"
-  },
-  {
-    "id": "inf_wax_collector",
-    "category": "informant",
-    "icon": "data/card_icons/inf_wax_collector.png"
-  },
-  {
-    "id": "inf_bijection_crown",
-    "category": "informant",
-    "icon": "data/card_icons/inf_bijection_crown.png"
-  },
-  {
-    "id": "lager_solo",
-    "category": "lager",
-    "icon": "data/card_icons/lager_solo.png"
-  },
-  {
-    "id": "lager_ambrosia",
-    "category": "lager",
-    "icon": "data/card_icons/lager_ambrosia.png"
-  },
-  {
     "id": "seal_spout_wings",
     "category": "seal",
     "icon": "data/card_icons/seal_spout_wings.png"
   },
   {
-    "id": "inf_devouring_crown",
-    "category": "informant",
-    "icon": "data/card_icons/inf_devouring_crown.png"
-  },
-  {
-    "id": "inf_double_dealer",
-    "category": "informant",
-    "icon": "data/card_icons/inf_double_dealer.png"
-  },
-  {
     "id": "seal_transformation",
     "category": "seal",
     "icon": "data/card_icons/seal_transformation.png"
+  },
+  {
+    "id": "seal_verdant_growth",
+    "category": "seal",
+    "icon": "data/card_icons/seal_verdant_growth.png"
   }
 ]

@@ -286,12 +286,15 @@ class ScoringEngine:
         plays_left: int,
         discards_left: int,
         consecutive_high_card: int,
+        max_same_suit_cards: int = 0,
     ) -> bool:
         if not cond:
             return True
         if "contains_hand" in cond and cond["contains_hand"] not in contained:
             return False
         if "hand_type" in cond and cond["hand_type"] != hand_type:
+            return False
+        if "min_same_suit_cards" in cond and max_same_suit_cards < int(cond["min_same_suit_cards"]):
             return False
         if cond.get("all_five_score") and not (played_count == 5 and scoring_count == 5):
             return False
@@ -432,6 +435,13 @@ class ScoringEngine:
         played_hand_level = levels.get(hand_type, 1)
         owned_count = len(infs)
         remaining_devour_count = len(devoured_indices)
+        suit_counts = Counter(
+            c.suit
+            for c in played
+            if (not c.is_chaos) and (not c.is_wild_suit) and c.suit and c.suit != "unknown"
+        )
+        wild_suit_count = sum(1 for c in played if (not c.is_chaos) and c.is_wild_suit)
+        max_same_suit_cards = max(suit_counts.values(), default=0) + wild_suit_count
 
         for inst, cdef in inf_defs:
             cur_scaled_chips = inst.scaled_chips
@@ -453,6 +463,7 @@ class ScoringEngine:
                         plays_left=plays_left,
                         discards_left=discards_left,
                         consecutive_high_card=consecutive_high_card,
+                        max_same_suit_cards=max_same_suit_cards,
                     ):
                         continue
 
