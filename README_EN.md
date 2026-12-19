@@ -168,7 +168,7 @@ python -X utf8 tools/build_release.py --version v1.0.2
 Before opening a Pull Request, run all three checks:
 
 ```powershell
-# 1. Deterministic offline test suite (engine + vision/FSM + updater/feedback security + GUI API + privacy contracts, 191 tests)
+# 1. Deterministic offline test suite (engine + vision/FSM + updater/feedback security + GUI API + privacy contracts, 203 tests)
 python -X utf8 -m unittest discover -s tests -v
 
 # 2. Offline strategy win-rate benchmark
