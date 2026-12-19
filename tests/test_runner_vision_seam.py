@@ -424,7 +424,7 @@ class TestRunnerVisionDataSeam(unittest.TestCase):
         self.assertEqual(bot_ig.step_once(), "waiting_frame")
         self.assertTrue(any(ev.get("screen_state") == "in_game" for ev in telemetry_events))
 
-        # 3. opponent_select works for both Red Rose (index 1) and Argos (index 5 -> page next + challenge)
+        # 3. Argos (index 5) needs a fresh highlight confirmation after turning the page.
         opp_lines = [
             {"text": "红 藤 漫 游 3", "words": []},
             {"text": "挑 战", "words": [{"text": "挑", "x": 1645, "y": 930, "w": 70, "h": 35}]},
@@ -432,13 +432,18 @@ class TestRunnerVisionDataSeam(unittest.TestCase):
         sink_argos = FakeInputSink()
         bot_argos = ScarletGambitAssistant(
             RunnerConfig(opponent_id="argos", difficulty="VI", auto_continue=True, save_unknown_cards=False),
-            ScriptedFrameSource([FrameObservation(frame_rgb=None, ocr_lines=opp_lines)]),
+            ScriptedFrameSource([
+                FrameObservation(frame_rgb=None, ocr_lines=opp_lines),
+                FrameObservation(frame_rgb=None, ocr_lines=opp_lines + [{"text": "阿戈斯", "words": []}]),
+            ]),
             sink_argos,
             card_db=self.db,
             rules=self.rules,
             locales=self.locales,
             logger=lambda _: None,
         )
+        self.assertEqual(bot_argos.step_once(), "opponent_select_switch")
+        self.assertEqual([a.reason for a in sink_argos.actions if a.kind == "click"], ["opponent_page_next"])
         self.assertEqual(bot_argos.step_once(), "opponent_challenge")
         reasons = [a.reason for a in sink_argos.actions if a.kind == "click"]
         self.assertIn("opponent_page_next", reasons)

@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import ctypes
 import random
+import re
 import sys
 import threading
 import time
 from dataclasses import dataclass, field
-from typing import Protocol
+from typing import Any, Literal, Protocol
 
 from scarlet_gambit.vision.coordinates import ViewportTransform
 
@@ -116,6 +117,164 @@ MOUSEEVENTF_LEFTUP = 0x0004
 SW_RESTORE = 9
 VK_PAUSE = 0x13
 VK_F12 = 0x7B
+PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+
+_STRONG_EXE_RE = re.compile(
+    r"^silverpalace(?!.*(?:helper|launcher|updater|crash)).*\.exe$",
+    re.IGNORECASE,
+)
+_TITLE_STRONG_RE = re.compile(r"(?:白银之城|白銀之城|silver\s*palace)", re.IGNORECASE)
+_TITLE_EXCLUDE_RE = re.compile(r"(?:helper|launcher|updater|crash|editor|助手|启动器|更新)", re.IGNORECASE)
+_TITLE_BLOCKLIST_RE = re.compile(
+    r"(?:unreal\s*editor|unreal\s*engine|wuthering\s*waves|鸣潮|鳴潮|"
+    r"infinity\s*nikki|无限暖暖|palworld|black\s*myth|valorant|fortnite|"
+    r"helper|launcher|updater|crash|editor|助手|启动器|更新)",
+    re.IGNORECASE,
+)
+
+
+def _get_window_exe_name(hwnd: int) -> str | None:
+    """Best-effort lowercase process executable basename for an HWND, or None if unavailable."""
+    if sys.platform != "win32":
+        return None
+    errors = _win32_error_types()
+    try:
+        import win32process
+
+        _, pid = win32process.GetWindowThreadProcessId(int(hwnd))
+        pid_int = int(pid)
+        if pid_int <= 0:
+            return None
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        if isinstance(kernel32, ctypes.CDLL):
+            kernel32.OpenProcess.argtypes = [ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32]
+            kernel32.OpenProcess.restype = ctypes.c_void_p
+            kernel32.QueryFullProcessImageNameW.argtypes = [
+                ctypes.c_void_p,
+                ctypes.c_uint32,
+                ctypes.c_wchar_p,
+                ctypes.POINTER(ctypes.c_uint32),
+            ]
+            kernel32.QueryFullProcessImageNameW.restype = ctypes.c_int
+            kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+            kernel32.CloseHandle.restype = ctypes.c_int
+        handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid_int)
+        if not handle:
+            return None
+        try:
+            buf_len = ctypes.c_uint32(1024)
+            buf = ctypes.create_unicode_buffer(buf_len.value)
+            ok = kernel32.QueryFullProcessImageNameW(handle, 0, buf, ctypes.byref(buf_len))
+            if not ok:
+                return None
+            raw_path = buf.value.strip()
+            if not raw_path:
+                return None
+            base = re.split(r"[\\/]", raw_path)[-1].lower()
+            return base or None
+        finally:
+            kernel32.CloseHandle(handle)
+    except errors + (ImportError, AttributeError, TypeError, ValueError):
+        return None
+
+
+def _classify_unreal_window(
+    hwnd: int,
+    title: str,
+    exe_name: str | None,
+) -> Literal["strong", "fallback", "rejected"]:
+    """Classify a visible UnrealWindow candidate as strong, localized/empty fallback, or rejected."""
+    _ = hwnd
+    clean_title = (title or "").strip()
+    clean_exe = (exe_name or "").strip().lower()
+    if clean_exe:
+        if _STRONG_EXE_RE.match(clean_exe) and not _TITLE_EXCLUDE_RE.search(clean_title):
+            return "strong"
+        return "rejected"
+    if _TITLE_BLOCKLIST_RE.search(clean_title):
+        return "rejected"
+    if _TITLE_STRONG_RE.search(clean_title) and not _TITLE_EXCLUDE_RE.search(clean_title):
+        return "strong"
+    if clean_title and clean_title.isascii():
+        return "rejected"
+    return "fallback"
+
+
+def detect_game_window() -> dict[str, Any]:
+    """Share one positive identification rule between the GUI and CLI. Never guess by window size."""
+    empty: dict[str, Any] = {
+        "found": False,
+        "title": "",
+        "hwnd": None,
+        "width": 0,
+        "height": 0,
+        "focused": False,
+        "ambiguous": False,
+    }
+    if sys.platform != "win32":
+        return empty
+    errors = _win32_error_types()
+    strong: list[dict[str, Any]] = []
+    fallback: list[dict[str, Any]] = []
+    rejected: list[int] = []
+
+    def visit(hwnd: int, _: object) -> bool:
+        try:
+            if not win32gui.IsWindowVisible(hwnd) or win32gui.GetClassName(hwnd) != "UnrealWindow":
+                return True
+            iconic = bool(getattr(win32gui, "IsIconic", lambda _: False)(hwnd))
+            if iconic:
+                width, height = 0, 0
+            else:
+                get_rect = getattr(win32gui, "GetClientRect", None) or getattr(win32gui, "GetWindowRect", None)
+                if get_rect is None:
+                    return True
+                left, top, right, bottom = get_rect(hwnd)
+                width = int(right - left)
+                height = int(bottom - top)
+                if width <= 0 or height <= 0:
+                    return True
+            title = (win32gui.GetWindowText(hwnd) or "").strip()
+            tier = _classify_unreal_window(int(hwnd), title, _get_window_exe_name(int(hwnd)))
+            if tier == "rejected":
+                rejected.append(int(hwnd))
+                return True
+            entry = {
+                "found": True,
+                "title": title or "SilverPalace",
+                "hwnd": int(hwnd),
+                "width": width,
+                "height": height,
+                "focused": (not iconic) and (int(hwnd) == foreground),
+                "ambiguous": False,
+            }
+            if tier == "strong":
+                strong.append(entry)
+            else:
+                fallback.append(entry)
+        except errors:
+            pass  # A window may disappear during enumeration.
+        return True
+
+    try:
+        import win32gui
+
+        foreground = int(win32gui.GetForegroundWindow() or 0)
+        win32gui.EnumWindows(visit, None)
+    except errors + (ImportError,):
+        return empty
+
+    if strong:
+        if len(strong) == 1:
+            return strong[0]
+        focused = next((w for w in strong if w["focused"]), None)
+        return focused if focused is not None else {**empty, "ambiguous": True}
+    if not rejected and len(fallback) == 1:
+        return fallback[0]
+    if len(fallback) > 1:
+        focused = next((w for w in fallback if w["focused"]), None)
+        return focused if focused is not None else {**empty, "ambiguous": True}
+    return empty
 
 
 def focus_game_window(hwnd: int) -> bool:
@@ -141,6 +300,9 @@ def focus_game_window(hwnd: int) -> bool:
         if not win32gui.IsWindowVisible(target):
             return False
         if win32gui.GetClassName(target) != "UnrealWindow":
+            return False
+        title = (win32gui.GetWindowText(target) or "").strip()
+        if _classify_unreal_window(target, title, _get_window_exe_name(target)) == "rejected":
             return False
         iconic = bool(win32gui.IsIconic(target))
         if not iconic and int(win32gui.GetForegroundWindow()) == target:

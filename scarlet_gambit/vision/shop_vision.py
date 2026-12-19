@@ -442,11 +442,19 @@ def parse_shop_offers(
 
         # Explicit sold-out detection ("暂无道具" / "暫无道具" / "Sold Out" or empty slot with no button & no card frame)
         joined_slot_norm = normalize_text(" ".join([t for _, t in title_candidates] + body_texts + button_texts))
-        if any(mk in joined_slot_norm for mk in SOLD_OUT_MARKERS) or (
+        sold_out_confirmed = any(mk in joined_slot_norm for mk in SOLD_OUT_MARKERS)
+        if sold_out_confirmed or (
             not button_texts and border_cat == "unknown" and rgb1080 is not None
         ):
             offers.append(
-                ShopOffer(slot_index=slot_idx, card_id=None, category="unknown", price=0, sold_out=True)
+                ShopOffer(
+                    slot_index=slot_idx,
+                    card_id=None,
+                    category="unknown",
+                    price=0,
+                    sold_out=True,
+                    sold_out_confirmed=sold_out_confirmed,
+                )
             )
             continue
 

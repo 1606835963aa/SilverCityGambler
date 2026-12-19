@@ -194,6 +194,8 @@ class ShopOffer:
     fated: bool = False
     raw_name: str = ""
     sold_out: bool = False
+    # A blank or unreadable slot is also excluded from planning, but cannot prove a purchase.
+    sold_out_confirmed: bool = False
 
 
 def automated_offers(

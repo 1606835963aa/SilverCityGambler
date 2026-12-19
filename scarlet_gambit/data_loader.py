@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from scarlet_gambit.paths import resource_path
+from scarlet_gambit.pending_queue import append_record, read_queue
 
 REPO_ROOT = resource_path()
 DATA_DIR = resource_path("data")
@@ -336,15 +337,7 @@ class UnknownQueueDeduper:
     _session_slots: set[tuple[int, int]] = field(default_factory=set)
 
     def __post_init__(self) -> None:
-        if self.queue_path.exists():
-            for line in self.queue_path.read_text(encoding="utf-8", errors="ignore").splitlines():
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    self.entries.append(json.loads(line))
-                except json.JSONDecodeError:
-                    continue
+        self.entries.extend(read_queue(self.queue_path))
 
     def reset_shop_session(self) -> None:
         self._session_slots.clear()
@@ -394,9 +387,6 @@ class UnknownQueueDeduper:
         if self.is_duplicate(name_guess, effect_ocr, color_phash, round_num, slot_index):
             return None
 
-        if slot_index >= 0:
-            self._session_slots.add((round_num, slot_index))
-
         uid_src = f"{name_guess}|{compute_effect_fingerprint(effect_ocr)}|{color_phash}"
         short_id = hashlib.sha256(uid_src.encode("utf-8")).hexdigest()[:8]
         record = {
@@ -413,8 +403,8 @@ class UnknownQueueDeduper:
             "card_image_rel": card_image_rel,
             "status": "pending",
         }
+        append_record(self.queue_path, record)
         self.entries.append(record)
-        self.queue_path.parent.mkdir(parents=True, exist_ok=True)
-        with self.queue_path.open("a", encoding="utf-8") as fh:
-            fh.write(json.dumps(record, ensure_ascii=False) + "\n")
+        if slot_index >= 0:
+            self._session_slots.add((round_num, slot_index))
         return record

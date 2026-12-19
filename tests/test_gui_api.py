@@ -692,8 +692,8 @@ console.log(JSON.stringify(results));
             ctrl.shutdown()
             srv.stop()
 
-    def test_detect_game_window_keeps_relaxed_unreal_match_filters_zero_area_and_survives_win32_errors(self) -> None:
-        """detect_game_window keeps relaxed UnrealWindow match, filters 0-area windows, prioritizes SilverPalace, and survives Win32 errors."""
+    def test_detect_game_window_checks_title_filters_zero_area_and_survives_win32_errors(self) -> None:
+        """Recognize localized game titles, ignore empty windows and survive Win32 errors."""
         import sys
         from unittest import mock
         from scarlet_gambit.gui.controller import detect_game_window
@@ -746,7 +746,7 @@ console.log(JSON.stringify(results));
                 return self._fg_hwnd
 
         # 1. Zero-area window filtered; transient Win32 error in enum callback does not abort discovery;
-        #    relaxed non-English UnrealWindow title is still matched!
+        #    the localized game title is still matched.
         fake1 = _FakeWin32Gui(
             [
                 {"hwnd": 10, "cls": "UnrealWindow", "title": "Broken", "rect": (0, 0, 1920, 1080), "raise_class": True},
@@ -994,7 +994,7 @@ console.log(JSON.stringify(results));
                 return 0
 
         with (
-            mock.patch("scarlet_gambit.gui.controller.ctypes.WinDLL", return_value=_FakeUser32()),
+            mock.patch("scarlet_gambit.gui.controller.ctypes.WinDLL", create=True, return_value=_FakeUser32()),
             mock.patch("scarlet_gambit.gui.controller.sys.platform", "win32"),
         ):
             ctrl = GuiController(

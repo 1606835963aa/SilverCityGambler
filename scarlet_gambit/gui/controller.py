@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import collections
 import ctypes
-import json
 import posixpath
 import sys
 import threading
@@ -24,15 +23,16 @@ from scarlet_gambit.data_loader import (
 )
 from scarlet_gambit.engine.simulator import HeadlessSimulator
 from scarlet_gambit.feedback.collector import AnomalyCollector, GITHUB_REPO
-from scarlet_gambit.gui.card_storage import PortableCards
+from scarlet_gambit.gui.card_storage import CardStorageReadError, PortableCards
 from scarlet_gambit.paths import app_root, is_frozen, resource_path
+from scarlet_gambit.pending_queue import read_queue, update_queue_status
 from scarlet_gambit.runner.assistant import (
     LiveWindowFrameSource,
     RunnerConfig,
     ScarletGambitAssistant,
     _enable_dpi_awareness,
 )
-from scarlet_gambit.runner.input_driver import Win32InputDriver, focus_game_window
+from scarlet_gambit.runner.input_driver import Win32InputDriver, detect_game_window, focus_game_window
 from scarlet_gambit.runner.replay_recorder import ReplayConfig, ReplayRecorder
 from scarlet_gambit.settings_store import SettingsStore
 from scarlet_gambit.updater import AppUpdater, RELEASES_PAGE_URL
@@ -98,15 +98,6 @@ VK_F12 = 0x7B
 VK_PAUSE = 0x13
 
 
-def _win32_error_types() -> tuple[type[BaseException], ...]:
-    try:
-        import pywintypes
-
-        return (OSError, pywintypes.error)
-    except ImportError:
-        return (OSError,)
-
-
 def is_process_admin() -> bool:
     if sys.platform != "win32":
         return False
@@ -114,57 +105,6 @@ def is_process_admin() -> bool:
         return bool(ctypes.windll.shell32.IsUserAnAdmin())
     except Exception:
         return False
-
-
-def detect_game_window() -> dict[str, Any]:
-    """Read-only probe for a visible Silver Palace (UnrealWindow) game window. Never steals focus."""
-    empty = {"found": False, "title": "", "hwnd": None, "width": 0, "height": 0, "focused": False}
-    if sys.platform != "win32":
-        return empty
-    win32_errors = _win32_error_types()
-    try:
-        import win32gui
-
-        found: list[tuple[int, int, str, int]] = []
-
-        def _cb(hwnd: int, _: Any) -> bool:
-            try:
-                if not win32gui.IsWindowVisible(hwnd):
-                    return True
-                if win32gui.GetClassName(hwnd) != "UnrealWindow":
-                    return True
-                title = win32gui.GetWindowText(hwnd)
-                l, t, r, b = win32gui.GetWindowRect(hwnd)
-            except win32_errors:
-                return True
-            area = max(0, (r - l) * (b - t))
-            if area <= 0:
-                return True
-            pri = 0 if "silverpalace" in title.lower() else 1
-            found.append((pri, -area, title, int(hwnd)))
-            return True
-
-        win32gui.EnumWindows(_cb, None)
-        if not found:
-            return empty
-        found.sort()
-        for _, _, title, hwnd in found:
-            try:
-                cl, ct, cr, cb = win32gui.GetClientRect(hwnd)
-                fg = int(win32gui.GetForegroundWindow())
-            except win32_errors:
-                continue
-            return {
-                "found": True,
-                "title": title or "SilverPalace",
-                "hwnd": hwnd,
-                "width": max(0, int(cr - cl)),
-                "height": max(0, int(cb - ct)),
-                "focused": fg == hwnd,
-            }
-        return empty
-    except Exception:
-        return empty
 
 
 def _build_elevation_params(args: list[str] | None = None, *, frozen: bool | None = None) -> tuple[str, str]:
@@ -631,8 +571,12 @@ class GuiController:
         env = self.refresh_environment()
         gw = env["game_window"]
         if not gw["found"] and self._runner_factory is None:
-            self._append_log("warning", "system", "未检测到《白银之城》游戏窗口，请先启动游戏后再开始")
-            return {"ok": False, "error": "no_game_window", "message": "未检测到《白银之城》游戏窗口"}
+            if gw.get("ambiguous"):
+                msg = "无法确定目标《白银之城》游戏窗口，请将目标游戏切至前台后再开始"
+            else:
+                msg = "未检测到《白银之城》游戏窗口，请先启动游戏后再开始"
+            self._append_log("warning", "system", msg)
+            return {"ok": False, "error": "no_game_window", "message": msg}
 
         with self._lock:
             if stop_ev.is_set():
@@ -887,25 +831,7 @@ class GuiController:
         return self.pending_dir / "queue.jsonl"
 
     def _read_queue_records(self) -> list[dict[str, Any]]:
-        qpath = self._queue_path()
-        if not qpath.exists():
-            return []
-        records: list[dict[str, Any]] = []
-        for line in qpath.read_text(encoding="utf-8", errors="ignore").splitlines():
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                records.append(json.loads(line))
-            except json.JSONDecodeError:
-                continue
-        return records
-
-    def _write_queue_records(self, records: list[dict[str, Any]]) -> None:
-        qpath = self._queue_path()
-        qpath.parent.mkdir(parents=True, exist_ok=True)
-        text = "\n".join(json.dumps(r, ensure_ascii=False) for r in records)
-        qpath.write_text((text + "\n") if text else "", encoding="utf-8")
+        return read_queue(self._queue_path())
 
     def get_pending_cards(self) -> dict[str, Any]:
         records = self._read_queue_records()
@@ -1032,6 +958,8 @@ class GuiController:
                     db = self._load_cards()
                 else:
                     db.save(self.cards_path)
+            except CardStorageReadError as exc:
+                return {"ok": False, "error": "card_storage_read_failed", "message": str(exc)}
             except OSError as exc:
                 return {
                     "ok": False,
@@ -1039,14 +967,16 @@ class GuiController:
                     "message": f"保存卡库失败（请检查目录写入权限）: {exc}",
                 }
             self.card_db = db
-
-            if queue_id:
-                records = self._read_queue_records()
-                for r in records:
-                    if r.get("id") == queue_id:
-                        r["status"] = "ingested"
-                self._write_queue_records(records)
             self._bump()
+            if queue_id:
+                try:
+                    update_queue_status(self._queue_path(), {queue_id}, "ingested")
+                except OSError as exc:
+                    return {
+                        "ok": False,
+                        "error": "queue_write_failed",
+                        "message": f"卡牌 {cid} 已写入卡库，审核状态保存失败，请重试（{exc}）",
+                    }
 
         self._append_log("success", "ingest", f"卡牌 {cid} ({name_zh or name_en}) 已{action}到双语卡库")
         return {"ok": True, "action": action, "id": cid}
@@ -1056,14 +986,11 @@ class GuiController:
         if not qid:
             return {"ok": False, "error": "缺少 queue_id"}
         with self._lock:
-            records = self._read_queue_records()
-            found = False
-            for r in records:
-                if r.get("id") == qid:
-                    r["status"] = "dismissed"
-                    found = True
+            try:
+                found = update_queue_status(self._queue_path(), {qid}, "dismissed")
+            except OSError as exc:
+                return {"ok": False, "error": "queue_write_failed", "message": f"无法更新审核队列（{exc}）"}
             if found:
-                self._write_queue_records(records)
                 self._bump()
         return {"ok": found}
 

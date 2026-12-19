@@ -13,30 +13,14 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from scarlet_gambit.data_loader import CardDatabase, CardDef, DEFAULT_CARDS_PATH
+from scarlet_gambit.pending_queue import read_queue, update_queue_status
 
 DEFAULT_QUEUE_PATH = REPO_ROOT / "pending_cards" / "queue.jsonl"
 DEFAULT_REVIEW_PATH = REPO_ROOT / "pending_cards" / "review.json"
 
 
-def _load_queue(path: Path) -> list[dict]:
-    if not path.exists():
-        return []
-    out = []
-    for line in path.read_text(encoding="utf-8", errors="ignore").splitlines():
-        line = line.strip()
-        if line:
-            out.append(json.loads(line))
-    return out
-
-
-def _save_queue(path: Path, records: list[dict]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    text = "\n".join(json.dumps(r, ensure_ascii=False) for r in records)
-    path.write_text((text + "\n") if text else "", encoding="utf-8")
-
-
 def cmd_list(queue_path: Path) -> int:
-    records = _load_queue(queue_path)
+    records = read_queue(queue_path)
     pending = [r for r in records if r.get("status", r.get("状态")) in ("pending", "待识别")]
     print(f"Queue: {queue_path} | total={len(records)} pending={len(pending)}")
     for r in pending:
@@ -48,7 +32,7 @@ def cmd_list(queue_path: Path) -> int:
 
 
 def cmd_template(queue_path: Path, out_path: Path) -> int:
-    records = _load_queue(queue_path)
+    records = read_queue(queue_path)
     pending = [r for r in records if r.get("status", r.get("状态")) in ("pending", "待识别")]
     template_items = []
     for r in pending:
@@ -108,12 +92,7 @@ def cmd_apply(review_path: Path, queue_path: Path, cards_path: Path) -> int:
             applied_qids.add(raw["queue_id"])
 
     db.save(cards_path)
-    if queue_path.exists() and applied_qids:
-        records = _load_queue(queue_path)
-        for r in records:
-            if r.get("id") in applied_qids:
-                r["status"] = "ingested"
-        _save_queue(queue_path, records)
+    update_queue_status(queue_path, applied_qids, "ingested")
 
     print(f"Applied review to {cards_path}: {stats}")
     return 0
