@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import shutil
 import subprocess
 import sys
@@ -59,6 +60,16 @@ def _sha256_file(path: Path) -> str:
         for chunk in iter(lambda: f.read(1024 * 1024), b""):
             h.update(chunk)
     return h.hexdigest()
+
+
+def _inventory(root: Path) -> dict[str, str]:
+    files: dict[str, str] = {}
+    for item in sorted(root.rglob("*")):
+        if item.is_symlink():
+            raise ValueError(f"Unexpected symlink in release: {item.name}")
+        if item.is_file():
+            files[item.relative_to(root).as_posix()] = _sha256_file(item)
+    return files
 
 
 def build_release(version: str, *, skip_pyinstaller: bool = False) -> tuple[Path, Path]:
@@ -154,6 +165,22 @@ def build_release(version: str, *, skip_pyinstaller: bool = False) -> tuple[Path
     if not exe_path.is_file():
         raise FileNotFoundError(f"Expected built executable not found: {exe_path}")
 
+    # Repacking a directory after running the app risks publishing private
+    # captures or user data. Only accept a pristine, previously built tree.
+    manifest = dist_dir / f"{APP_NAME}.files.json"
+    if skip_pyinstaller:
+        if not manifest.is_file():
+            raise ValueError("Missing build manifest or modified bundle. Run a clean build before packaging.")
+        try:
+            expected = json.loads(manifest.read_text("utf-8"))
+        except (OSError, ValueError) as exc:
+            raise ValueError(
+                "Missing build manifest or modified bundle. Run a clean build before packaging."
+            ) from exc
+        actual = _inventory(app_dir)
+        if not isinstance(expected, dict) or expected != actual:
+            raise ValueError("Missing build manifest or modified bundle. Run a clean build before packaging.")
+
     # Include .NET Framework app config (loadFromRemoteSources for Mark-of-the-Web ZIPs),
     # AGPL-3.0 license, README, and quickstart notes alongside executable.
     (app_dir / f"{APP_NAME}.exe.config").write_text(
@@ -171,6 +198,8 @@ def build_release(version: str, *, skip_pyinstaller: bool = False) -> tuple[Path
         shutil.copy2(REPO_ROOT / "README_EN.md", app_dir / "README_EN.md")
     (app_dir / "使用说明.txt").write_text(QUICKSTART_TXT, encoding="utf-8")
 
+    files = _inventory(app_dir)
+    manifest.write_text(json.dumps(files, ensure_ascii=False, indent=2), encoding="utf-8")
     zip_name = f"{APP_NAME}-{version}-win64.zip"
     zip_path = dist_dir / zip_name
     if zip_path.exists():
@@ -178,10 +207,8 @@ def build_release(version: str, *, skip_pyinstaller: bool = False) -> tuple[Path
 
     print(f"[build] Compressing {zip_path.name}...", flush=True)
     with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
-        for item in sorted(app_dir.rglob("*")):
-            if item.is_file():
-                arcname = f"{APP_NAME}/{item.relative_to(app_dir).as_posix()}"
-                zf.write(item, arcname)
+        for rel in files:
+            zf.write(app_dir / rel, f"{APP_NAME}/{rel}")
 
     digest = _sha256_file(zip_path)
     sums_path = dist_dir / "SHA256SUMS.txt"

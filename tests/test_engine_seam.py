@@ -965,6 +965,370 @@ class TestEngineSeam(unittest.TestCase):
         deck_card_101 = next(c for c in tracker_holder[0].full_deck if c.uid == 101)
         self.assertIsNone(deck_card_101.insignia)
 
+    def test_clemency_four_card_straight_flush_with_offsuit_high_or_duplicate_rank(self) -> None:
+        """Clemency detects 4-card Straight Flush even with an offsuit higher run card or duplicate rank."""
+        clemency = [OwnedInformant("inf_clemency")]
+        offsuit_high = [
+            PlayingCard("6", "rose"),
+            PlayingCard("2", "moon"),
+            PlayingCard("3", "moon"),
+            PlayingCard("4", "moon"),
+            PlayingCard("5", "moon"),
+        ]
+        br_high = self.scoring.score_play(offsuit_high, informants=clemency)
+        self.assertEqual(br_high.hand_type, "straight_flush")
+        self.assertIn("straight_flush", br_high.contained_hands)
+        self.assertEqual(br_high.scoring_indices, (1, 2, 3, 4))
+        self.assertEqual(br_high.total_score, 1140)
+
+        dup_rank = [
+            PlayingCard("3", "rose"),
+            PlayingCard("2", "moon"),
+            PlayingCard("3", "moon"),
+            PlayingCard("4", "moon"),
+            PlayingCard("5", "moon"),
+        ]
+        br_dup = self.scoring.score_play(dup_rank, informants=clemency)
+        self.assertEqual(br_dup.hand_type, "straight_flush")
+        self.assertIn("straight_flush", br_dup.contained_hands)
+        self.assertEqual(br_dup.scoring_indices, (1, 2, 3, 4))
+        self.assertEqual(br_dup.total_score, 1140)
+
+    def test_ouroboros_and_unicorn_crown_scoring_planning_and_round_reset(self) -> None:
+        """Unicorn Crown marks scoring unmarked High Cards; Ouroboros grants discards every 2 insignia plays and resets per round."""
+        unicorn = OwnedInformant("inf_unicorn_crown")
+        br_uni = self.scoring.score_play([PlayingCard("A", "moon")], informants=[unicorn])
+        self.assertEqual(br_uni.hand_type, "high_card")
+        self.assertEqual(br_uni.random_insignia_indices, (0,))
+
+        br_uni_marked = self.scoring.score_play(
+            [PlayingCard("A", "moon", insignia="seize")], informants=[unicorn]
+        )
+        self.assertEqual(br_uni_marked.random_insignia_indices, ())
+
+        br_uni_pair = self.scoring.score_play(
+            [PlayingCard("A", "moon"), PlayingCard("A", "rose")], informants=[unicorn]
+        )
+        self.assertEqual(br_uni_pair.random_insignia_indices, ())
+
+        # Ouroboros: planning (mutate_informants=False) leaves counter == 0
+        ouro = OwnedInformant("inf_ouroboros_crown")
+        br_plan = self.scoring.score_play(
+            [PlayingCard("A", "moon", insignia="seize"), PlayingCard("K", "rose", insignia="bellow")],
+            informants=[ouro],
+            mutate_informants=False,
+        )
+        self.assertEqual(br_plan.discards_gained, 1)
+        self.assertEqual(ouro.counter, 0)
+
+        # 3 committed 1-insignia plays yield discards_gained (0, 1, 0), then reset_round_counters zeroes counter
+        gained = tuple(
+            self.scoring.score_play(
+                [PlayingCard("A", "moon", insignia="seize")],
+                informants=[ouro],
+                mutate_informants=True,
+            ).discards_gained
+            for _ in range(3)
+        )
+        self.assertEqual(gained, (0, 1, 0))
+        self.assertEqual(ouro.counter, 1)
+        self.scoring.reset_round_counters([ouro])
+        self.assertEqual(ouro.counter, 0)
+
+        # PlayPlanner prefers unmarked High Card via br.random_insignia_indices (+35.0)
+        # Use morph insignia (0 bonus chips/mult) so both single Aces score identically (16).
+        hand_tie = [
+            PlayingCard("A", "moon", insignia=None),
+            PlayingCard("A", "rose", insignia="morph"),
+        ]
+        st_uni = RoundState(
+            hand=hand_tie,
+            deck_remaining=[],
+            hand_levels=default_hand_levels(),
+            informants=[OwnedInformant("inf_unicorn_crown")],
+            score_current=0,
+            score_target=10,
+            plays_left=4,
+            discards_left=0,
+        )
+        dec_uni = self.play_planner.choose_action(st_uni, rng=random.Random(1))
+        self.assertEqual(dec_uni.action, "play")
+        self.assertEqual(dec_uni.indices, (0,))
+
+        # With Ouroboros counter=1, PlayPlanner prefers marked Ace for +1 discard (+5.0)
+        st_ouro = RoundState(
+            hand=hand_tie,
+            deck_remaining=[],
+            hand_levels=default_hand_levels(),
+            informants=[OwnedInformant("inf_ouroboros_crown", counter=1)],
+            score_current=0,
+            score_target=10,
+            plays_left=4,
+            discards_left=0,
+        )
+        dec_ouro = self.play_planner.choose_action(st_ouro, rng=random.Random(1))
+        self.assertEqual(dec_ouro.action, "play")
+        self.assertEqual(dec_ouro.indices, (1,))
+
+    def test_automated_offers_disables_seals_without_mutating_originals(self) -> None:
+        """automated_offers marks seals sold_out without mutating inputs; HeadlessSimulator respects allow_manual_seals."""
+        import copy
+        from dataclasses import replace as dc_replace
+        from scarlet_gambit.engine.models import automated_offers
+
+        offers = [
+            ShopOffer(slot_index=0, card_id="inf_twin_crown", category="informant", price=5, sold_out=False),
+            ShopOffer(slot_index=1, card_id="seal_data_leak", category="seal", price=4, sold_out=False),
+        ]
+        filtered = automated_offers(offers)
+        self.assertEqual(len(filtered), 2)
+        self.assertFalse(filtered[0].sold_out)
+        self.assertTrue(filtered[1].sold_out)
+        self.assertEqual(filtered[1].slot_index, 1)
+        # Originals must remain untouched
+        self.assertFalse(offers[1].sold_out)
+
+        # Build a DB where informants & lagers are unaffordable while seal_data_leak costs 4
+        cards_mod = []
+        for c in self.db.cards:
+            if c.category in ("informant", "lager"):
+                cards_mod.append(dc_replace(c, base_price=999))
+            elif c.id == "seal_data_leak":
+                cards_mod.append(dc_replace(c, base_price=4))
+            else:
+                cards_mod.append(c)
+
+        class SealDataLeakOnlyDb(CardDatabase):
+            def by_category(self, category: str):
+                if category == "seal":
+                    return [self.get("seal_data_leak")]
+                return super().by_category(category)
+
+        rules_mod = copy.deepcopy(self.rules)
+        rules_mod["opponents"]["red_rose"]["no_interest_bonus"] = True
+        rules_mod["opponents"]["red_rose"]["remaining_discards_clue_bonus"] = 0
+        rules_mod["economy"]["base_starting_clues"] = 14
+        rules_mod["difficulties"]["I"]["regular_rounds"] = 2
+        rules_mod["difficulties"]["I"]["thresholds"] = [1, 1]
+
+        # seed=1 produces a seal in slot 3 (random.Random(1).random() == 0.134 -> wait, pick seed where first random >= 0.25)
+        seal_seed = next(s for s in range(1, 50) if random.Random(s).random() >= 0.25)
+        db_mod = SealDataLeakOnlyDb(cards_mod)
+
+        sim_auto = HeadlessSimulator(db_mod, rules_mod, mc_samples=10, allow_manual_seals=False)
+        res_auto = sim_auto.simulate_run("I", "red_rose", seed=seal_seed)
+
+        sim_manual = HeadlessSimulator(db_mod, rules_mod, mc_samples=10, allow_manual_seals=True)
+        res_manual = sim_manual.simulate_run("I", "red_rose", seed=seal_seed)
+
+        self.assertTrue(res_auto.won)
+        self.assertTrue(res_manual.won)
+        # Manual mode buys seal_data_leak (costs 4, doubles clues up to +20 => +16 net clues!)
+        self.assertGreaterEqual(res_manual.final_clues - res_auto.final_clues, 10)
+
+    def test_simulator_devouring_crown_plus_sacrifice_and_unicorn_uid_updates(self) -> None:
+        """Simulator prevents Devouring+Sacrifice crash/destruction, updates full_deck by uid, and resets Ouroboros per round."""
+        import copy
+        from unittest import mock
+        from scarlet_gambit.engine.models import ShopDecision
+        from scarlet_gambit.engine.play_planner import PlayDecision
+
+        def _make_buy_all_informants_shop():
+            def _shop_action(st: ShopState) -> ShopDecision:
+                for off in st.offers:
+                    if (
+                        not off.sold_out
+                        and off.category == "informant"
+                        and off.card_id not in {i.card_id for i in st.informants}
+                        and st.clues >= off.price
+                    ):
+                        return ShopDecision(action="buy", slot_index=off.slot_index, reason="test_buy")
+                return ShopDecision(action="next_round", reason="test_next")
+            return _shop_action
+
+        class SubsetInformantDb(CardDatabase):
+            def __init__(self, cards, inf_ids: list[str]):
+                super().__init__(cards)
+                self._inf_ids = inf_ids
+
+            def by_category(self, category: str):
+                if category == "informant":
+                    return [self.get(cid) for cid in self._inf_ids]
+                return super().by_category(category)
+
+        # --- Subcase 1: Devouring Crown + Bandit + Sacrifice (uid=101, destroy_chance=1.0) ---
+        rules_sac = copy.deepcopy(self.rules)
+        rules_sac["insignias"]["sacrifice"]["destroy_chance"] = 1.0
+        rules_sac["economy"]["base_starting_clues"] = 40
+        rules_sac["difficulties"]["I"]["regular_rounds"] = 2
+        rules_sac["difficulties"]["I"]["thresholds"] = [1, 1]
+
+        seed_deck_1 = [
+            PlayingCard("A", "rose", insignia="sacrifice", uid=101),
+            PlayingCard("A", "rose", insignia="sacrifice", uid=201),
+            PlayingCard("K", "moon", uid=102),
+            PlayingCard("Q", "feather", uid=103),
+            PlayingCard("J", "snowflake", uid=104),
+            PlayingCard("9", "rose", uid=105),
+            PlayingCard("7", "moon", uid=106),
+            PlayingCard("5", "feather", uid=107),
+        ]
+        trackers_1: list[DeckTracker] = []
+        infs_1: dict[str, OwnedInformant] = {}
+
+        sim1 = HeadlessSimulator(
+            SubsetInformantDb(list(self.db.cards), ["inf_devouring_crown", "inf_bandit"]),
+            rules_sac,
+            mc_samples=10,
+        )
+        sim1.shop_planner.choose_action = _make_buy_all_informants_shop()
+
+        def _play_1(st: RoundState, rng=None) -> PlayDecision:
+            if st.round_num == 1:
+                idx = next(i for i, c in enumerate(st.hand) if c.uid == 102)
+                return PlayDecision("play", (idx,), "high_card", 15.0, "r1")
+            for inf in st.informants:
+                infs_1[inf.card_id] = inf
+            idx = next(i for i, c in enumerate(st.hand) if c.uid == 101)
+            return PlayDecision("play", (idx,), "high_card", 15.0, "r2_sac")
+
+        sim1.play_planner.choose_action = _play_1
+        with mock.patch(
+            "scarlet_gambit.engine.simulator.DeckTracker.for_opponent",
+            side_effect=lambda opp: (trackers_1.append(DeckTracker(list(seed_deck_1))) or trackers_1[-1]),
+        ):
+            res1 = sim1.simulate_run("I", "red_rose", seed=5)
+
+        self.assertTrue(res1.won)
+        self.assertIn("inf_devouring_crown", infs_1)
+        self.assertIn("inf_bandit", infs_1)
+        c101 = next((c for c in trackers_1[0].full_deck if c.uid == 101), None)
+        self.assertIsNotNone(c101, "Devoured sacrifice card must NOT be destroyed")
+        self.assertIsNone(c101.insignia)
+        self.assertEqual(infs_1["inf_bandit"].scaled_chips, 0.0)
+        self.assertAlmostEqual(infs_1["inf_devouring_crown"].scaled_mul_mult, 1.1, places=5)
+
+        # --- Subcase 2: Control without Devouring Crown removes uid=101 by uid & scales Bandit +20 ---
+        trackers_2: list[DeckTracker] = []
+        infs_2: dict[str, OwnedInformant] = {}
+        sim2 = HeadlessSimulator(
+            SubsetInformantDb(list(self.db.cards), ["inf_bandit"]),
+            rules_sac,
+            mc_samples=10,
+        )
+        sim2.shop_planner.choose_action = _make_buy_all_informants_shop()
+
+        def _play_2(st: RoundState, rng=None) -> PlayDecision:
+            if st.round_num == 1:
+                idx = next(i for i, c in enumerate(st.hand) if c.uid == 102)
+                return PlayDecision("play", (idx,), "high_card", 15.0, "r1")
+            for inf in st.informants:
+                infs_2[inf.card_id] = inf
+            idx = next(i for i, c in enumerate(st.hand) if c.uid == 101)
+            return PlayDecision("play", (idx,), "high_card", 15.0, "r2_sac")
+
+        sim2.play_planner.choose_action = _play_2
+        with mock.patch(
+            "scarlet_gambit.engine.simulator.DeckTracker.for_opponent",
+            side_effect=lambda opp: (trackers_2.append(DeckTracker(list(seed_deck_1))) or trackers_2[-1]),
+        ):
+            res2 = sim2.simulate_run("I", "red_rose", seed=5)
+
+        self.assertTrue(res2.won)
+        self.assertIsNone(next((c for c in trackers_2[0].full_deck if c.uid == 101), None))
+        # Duplicate card uid=201 with identical rank/suit/insignia must remain intact
+        self.assertIsNotNone(next((c for c in trackers_2[0].full_deck if c.uid == 201), None))
+        self.assertEqual(infs_2["inf_bandit"].scaled_chips, 20.0)
+
+        # --- Subcase 3: Unicorn Crown updates uid=102 in full_deck by uid ---
+        seed_deck_3 = [
+            PlayingCard("K", "moon", uid=102),
+            PlayingCard("K", "moon", uid=202),
+            PlayingCard("Q", "feather", uid=103),
+            PlayingCard("J", "snowflake", uid=104),
+            PlayingCard("9", "rose", uid=105),
+            PlayingCard("7", "moon", uid=106),
+            PlayingCard("5", "feather", uid=107),
+            PlayingCard("3", "snowflake", uid=108),
+        ]
+        trackers_3: list[DeckTracker] = []
+        sim3 = HeadlessSimulator(
+            SubsetInformantDb(list(self.db.cards), ["inf_unicorn_crown"]),
+            rules_sac,
+            mc_samples=10,
+        )
+        sim3.shop_planner.choose_action = _make_buy_all_informants_shop()
+
+        def _play_3(st: RoundState, rng=None) -> PlayDecision:
+            target_uid = 103 if st.round_num == 1 else 102
+            idx = next(i for i, c in enumerate(st.hand) if c.uid == target_uid)
+            return PlayDecision("play", (idx,), "high_card", 15.0, "play_target")
+
+        sim3.play_planner.choose_action = _play_3
+        with mock.patch(
+            "scarlet_gambit.engine.simulator.DeckTracker.for_opponent",
+            side_effect=lambda opp: (trackers_3.append(DeckTracker(list(seed_deck_3))) or trackers_3[-1]),
+        ):
+            res3 = sim3.simulate_run("I", "red_rose", seed=5)
+
+        self.assertTrue(res3.won)
+        c102 = next(c for c in trackers_3[0].full_deck if c.uid == 102)
+        c202 = next(c for c in trackers_3[0].full_deck if c.uid == 202)
+        self.assertIsNotNone(c102.insignia)
+        self.assertIsNone(c202.insignia)
+
+        # --- Subcase 4: Ouroboros Crown grants +1 discard in R2 and resets counter at R3 start ---
+        rules_ouro = copy.deepcopy(self.rules)
+        rules_ouro["economy"]["base_starting_clues"] = 40
+        rules_ouro["difficulties"]["I"]["regular_rounds"] = 3
+        rules_ouro["difficulties"]["I"]["thresholds"] = [1, 45, 1]
+
+        seed_deck_4 = [
+            PlayingCard("A", "rose", insignia="morph", uid=301),
+            PlayingCard("K", "moon", insignia="morph", uid=302),
+            PlayingCard("Q", "feather", insignia="morph", uid=303),
+            PlayingCard("J", "snowflake", uid=304),
+            PlayingCard("9", "rose", uid=305),
+            PlayingCard("7", "moon", uid=306),
+            PlayingCard("5", "feather", uid=307),
+            PlayingCard("3", "snowflake", uid=308),
+        ]
+        sim4 = HeadlessSimulator(
+            SubsetInformantDb(list(self.db.cards), ["inf_ouroboros_crown"]),
+            rules_ouro,
+            mc_samples=10,
+        )
+        sim4.shop_planner.choose_action = _make_buy_all_informants_shop()
+        r2_discards_seq: list[int] = []
+        r2_play_seq = [301, 302, 303]
+        r3_counter_at_start: list[int] = []
+
+        def _play_4(st: RoundState, rng=None) -> PlayDecision:
+            if st.round_num == 1:
+                idx = next(i for i, c in enumerate(st.hand) if c.uid == 304)
+                return PlayDecision("play", (idx,), "high_card", 15.0, "r1")
+            if st.round_num == 2:
+                r2_discards_seq.append(st.discards_left)
+                uid_pick = r2_play_seq[len(r2_discards_seq) - 1]
+                idx = next(i for i, c in enumerate(st.hand) if c.uid == uid_pick)
+                return PlayDecision("play", (idx,), "high_card", 15.0, "r2_ouro")
+            ouro_inst = next(i for i in st.informants if i.card_id == "inf_ouroboros_crown")
+            r3_counter_at_start.append(ouro_inst.counter)
+            return PlayDecision("play", (0,), "high_card", 15.0, "r3")
+
+        sim4.play_planner.choose_action = _play_4
+        with mock.patch(
+            "scarlet_gambit.engine.simulator.DeckTracker.for_opponent",
+            side_effect=lambda opp: DeckTracker(list(seed_deck_4)),
+        ):
+            res4 = sim4.simulate_run("I", "red_rose", seed=5)
+
+        self.assertTrue(res4.won)
+        # Play 1 (16 pts, counter->1): discards stays 4; Play 2 (15 pts, total 31 < 45, counter->0, +1 discard):
+        # Play 3 sees discards == 5! And after Play 3 (15 pts, total 46 >= 45, counter->1), R3 starts with counter == 0!
+        self.assertEqual(r2_discards_seq, [4, 4, 5])
+        self.assertEqual(r3_counter_at_start, [0])
+
 
 if __name__ == "__main__":
     unittest.main()

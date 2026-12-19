@@ -61,6 +61,13 @@ class ScoringEngine:
                         mods[rname] += int(eff.get("value", 0))
         return mods
 
+    def reset_round_counters(self, informants: list[OwnedInformant]) -> None:
+        """Reset per-round informant counters (e.g. Ouroboros Crown) at round start."""
+        for inst in informants:
+            card = self.card_db.get(inst.card_id)
+            if card and any(e.get("op") == "grant_discard_per_insignia_played" for e in card.effects):
+                inst.counter = 0
+
     def hand_base_stats(self, hand_type: str, level: int = 1) -> tuple[int, int]:
         spec = self.hand_table[hand_type]
         lvl = max(1, int(level))
@@ -179,10 +186,21 @@ class ScoringEngine:
         if flush_idxs is not None:
             contained.add("flush")
         if straight_idxs is not None and flush_idxs is not None:
-            # Straight flush when the same straight cards form a flush (or 5-card flush+straight)
-            sf_set = set(straight_idxs) & set(flush_idxs)
-            if len(sf_set) >= needed_fs:
+            # With Clemency, the highest global straight can omit a lower
+            # suited run or pick the wrong copy of a duplicated rank.
+            if set(straight_idxs).issubset(flush_idxs):
                 contained.add("straight_flush")
+            elif needed_fs == 4:
+                for suit in ("moon", "rose", "snowflake", "feather"):
+                    suited = [i for i, c in ranked if c.suit == suit or c.is_wild_suit]
+                    if len(suited) < needed_fs:
+                        continue
+                    run = self._find_straight_indices([played[i] for i in suited], needed_fs, shortcut_straight)
+                    if run:
+                        straight_idxs = [suited[i] for i in run]
+                        flush_idxs = suited
+                        contained.add("straight_flush")
+                        break
 
         # Determine highest hand type and its natural scoring cards
         if "straight_flush" in contained:
@@ -326,6 +344,8 @@ class ScoringEngine:
         scaling_chips_gained = 0.0
         scaling_mult_gained = 0.0
         hand_upgrade_triggered: str | None = None
+        discards_gained = 0
+        random_insignia_indices: tuple[int, ...] = ()
 
         # Pre-fetch CardDefs for speed
         inf_defs = [(inst, self.card_db.get(inst.card_id)) for inst in infs]
@@ -483,6 +503,12 @@ class ScoringEngine:
                         mult += float(eff["value"]) * owned_count
                     elif op == "grant_clues":
                         clues_gained += float(eff["value"])
+                    elif op == "grant_discard_per_insignia_played":
+                        cur_counter += sum(c.insignia is not None for c in played)
+                        batches, cur_counter = divmod(cur_counter, int(eff["every"]))
+                        discards_gained += batches * int(eff["value"])
+                    elif op == "add_random_insignia_to_scoring":
+                        random_insignia_indices = tuple(i for i in scoring_indices if played[i].insignia is None)
                     elif op == "periodic_upgrade_hand":
                         cur_counter += 1
                         every = int(eff.get("every", 4))
@@ -521,6 +547,8 @@ class ScoringEngine:
             clues_gained=clues_gained,
             hand_upgrade_triggered=hand_upgrade_triggered,
             devoured_indices=devoured_indices,
+            discards_gained=discards_gained,
+            random_insignia_indices=random_insignia_indices,
         )
 
     def optimal_informant_order(self, informants: list[OwnedInformant]) -> list[int]:

@@ -12,9 +12,11 @@ from .deck_tracker import DeckTracker
 from .models import (
     OpponentConfig,
     OwnedInformant,
+    PlayingCard,
     RoundState,
     ShopOffer,
     ShopState,
+    automated_offers,
 )
 from .play_planner import PlayPlanner
 from .scoring import ScoringEngine, default_hand_levels
@@ -53,9 +55,11 @@ class HeadlessSimulator:
         card_db: CardDatabase | None = None,
         rules: dict[str, Any] | None = None,
         mc_samples: int = 60,
+        allow_manual_seals: bool = False,
     ):
         self.card_db = card_db or CardDatabase.load()
         self.rules = rules or load_rules()
+        self.allow_manual_seals = bool(allow_manual_seals)
         self.scoring = ScoringEngine(self.card_db, self.rules)
         self.play_planner = PlayPlanner(self.scoring, mc_samples=mc_samples)
         self.shop_planner = ShopPlanner(self.scoring, self.card_db, self.rules)
@@ -149,13 +153,28 @@ class HeadlessSimulator:
                 )
         return offers
 
+    @staticmethod
+    def _find_deck_index(full_deck: list[PlayingCard], card: PlayingCard) -> int | None:
+        if card.uid != 0:
+            for pos, dc in enumerate(full_deck):
+                if dc.uid == card.uid:
+                    return pos
+            return None
+        for pos, dc in enumerate(full_deck):
+            if dc == card:
+                return pos
+        return None
+
     def simulate_run(
         self,
         difficulty: str = "II",
         opponent_id: str = "red_rose",
         seed: int = 1,
+        *,
+        allow_manual_seals: bool | None = None,
     ) -> RunResult:
         rng = random.Random(seed)
+        use_manual_seals = self.allow_manual_seals if allow_manual_seals is None else bool(allow_manual_seals)
         opp = OpponentConfig.from_rules(self.rules, opponent_id)
         eff_tier = resolve_effective_difficulty_tier(opponent_id, difficulty, self.rules)
         diff = self.rules["difficulties"][eff_tier]
@@ -185,6 +204,7 @@ class HeadlessSimulator:
             plays_left = opp.plays_per_round
             discards_left = max(1, opp.discards_per_round + discard_delta + mods["discards_delta"])
 
+            self.scoring.reset_round_counters(informants)
             tracker.start_round(rng)
             hand = tracker.draw(hand_size)
             score_cur = 0
@@ -252,6 +272,7 @@ class HeadlessSimulator:
                     mutate_informants=True,
                     expected_value_mode=True,
                 )
+                discards_left += br.discards_gained
                 score_cur += br.total_score
                 if br.total_score > highest_hand:
                     highest_hand = br.total_score
@@ -259,12 +280,31 @@ class HeadlessSimulator:
                     clues += int(round(br.clues_gained))
                 if br.hand_upgrade_triggered:
                     hand_levels[br.hand_upgrade_triggered] = hand_levels.get(br.hand_upgrade_triggered, 1) + 1
-                if br.devoured_indices:
-                    devoured_uids = {played[idx].uid for idx in br.devoured_indices}
-                    tracker.full_deck = [
-                        replace(c, insignia=None) if (c.uid in devoured_uids and c.insignia is not None) else c
-                        for c in tracker.full_deck
-                    ]
+                devoured_set = set(br.devoured_indices)
+                if devoured_set:
+                    for idx in br.devoured_indices:
+                        pos = self._find_deck_index(tracker.full_deck, played[idx])
+                        if pos is not None and tracker.full_deck[pos].insignia is not None:
+                            tracker.full_deck[pos] = replace(tracker.full_deck[pos], insignia=None)
+                # Only sample actual plays. Planning must not modify the deck or
+                # advance the random stream for unchosen combinations.
+                for idx in br.random_insignia_indices:
+                    card = played[idx]
+                    mark = rng.choice(tuple(self.scoring.insignias_table))
+                    pos = self._find_deck_index(tracker.full_deck, card)
+                    if pos is not None:
+                        tracker.full_deck[pos] = replace(tracker.full_deck[pos], insignia=mark)
+                for idx in br.scoring_indices:
+                    if idx in devoured_set:
+                        continue
+                    card = played[idx]
+                    if card.insignia == "sacrifice" and rng.random() < self.scoring.insignias_table["sacrifice"]["destroy_chance"]:
+                        pos = self._find_deck_index(tracker.full_deck, card)
+                        if pos is not None:
+                            tracker.full_deck.pop(pos)
+                        for inf in informants:
+                            if inf.card_id == "inf_bandit":
+                                inf.scaled_chips += 20
                 consec_hc = (consec_hc + 1) if br.hand_type == "high_card" else 0
 
                 for i in reversed(idxs):
@@ -320,7 +360,7 @@ class HeadlessSimulator:
 
             for _step in range(15):
                 sstate = ShopState(
-                    offers=offers,
+                    offers=offers if use_manual_seals else automated_offers(offers),
                     clues=clues,
                     informants=informants,
                     hand_levels=hand_levels,
@@ -354,7 +394,7 @@ class HeadlessSimulator:
                     continue
                 if sdec.action == "buy" and 0 <= sdec.slot_index < len(offers):
                     off = offers[sdec.slot_index]
-                    if off.sold_out or clues < off.price:
+                    if off.sold_out or ((not use_manual_seals) and off.category == "seal") or clues < off.price:
                         break
                     clues -= off.price
                     offers[sdec.slot_index] = ShopOffer(

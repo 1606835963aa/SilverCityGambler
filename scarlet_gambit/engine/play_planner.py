@@ -61,10 +61,9 @@ class PlayPlanner:
         for pc in played:
             if pc.insignia == "sacrifice":
                 bonus -= 60.0
-        # If Unicorn Crown owned and easy round, High Card adds free random insignia
-        if "inf_unicorn_crown" in owned_ids and br.hand_type == "high_card":
-            if any(played[i].insignia is None for i in br.scoring_indices):
-                bonus += 35.0
+        bonus += 5.0 * br.discards_gained
+        if br.random_insignia_indices:
+            bonus += 35.0
         # Slightly prefer spending fewer high cards if tied (unless unscored/radiation wants padding)
         if not ({"inf_radiation", "inf_solitary_crown", "inf_discarded_crown"} & owned_ids):
             bonus -= sum(pc.chip_value for pc in played) * 0.25
