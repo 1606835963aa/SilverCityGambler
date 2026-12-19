@@ -351,7 +351,7 @@ for raw in sys.stdin:
 
             def _redirect_popen(cmd, **kwargs):
                 recorded_kwargs.append(dict(kwargs))
-                proc = real_popen([sys.executable, "-u", str(script), str(mode_file), str(quit_marker)], **kwargs)
+                proc = real_popen([sys.executable, "-X", "utf8", "-u", str(script), str(mode_file), str(quit_marker)], **kwargs)
                 spawned_procs.append(proc)
                 return proc
 
@@ -509,7 +509,7 @@ for raw in sys.stdin:
             real_popen = subprocess.Popen
 
             def _redirect_popen(cmd, **kwargs):
-                return real_popen([sys.executable, "-u", str(script), str(log_file), str(mode_file)], **kwargs)
+                return real_popen([sys.executable, "-X", "utf8", "-u", str(script), str(log_file), str(mode_file)], **kwargs)
 
             with mock.patch("scarlet_gambit.vision.ocr_worker.subprocess.Popen", side_effect=_redirect_popen):
                 with PersistentWinRTOcr(temp_dir=ocr_tmp, timeout_s=0.45) as ocr:
@@ -629,7 +629,7 @@ for raw in sys.stdin:
             real_popen = subprocess.Popen
 
             def _redirect_popen(cmd, **kwargs):
-                return real_popen([sys.executable, "-u", str(script), str(log_file), str(mode_file)], **kwargs)
+                return real_popen([sys.executable, "-X", "utf8", "-u", str(script), str(log_file), str(mode_file)], **kwargs)
 
             with mock.patch("scarlet_gambit.vision.ocr_worker.subprocess.Popen", side_effect=_redirect_popen):
                 with PersistentWinRTOcr(temp_dir=ocr_tmp, timeout_s=5.0) as ocr:
