@@ -563,6 +563,170 @@ for raw in sys.stdin:
             finally:
                 ctrl.shutdown()
 
+    def test_focus_game_window_restores_iconic_verifies_class_and_survives_win32_errors(self) -> None:
+        """focus_game_window restores iconic windows, verifies UnrealWindow class, and survives Win32 errors cleanly."""
+        from scarlet_gambit.runner import focus_game_window
+        from scarlet_gambit.runner.input_driver import SW_RESTORE
+
+        self.assertEqual(SW_RESTORE, 9)
+
+        class _FakeFocusWin32Gui:
+            def __init__(self) -> None:
+                self.visible: bool = True
+                self.cls_name: str = "UnrealWindow"
+                self.iconic: bool = False
+                self.fg_hwnd: int = 999
+                self.set_fg_succeeds: bool = True
+                self.raise_in: dict[str, BaseException] = {}
+                self.calls: list[tuple] = []
+
+            def _maybe_raise(self, name: str) -> None:
+                exc = self.raise_in.get(name)
+                if exc is not None:
+                    raise exc
+
+            def IsWindowVisible(self, hwnd: int) -> bool:
+                self.calls.append(("IsWindowVisible", hwnd))
+                self._maybe_raise("IsWindowVisible")
+                return self.visible
+
+            def GetClassName(self, hwnd: int) -> str:
+                self.calls.append(("GetClassName", hwnd))
+                self._maybe_raise("GetClassName")
+                return self.cls_name
+
+            def IsIconic(self, hwnd: int) -> bool:
+                self.calls.append(("IsIconic", hwnd))
+                self._maybe_raise("IsIconic")
+                return self.iconic
+
+            def ShowWindow(self, hwnd: int, cmd: int) -> bool:
+                self.calls.append(("ShowWindow", hwnd, cmd))
+                self._maybe_raise("ShowWindow")
+                self.iconic = False
+                return True
+
+            def BringWindowToTop(self, hwnd: int) -> bool:
+                self.calls.append(("BringWindowToTop", hwnd))
+                self._maybe_raise("BringWindowToTop")
+                return True
+
+            def SetForegroundWindow(self, hwnd: int) -> bool:
+                self.calls.append(("SetForegroundWindow", hwnd))
+                self._maybe_raise("SetForegroundWindow")
+                if self.set_fg_succeeds:
+                    self.fg_hwnd = hwnd
+                return True
+
+            def GetForegroundWindow(self) -> int:
+                self.calls.append(("GetForegroundWindow",))
+                self._maybe_raise("GetForegroundWindow")
+                return self.fg_hwnd
+
+        # 1. Visible non-iconic UnrealWindow: BringWindowToTop + SetForegroundWindow, NO ShowWindow
+        gui = _FakeFocusWin32Gui()
+        with (
+            mock.patch.dict(sys.modules, {"win32gui": gui}),
+            mock.patch("scarlet_gambit.runner.input_driver.sys.platform", "win32"),
+        ):
+            self.assertTrue(focus_game_window(4242))
+        self.assertIn(("BringWindowToTop", 4242), gui.calls)
+        self.assertIn(("SetForegroundWindow", 4242), gui.calls)
+        self.assertFalse(any(c[0] == "ShowWindow" for c in gui.calls))
+
+        # 2. Iconic UnrealWindow: ShowWindow(hwnd, 9) BEFORE BringWindowToTop & SetForegroundWindow
+        gui2 = _FakeFocusWin32Gui()
+        gui2.iconic = True
+        with (
+            mock.patch.dict(sys.modules, {"win32gui": gui2}),
+            mock.patch("scarlet_gambit.runner.input_driver.sys.platform", "win32"),
+        ):
+            self.assertTrue(focus_game_window(4242))
+        call_names = [c[0] for c in gui2.calls]
+        self.assertIn(("ShowWindow", 4242, 9), gui2.calls)
+        self.assertLess(call_names.index("ShowWindow"), call_names.index("BringWindowToTop"))
+        self.assertLess(call_names.index("ShowWindow"), call_names.index("SetForegroundWindow"))
+
+        # 3. Hidden, wrong-class, or invalid hwnd <= 0 -> False with 0 focus calls
+        for label, hwnd, vis, cls_name in (
+            ("hidden", 4242, False, "UnrealWindow"),
+            ("wrong_class", 4242, True, "Chrome_WidgetWin_1"),
+            ("zero_hwnd", 0, True, "UnrealWindow"),
+            ("neg_hwnd", -5, True, "UnrealWindow"),
+        ):
+            with self.subTest(case=label):
+                g = _FakeFocusWin32Gui()
+                g.visible = vis
+                g.cls_name = cls_name
+                with (
+                    mock.patch.dict(sys.modules, {"win32gui": g}),
+                    mock.patch("scarlet_gambit.runner.input_driver.sys.platform", "win32"),
+                ):
+                    self.assertFalse(focus_game_window(hwnd))
+                focus_ops = [c for c in g.calls if c[0] in ("ShowWindow", "BringWindowToTop", "SetForegroundWindow")]
+                self.assertEqual(focus_ops, [])
+
+        # 4. SetForegroundWindow raises OSError/pywintypes.error OR leaves another window focused -> False
+        gui_fg_err = _FakeFocusWin32Gui()
+        gui_fg_err.raise_in["SetForegroundWindow"] = OSError("foreground lock timeout")
+        with (
+            mock.patch.dict(sys.modules, {"win32gui": gui_fg_err}),
+            mock.patch("scarlet_gambit.runner.input_driver.sys.platform", "win32"),
+        ):
+            self.assertFalse(focus_game_window(4242))
+
+        gui_other_fg = _FakeFocusWin32Gui()
+        gui_other_fg.set_fg_succeeds = False
+        gui_other_fg.fg_hwnd = 7777
+        with (
+            mock.patch.dict(sys.modules, {"win32gui": gui_other_fg}),
+            mock.patch("scarlet_gambit.runner.input_driver.sys.platform", "win32"),
+        ):
+            self.assertFalse(focus_game_window(4242))
+
+        try:
+            import pywintypes
+        except ImportError:
+            pywintypes = None
+        if pywintypes is not None:
+            gui_pywin = _FakeFocusWin32Gui()
+            gui_pywin.raise_in["SetForegroundWindow"] = pywintypes.error(0, "SetForegroundWindow", "Denied")
+            with (
+                mock.patch.dict(sys.modules, {"win32gui": gui_pywin}),
+                mock.patch("scarlet_gambit.runner.input_driver.sys.platform", "win32"),
+            ):
+                self.assertFalse(focus_game_window(4242))
+
+        # 5. BringWindowToTop raises OSError while SetForegroundWindow succeeds -> True
+        gui_bwt_err = _FakeFocusWin32Gui()
+        gui_bwt_err.raise_in["BringWindowToTop"] = OSError("BringWindowToTop blocked")
+        with (
+            mock.patch.dict(sys.modules, {"win32gui": gui_bwt_err}),
+            mock.patch("scarlet_gambit.runner.input_driver.sys.platform", "win32"),
+        ):
+            self.assertTrue(focus_game_window(4242))
+
+        # 6. Stale-handle Win32 errors in IsWindowVisible / GetClassName / IsIconic / ShowWindow -> False
+        for err_method in ("IsWindowVisible", "GetClassName", "IsIconic", "ShowWindow", "GetForegroundWindow"):
+            with self.subTest(stale_err=err_method):
+                g_stale = _FakeFocusWin32Gui()
+                g_stale.iconic = True
+                g_stale.raise_in[err_method] = OSError(f"stale handle in {err_method}")
+                with (
+                    mock.patch.dict(sys.modules, {"win32gui": g_stale}),
+                    mock.patch("scarlet_gambit.runner.input_driver.sys.platform", "win32"),
+                ):
+                    self.assertFalse(focus_game_window(4242))
+
+        # 7. Non-Windows platform returns False without touching win32gui
+        gui_linux = _FakeFocusWin32Gui()
+        with (
+            mock.patch.dict(sys.modules, {"win32gui": gui_linux}),
+            mock.patch("scarlet_gambit.runner.input_driver.sys.platform", "linux"),
+        ):
+            self.assertFalse(focus_game_window(4242))
+        self.assertEqual(gui_linux.calls, [])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -138,6 +138,7 @@ class RunnerConfig:
     max_steps: int = 0  # 0 = unlimited
     pending_dir: Path = field(default_factory=lambda: REPO_ROOT / "pending_cards")
     save_unknown_cards: bool = True
+    auto_focus_game: bool = True
     dry_run: bool = False
 
 

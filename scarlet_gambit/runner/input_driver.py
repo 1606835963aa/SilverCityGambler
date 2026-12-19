@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ctypes
 import random
+import sys
 import threading
 import time
 from dataclasses import dataclass, field
@@ -112,8 +113,48 @@ class _INPUT(ctypes.Structure):
 
 MOUSEEVENTF_LEFTDOWN = 0x0002
 MOUSEEVENTF_LEFTUP = 0x0004
+SW_RESTORE = 9
 VK_PAUSE = 0x13
 VK_F12 = 0x7B
+
+
+def focus_game_window(hwnd: int) -> bool:
+    """Bring a visible Silver Palace (UnrealWindow) window to the foreground once on Live start.
+
+    Restores minimized windows via SW_RESTORE (9) before focusing, and returns True only when
+    GetForegroundWindow() confirms the target window owns foreground focus.
+    """
+    if sys.platform != "win32":
+        return False
+    try:
+        target = int(hwnd)
+    except (TypeError, ValueError):
+        return False
+    if target <= 0:
+        return False
+    win32_errors = _win32_error_types()
+    try:
+        import win32gui
+    except ImportError:
+        return False
+    try:
+        if not win32gui.IsWindowVisible(target):
+            return False
+        if win32gui.GetClassName(target) != "UnrealWindow":
+            return False
+        if win32gui.IsIconic(target):
+            win32gui.ShowWindow(target, SW_RESTORE)
+    except win32_errors:
+        return False
+    try:
+        win32gui.BringWindowToTop(target)
+    except win32_errors:
+        pass
+    try:
+        win32gui.SetForegroundWindow(target)
+        return int(win32gui.GetForegroundWindow()) == target
+    except win32_errors:
+        return False
 
 
 class Win32InputDriver:

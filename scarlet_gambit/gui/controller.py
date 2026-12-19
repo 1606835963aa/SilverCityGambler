@@ -32,7 +32,7 @@ from scarlet_gambit.runner.assistant import (
     ScarletGambitAssistant,
     _enable_dpi_awareness,
 )
-from scarlet_gambit.runner.input_driver import Win32InputDriver
+from scarlet_gambit.runner.input_driver import Win32InputDriver, focus_game_window
 from scarlet_gambit.settings_store import SettingsStore
 from scarlet_gambit.updater import AppUpdater, RELEASES_PAGE_URL
 from scarlet_gambit.vision.coordinates import (
@@ -214,12 +214,14 @@ class GuiController:
         updater: AppUpdater | None = None,
         enable_auto_update_check: bool | None = None,
         open_url_fn: Callable[[str], Any] | None = None,
+        focus_window_fn: Callable[[int], bool] | None = None,
     ):
         self.cards_path = Path(cards_path)
         self.pending_dir = pending_dir
         self.icons_dir = icons_dir
         self._runner_factory = runner_factory
         self._open_url_fn = open_url_fn or webbrowser.open
+        self._focus_window_fn = focus_window_fn
 
         self._lock = threading.RLock()
         self._cond = threading.Condition(self._lock)
@@ -279,6 +281,7 @@ class GuiController:
             "mc_samples": 80,
             "post_play_timeout_s": 45.0,
             "save_unknown_cards": True,
+            "auto_focus_game": True,
         }
 
         self._runner_status: str = "idle"  # idle | standby | running | stopping | error
@@ -558,6 +561,7 @@ class GuiController:
                 "verify_card_selection",
                 "dry_run",
                 "save_unknown_cards",
+                "auto_focus_game",
             ):
                 if bkey in patch:
                     self._config[bkey] = bool(patch[bkey])
@@ -596,6 +600,7 @@ class GuiController:
                 self._active_rcfg.claim_rewards_limit = self._config["claim_rewards_limit"]
                 self._active_rcfg.post_play_timeout_s = self._config["post_play_timeout_s"]
                 self._active_rcfg.save_unknown_cards = self._config["save_unknown_cards"]
+                self._active_rcfg.auto_focus_game = self._config["auto_focus_game"]
                 if (not self._config["auto_progress"]) and ("difficulty" in patch or "opponent_id" in patch):
                     self._active_rcfg.difficulty = self._config["difficulty"]
             self._bump()
@@ -650,6 +655,7 @@ class GuiController:
                 mc_samples=cfg_dict["mc_samples"],
                 pending_dir=self.pending_dir,
                 save_unknown_cards=cfg_dict["save_unknown_cards"],
+                auto_focus_game=cfg_dict["auto_focus_game"],
                 dry_run=cfg_dict["dry_run"],
             )
             self._active_rcfg = rcfg
@@ -663,6 +669,31 @@ class GuiController:
             )
             self._runner_status = "running" if gw.get("focused") else "standby"
             self._bump()
+
+        hwnd = int(gw["hwnd"]) if gw.get("hwnd") else 0
+
+        if gw.get("found") and hwnd > 0 and not rcfg.dry_run and rcfg.auto_focus_game:
+            focus_fn = self._focus_window_fn or focus_game_window
+            try:
+                focused_ok = bool(focus_fn(hwnd))
+            except Exception:
+                focused_ok = False
+            if focused_ok:
+                self._append_log("info", "focus", "已自动切回游戏窗口，准备开始执行")
+                with self._lock:
+                    if not stop_ev.is_set() and self._runner_status == "standby":
+                        self._runner_status = "running"
+                    if self._game_window.get("hwnd") == hwnd:
+                        self._game_window = {**self._game_window, "focused": True}
+                    self._bump()
+                if stop_ev.wait(0.25):
+                    return {"ok": False, "error": "cancelled"}
+            else:
+                self._append_log(
+                    "warning",
+                    "focus",
+                    "未能自动置顶游戏窗口（可能被系统拦截），请手动切回游戏窗口",
+                )
 
         if not rcfg.dry_run and not env["is_admin"] and self._runner_factory is None:
             self._append_log(
@@ -680,8 +711,6 @@ class GuiController:
             "runner",
             f"已启动 [{mode_label}] · 对手={rcfg.opponent_id} {diff_desc}（切回游戏窗口即可自动执行）",
         )
-
-        hwnd = int(gw["hwnd"]) if gw.get("hwnd") else 0
 
         def _worker() -> None:
             try:

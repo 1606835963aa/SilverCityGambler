@@ -15,7 +15,7 @@ from .state_machine import (
     parse_round,
     parse_victory_clue_gain,
 )
-from .input_driver import FailsafeTriggered, FakeInputSink, InputSink, Win32InputDriver
+from .input_driver import FailsafeTriggered, FakeInputSink, InputSink, Win32InputDriver, focus_game_window
 from .assistant import RunnerConfig, ScarletGambitAssistant
 
 __all__ = [
@@ -36,6 +36,7 @@ __all__ = [
     "FakeInputSink",
     "InputSink",
     "Win32InputDriver",
+    "focus_game_window",
     "RunnerConfig",
     "ScarletGambitAssistant",
 ]

@@ -1634,6 +1634,372 @@ console.log(JSON.stringify({ whenActive, whenIdle }));
                 ctrl.shutdown()
                 srv.stop()
 
+    def test_auto_focus_game_config_and_live_vs_dry_run_launch_gating(self) -> None:
+        """auto_focus_game defaults True, updates via API, and auto-focuses only on Live start when enabled."""
+        from unittest import mock
+        from scarlet_gambit.runner.assistant import RunnerConfig
+
+        # 1. RunnerConfig default & REST API get/post
+        self.assertTrue(RunnerConfig().auto_focus_game)
+        code, snap = _http_json(f"{self.base_url}/api/state")
+        self.assertEqual(code, 200)
+        self.assertIs(snap["config"]["auto_focus_game"], True)
+
+        code_off, body_off = _http_json(
+            f"{self.base_url}/api/runner/config",
+            method="POST",
+            payload={"auto_focus_game": False},
+            headers=self.auth_headers,
+        )
+        self.assertEqual(code_off, 200)
+        self.assertIs(body_off["config"]["auto_focus_game"], False)
+
+        code_on, body_on = _http_json(
+            f"{self.base_url}/api/runner/config",
+            method="POST",
+            payload={"auto_focus_game": True},
+            headers=self.auth_headers,
+        )
+        self.assertEqual(code_on, 200)
+        self.assertIs(body_on["config"]["auto_focus_game"], True)
+
+        # 2. Launch gating matrix with patched detect_game_window + injected focus_window_fn
+        fake_gw = {
+            "found": True,
+            "title": "SilverPalace",
+            "hwnd": 4242,
+            "width": 1920,
+            "height": 1080,
+            "focused": False,
+        }
+
+        def _make_ctrl(focus_fn):
+            started = threading.Event()
+            captured_rcfgs: list[RunnerConfig] = []
+
+            def _factory(rcfg, hwnd, logger, on_telemetry, stop_event):
+                captured_rcfgs.append(rcfg)
+
+                class _A:
+                    def run(self_inner):
+                        started.set()
+                        stop_event.wait(timeout=3.0)
+                        return 0
+
+                return _A()
+
+            ctrl = GuiController(
+                cards_path=self.cards_copy,
+                pending_dir=self.pending_dir,
+                enable_hotkeys=False,
+                enable_env_monitor=False,
+                enable_auto_update_check=False,
+                runner_factory=_factory,
+                settings_path=self._tmpdir / f"settings_af_{time.monotonic_ns()}.json",
+                feedback_queue_dir=self._tmpdir / f"fb_af_{time.monotonic_ns()}",
+                focus_window_fn=focus_fn,
+            )
+            return ctrl, started, captured_rcfgs
+
+        # Case A: dry_run=True, auto_focus_game=True -> never focuses
+        focus_calls_a: list[int] = []
+        ctrl_a, started_a, _ = _make_ctrl(lambda h: focus_calls_a.append(h) or True)
+        try:
+            ctrl_a.update_config({"dry_run": True, "auto_focus_game": True})
+            with mock.patch("scarlet_gambit.gui.controller.detect_game_window", return_value=fake_gw):
+                res_a = ctrl_a.start_runner()
+            self.assertTrue(res_a["ok"])
+            self.assertTrue(started_a.wait(timeout=2.0))
+            self.assertEqual(focus_calls_a, [])
+        finally:
+            ctrl_a.shutdown()
+
+        # Case B: dry_run=False, auto_focus_game=False -> never focuses
+        focus_calls_b: list[int] = []
+        ctrl_b, started_b, _ = _make_ctrl(lambda h: focus_calls_b.append(h) or True)
+        try:
+            ctrl_b.update_config({"dry_run": False, "auto_focus_game": False})
+            with mock.patch("scarlet_gambit.gui.controller.detect_game_window", return_value=fake_gw):
+                res_b = ctrl_b.start_runner()
+            self.assertTrue(res_b["ok"])
+            self.assertTrue(started_b.wait(timeout=2.0))
+            self.assertEqual(focus_calls_b, [])
+        finally:
+            ctrl_b.shutdown()
+
+        # Case C: dry_run=False, auto_focus_game=True (focus succeeds) -> focuses [4242], logs focus info, status running
+        focus_calls_c: list[int] = []
+        ctrl_c, started_c, rcfgs_c = _make_ctrl(lambda h: focus_calls_c.append(h) or True)
+        try:
+            ctrl_c.update_config({"dry_run": False, "auto_focus_game": True})
+            with mock.patch("scarlet_gambit.gui.controller.detect_game_window", return_value=fake_gw):
+                res_c = ctrl_c.start_runner()
+            self.assertTrue(res_c["ok"])
+            self.assertEqual(res_c["status"], "running")
+            self.assertTrue(started_c.wait(timeout=2.0))
+            self.assertEqual(focus_calls_c, [4242])
+            self.assertIs(rcfgs_c[0].auto_focus_game, True)
+            snap_c = ctrl_c.get_state_snapshot()
+            self.assertEqual(snap_c["runner"]["status"], "running")
+            focus_logs = [
+                e for e in snap_c["logs"]
+                if e["tag"] == "focus" and "已自动切回游戏窗口，准备开始执行" in e["message"]
+            ]
+            self.assertEqual(len(focus_logs), 1)
+        finally:
+            ctrl_c.shutdown()
+
+    def test_auto_focus_failure_falls_back_gracefully_and_stop_during_settle_aborts(self) -> None:
+        """Failed auto-focus falls back to standby + warning log; stop_runner during settle wait aborts launch cleanly."""
+        from unittest import mock
+
+        fake_gw = {
+            "found": True,
+            "title": "SilverPalace",
+            "hwnd": 4242,
+            "width": 1920,
+            "height": 1080,
+            "focused": False,
+        }
+
+        # Case 1: focus_window_fn returns False -> still starts in standby, logs focus warning, launches factory once
+        factory_calls_1: list = []
+        started_1 = threading.Event()
+
+        def _factory_1(rcfg, hwnd, logger, on_telemetry, stop_event):
+            factory_calls_1.append(rcfg)
+
+            class _A:
+                def run(self_inner):
+                    started_1.set()
+                    stop_event.wait(timeout=3.0)
+                    return 0
+
+            return _A()
+
+        ctrl1 = GuiController(
+            cards_path=self.cards_copy,
+            pending_dir=self.pending_dir,
+            enable_hotkeys=False,
+            enable_env_monitor=False,
+            enable_auto_update_check=False,
+            runner_factory=_factory_1,
+            settings_path=self._tmpdir / "settings_af_fail.json",
+            feedback_queue_dir=self._tmpdir / "fb_af_fail",
+            focus_window_fn=lambda _hwnd: False,
+        )
+        try:
+            ctrl1.update_config({"dry_run": False, "auto_focus_game": True})
+            with mock.patch("scarlet_gambit.gui.controller.detect_game_window", return_value=fake_gw):
+                res1 = ctrl1.start_runner()
+            self.assertEqual(res1, {"ok": True, "status": "standby"})
+            self.assertTrue(started_1.wait(timeout=2.0))
+            self.assertEqual(len(factory_calls_1), 1)
+            snap1 = ctrl1.get_state_snapshot()
+            warn_logs = [
+                e for e in snap1["logs"]
+                if e["level"] == "warning"
+                and e["tag"] == "focus"
+                and "未能自动置顶游戏窗口（可能被系统拦截），请手动切回游戏窗口" in e["message"]
+            ]
+            self.assertEqual(len(warn_logs), 1)
+        finally:
+            ctrl1.shutdown()
+
+        # Case 2: stop_runner called during 0.25s post-focus settle wait -> aborts with 0 factory calls & idle state
+        factory_calls_2: list = []
+        focus_done = threading.Event()
+
+        def _factory_2(rcfg, hwnd, logger, on_telemetry, stop_event):
+            factory_calls_2.append(rcfg)
+
+            class _A:
+                def run(self_inner):
+                    return 0
+
+            return _A()
+
+        def _focus_then_signal(_hwnd: int) -> bool:
+            focus_done.set()
+            return True
+
+        ctrl2 = GuiController(
+            cards_path=self.cards_copy,
+            pending_dir=self.pending_dir,
+            enable_hotkeys=False,
+            enable_env_monitor=False,
+            enable_auto_update_check=False,
+            runner_factory=_factory_2,
+            settings_path=self._tmpdir / "settings_af_cancel.json",
+            feedback_queue_dir=self._tmpdir / "fb_af_cancel",
+            focus_window_fn=_focus_then_signal,
+        )
+        try:
+            ctrl2.update_config({"dry_run": False, "auto_focus_game": True})
+            res2_holder: list[dict] = []
+            with mock.patch("scarlet_gambit.gui.controller.detect_game_window", return_value=fake_gw):
+                t = threading.Thread(target=lambda: res2_holder.append(ctrl2.start_runner()))
+                t.start()
+                self.assertTrue(focus_done.wait(timeout=2.0))
+                # Wait until _launch_runner transitions to running right before stop_ev.wait(0.25)
+                deadline = time.monotonic() + 2.0
+                while time.monotonic() < deadline:
+                    if ctrl2.get_state_snapshot()["runner"]["status"] == "running":
+                        break
+                    time.sleep(0.005)
+                ctrl2.stop_runner()
+                t.join(timeout=3.0)
+            self.assertFalse(t.is_alive())
+            self.assertEqual(res2_holder, [{"ok": False, "error": "cancelled"}])
+            self.assertEqual(len(factory_calls_2), 0)
+            self.assertFalse(ctrl2.is_runner_active())
+            self.assertEqual(ctrl2.get_state_snapshot()["runner"]["status"], "idle")
+        finally:
+            ctrl2.shutdown()
+
+    def test_auto_focus_game_web_ui_switch_i18n_and_config_sync(self) -> None:
+        """index.html and app.js render, localize, sync, and persist #cfg-auto-focus-game."""
+        import re
+        import subprocess
+
+        with urllib.request.urlopen(f"{self.base_url}/", timeout=5) as resp:
+            self.assertEqual(resp.status, 200)
+            html = resp.read().decode("utf-8")
+        with urllib.request.urlopen(f"{self.base_url}/app.js", timeout=5) as resp:
+            self.assertEqual(resp.status, 200)
+            js_src = resp.read().decode("utf-8")
+
+        # 1. HTML switch markup (checked by default) & data-i18n attributes
+        self.assertRegex(
+            html,
+            r'<input[^>]*type="checkbox"[^>]*id="cfg-auto-focus-game"[^>]*checked\b',
+        )
+        self.assertIn('data-i18n="cfg_auto_focus_game"', html)
+        self.assertIn('data-i18n="cfg_auto_focus_game_desc"', html)
+
+        # 2. Node VM verification of I18N, renderSnapshot sync, and bindEvents POST payload
+        node_bin = shutil.which("node")
+        self.assertIsNotNone(node_bin, "node is required for JS verification")
+        driver = r"""
+const vm = require("vm");
+const fs = require("fs");
+const jsSrc = fs.readFileSync(0, "utf8").replace(/\bbootstrap\(\);\s*$/, "");
+
+const elements = new Map();
+function makeEl(sel) {
+  const listeners = {};
+  const classes = new Set();
+  return {
+    id: sel.replace(/^#/, ""),
+    value: "",
+    checked: false,
+    disabled: false,
+    textContent: "",
+    innerHTML: "",
+    placeholder: "",
+    style: {},
+    dataset: {},
+    scrollTop: 0,
+    scrollHeight: 0,
+    classList: {
+      add(c) { classes.add(c); },
+      remove(c) { classes.delete(c); },
+      toggle(c, force) {
+        if (force === undefined) {
+          if (classes.has(c)) { classes.delete(c); return false; }
+          classes.add(c); return true;
+        }
+        if (force) classes.add(c); else classes.delete(c);
+        return Boolean(force);
+      },
+      contains(c) { return classes.has(c); },
+    },
+    addEventListener(ev, fn) { (listeners[ev] ||= []).push(fn); },
+    dispatch(ev, evtObj) { return (listeners[ev] || []).map((fn) => fn(evtObj)); },
+    focus() {},
+    reset() {},
+  };
+}
+function getEl(sel) {
+  if (!elements.has(sel)) elements.set(sel, makeEl(sel));
+  return elements.get(sel);
+}
+
+const fetchCalls = [];
+const sandbox = {
+  document: {
+    querySelector(sel) {
+      if (sel === 'meta[name="sg-token"]') return { content: "tok" };
+      return getEl(sel);
+    },
+    querySelectorAll() { return []; },
+    addEventListener() {},
+    activeElement: null,
+    documentElement: { setAttribute() {}, lang: "zh-CN" },
+    body: { classList: { toggle() {}, remove() {} } },
+  },
+  localStorage: { getItem() { return null; }, setItem() {} },
+  fetch: async (path, opts) => {
+    fetchCalls.push({ path, method: opts?.method || "GET", body: opts?.body ? JSON.parse(opts.body) : null });
+    return { ok: true, json: async () => ({ ok: true }) };
+  },
+  window: {},
+  console,
+  setTimeout,
+  clearTimeout,
+};
+
+vm.runInNewContext(jsSrc + "\nthis.__exports = { I18N, renderSnapshot, bindEvents };", sandbox);
+const { I18N, renderSnapshot, bindEvents } = sandbox.__exports;
+
+bindEvents();
+renderSnapshot({ config: {} });
+const checkedWhenOmitted = getEl("#cfg-auto-focus-game").checked;
+renderSnapshot({ config: { auto_focus_game: false } });
+const checkedWhenFalse = getEl("#cfg-auto-focus-game").checked;
+renderSnapshot({ config: { auto_focus_game: true } });
+const checkedWhenTrue = getEl("#cfg-auto-focus-game").checked;
+
+getEl("#cfg-auto-focus-game").checked = false;
+getEl("#cfg-auto-focus-game").dispatch("change", { target: getEl("#cfg-auto-focus-game") });
+getEl("#cfg-auto-focus-game").checked = true;
+getEl("#cfg-auto-focus-game").dispatch("change", { target: getEl("#cfg-auto-focus-game") });
+
+console.log(JSON.stringify({
+  zhTitle: I18N.zh.cfg_auto_focus_game || "",
+  zhDesc: I18N.zh.cfg_auto_focus_game_desc || "",
+  enTitle: I18N.en.cfg_auto_focus_game || "",
+  enDesc: I18N.en.cfg_auto_focus_game_desc || "",
+  checkedWhenOmitted,
+  checkedWhenFalse,
+  checkedWhenTrue,
+  fetchCalls,
+}));
+"""
+        proc = subprocess.run(
+            [str(node_bin), "-e", driver],
+            input=js_src,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=True,
+        )
+        out = json.loads(proc.stdout)
+        self.assertTrue(out["zhTitle"].strip())
+        self.assertTrue(out["zhDesc"].strip())
+        self.assertTrue(out["enTitle"].strip())
+        self.assertTrue(out["enDesc"].strip())
+        self.assertTrue(out["checkedWhenOmitted"])
+        self.assertFalse(out["checkedWhenFalse"])
+        self.assertTrue(out["checkedWhenTrue"])
+        self.assertEqual(
+            out["fetchCalls"],
+            [
+                {"path": "/api/runner/config", "method": "POST", "body": {"auto_focus_game": False}},
+                {"path": "/api/runner/config", "method": "POST", "body": {"auto_focus_game": True}},
+            ],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

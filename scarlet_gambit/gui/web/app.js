@@ -90,6 +90,8 @@ const I18N = {
     cfg_claim_limit: "领取轮数上限",
     claim_hint_count: "已开启按次领奖：每通关一局将自动消耗空闲行程领取竞秘奖励，领满设定次数后自动切回跳过（绝不花结晶买体力）。",
     claim_hint_drain: "已开启体力打空：通关后自动领取奖励并续局，余量不足整批时自动点 [-] 凑整，低于 5 点安全停机（绝不花结晶买体力）。",
+    cfg_auto_focus_game: "启动时自动切回游戏窗口",
+    cfg_auto_focus_game_desc: "仅在「自动实战」点击开始时置顶一次游戏窗口，只读演练与运行途中绝不抢占焦点",
     cfg_verify_selection: "选牌视觉校验与自动补点",
     cfg_verify_selection_desc: "选完牌自动核对弹起状态，漏点补点、误选取消，多次失败则重置选区绝不错牌",
     cfg_auto_progress: "自动顺序推关（I → VIII）",
@@ -291,6 +293,8 @@ const I18N = {
     cfg_claim_limit: "Max Claim Runs",
     claim_hint_count: "Will spend Free Time to claim Contention Rewards up to the set count, then revert to Skip (never buys stamina with Crystals).",
     claim_hint_drain: "Will claim rewards and re-challenge until Free Time drops below 5, tapping [-] to fit partial batches (never buys stamina with Crystals).",
+    cfg_auto_focus_game: "Auto-Focus Game on Live Start",
+    cfg_auto_focus_game_desc: "Brings the game window to front once when starting Live Auto; never steals focus in Dry-Run or mid-run",
     cfg_verify_selection: "Visual Selection Check & Repair",
     cfg_verify_selection_desc: "Verifies raised cards after clicking, repairs missed/extra picks, or resets hand before playing",
     cfg_auto_progress: "Auto Progression (I → VIII)",
@@ -736,6 +740,7 @@ function renderSnapshot(snap) {
       : "";
     $("#cfg-claim-hint").textContent = `${t("claim_hint_drain")}${ftBit}${progNote}`;
   }
+  $("#cfg-auto-focus-game").checked = cfg.auto_focus_game !== false;
   $("#cfg-verify-selection").checked = cfg.verify_card_selection !== false;
   $("#cfg-auto-progress").checked = Boolean(cfg.auto_progress);
   updateConfigFieldHints(cfg, active);
@@ -1488,6 +1493,7 @@ function bindEvents() {
     });
   }
   $("#cfg-claim-mode").addEventListener("change", (e) => apiPost("/api/runner/config", { claim_rewards_mode: e.target.value }));
+  $("#cfg-auto-focus-game").addEventListener("change", (e) => apiPost("/api/runner/config", { auto_focus_game: e.target.checked }));
   $("#cfg-verify-selection").addEventListener("change", (e) => apiPost("/api/runner/config", { verify_card_selection: e.target.checked }));
   $("#cfg-auto-progress").addEventListener("change", (e) => apiPost("/api/runner/config", { auto_progress: e.target.checked }));
   $("#cfg-auto-shop").addEventListener("change", (e) => apiPost("/api/runner/config", { auto_shop: e.target.checked }));
