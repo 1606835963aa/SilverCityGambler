@@ -130,7 +130,7 @@ class _FakeWin32Env:
 class TestInputAndOcrHardening(unittest.TestCase):
     def _patch_os(self, env: _FakeWin32Env):
         return (
-            mock.patch("scarlet_gambit.runner.input_driver.ctypes.WinDLL", return_value=env.user32),
+            mock.patch("scarlet_gambit.runner.input_driver.ctypes.WinDLL", create=True, return_value=env.user32),
             mock.patch.dict(sys.modules, {"win32gui": env.win32gui, "win32process": env.win32process}),
             mock.patch("scarlet_gambit.runner.input_driver.time.sleep", return_value=None),
         )
@@ -808,6 +808,9 @@ for raw in sys.stdin:
                 self.calls.append(("GetClassName", hwnd))
                 self._maybe_raise("GetClassName")
                 return self.cls_name
+
+            def GetWindowText(self, hwnd: int) -> str:
+                return "Silver Palace"
 
             def IsIconic(self, hwnd: int) -> bool:
                 self.calls.append(("IsIconic", hwnd))

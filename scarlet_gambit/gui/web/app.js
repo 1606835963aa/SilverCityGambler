@@ -1812,8 +1812,12 @@ function bindEvents() {
   $("#btn-pending-dismiss").addEventListener("click", async () => {
     const qid = $("#pf-queue-id").value;
     if (!qid) return;
-    await apiPost("/api/pending/dismiss", { queue_id: qid });
-    showToast(state.lang === "zh" ? "已忽略该待审核条目" : "Pending item dismissed");
+    const res = await apiPost("/api/pending/dismiss", { queue_id: qid });
+    if (res.ok) {
+      showToast(state.lang === "zh" ? "已忽略该待审核条目" : "Pending item dismissed");
+    } else {
+      showToast(res.message || (state.lang === "zh" ? "条目状态已变更，请重新查看" : "The item has changed. Check the updated list."));
+    }
     await loadPending();
   });
 
@@ -1831,7 +1835,7 @@ function bindEvents() {
       effect_en: $("#pf-effect-en").value,
     });
     if (!res.ok) {
-      showToast(res.error || "保存失败");
+      showToast(res.message || res.error || "保存失败");
       return;
     }
     state.manualAddMode = false;

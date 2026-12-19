@@ -63,10 +63,27 @@ def _line_center(line: dict[str, Any]) -> tuple[float, float]:
     return (x0 + x1) / 2.0, (y0 + y1) / 2.0
 
 
-def _any_kw(text_norm: str, keywords: Sequence[str]) -> bool:
+def _any_kw(text_norm: str, raw_text: str, keywords: Sequence[str]) -> bool:
+    """Keep OCR whitespace tolerance, but distinguish English labels from prose.
+
+    In text_norm a space separates OCR lines, never words within one line.
+    """
     for kw in keywords:
         nkw = normalize_text(kw)
-        if nkw and nkw in text_norm:
+        if not nkw or nkw not in text_norm:
+            continue
+        if nkw in ("start", "begin"):
+            # "Round Start" and card descriptions such as "Starts at +50 Chips".
+            if re.search(rf"(?:^| ){nkw}(?:game|match|stage|challenge)?(?: |$)", text_norm):
+                return True
+        elif nkw == "opponent":
+            if re.search(r"(?:^| )(?:selectopponent|opponent(?:selection|select)?)(?: |$)", text_norm):
+                return True
+        elif nkw in ("locked", "play", "discard", "ok"):
+            # Retain word boundaries for "Stage Locked" vs "Unlocked" and Play vs Plays.
+            if re.search(rf"(?<![a-z]){nkw}(?![a-z])", raw_text, re.IGNORECASE):
+                return True
+        else:
             return True
     return False
 
@@ -104,12 +121,13 @@ def classify_screen_state(
       - `clear_rewards` & `clear_first_reward` & `clear_summary` take precedence over `victory`
     """
     lines = _extract_lines(ocr_or_lines)
-    norm_lines = [normalize_text(ln.get("text") or "") for ln in lines]
-    full_norm = " ".join(norm_lines)
+    texts = [ln.get("text") or "" for ln in lines]
+    full_norm = " ".join(map(normalize_text, texts))
+    raw_text = "\n".join(texts)
 
     def has_ui(key: str) -> bool:
         for loc in locales:
-            if _any_kw(full_norm, loc.ui.get(key, [])):
+            if _any_kw(full_norm, raw_text, loc.ui.get(key, [])):
                 return True
         return False
 
@@ -159,8 +177,23 @@ def classify_screen_state(
     if has_ui("summary_markers"):
         return "clear_summary"
 
-    # 6. Level selection screen (MUST precede shop! Diff VI-VIII room effects mention '桌边服务'!)
-    if has_ui("level_select") or has_ui("start_game"):
+    # 6. Explicit stage labels precede shop headers (room effects can mention Table Service).
+    if has_ui("level_select"):
+        return "level_select"
+
+    # OCR can split "Round Start" or "Opponent Score" across two lines. Check
+    # corroborating controls before treating an isolated Start/Opponent as navigation.
+    if has_ui("next_round") and (has_ui("reroll") or has_ui("purchase")):
+        return "shop"
+    if (
+        re.search(r"\b(?:round\s*start|opponent\s*score)\b", raw_text, re.IGNORECASE)
+        and parse_round(lines) is not None
+        and not has_hand_cards
+        and not has_ui("play")
+        and not has_ui("victory_clues")
+    ):
+        return "round_banner"
+    if has_ui("start_game"):
         return "level_select"
 
     # 7. Shop (Table Service) — guard against tutorial popups mentioning '桌边服务' in body text!
@@ -170,7 +203,7 @@ def classify_screen_state(
         [kw for loc in locales for kw in loc.ui.get("confirm", [])],
         y_min=850,
     ) is not None
-    if (has_ui("shop_headers") and not has_bottom_confirm) or (has_ui("next_round") and (has_ui("reroll") or has_ui("purchase"))):
+    if has_ui("shop_headers") and not has_bottom_confirm:
         return "shop"
 
     # 7.5 Tutorial / info modal popup with bottom Confirm ('确定') button (NEVER when Cancel is present!)
@@ -657,10 +690,11 @@ def compute_shop_snapshot(
 def is_stage_locked(ocr_or_lines: Any, locales: Sequence[LocalePack]) -> bool:
     """Explicit lock detection without false positives from stage modifiers containing '锁'."""
     lines = _extract_lines(ocr_or_lines)
-    full_norm = " ".join(normalize_text(ln.get("text") or "") for ln in lines)
-    # If the Start button is explicitly visible and enabled, stage is unlocked
+    texts = [ln.get("text") or "" for ln in lines]
+    full_norm = " ".join(map(normalize_text, texts))
+    raw_text = "\n".join(texts)
     for loc in locales:
-        if _any_kw(full_norm, loc.ui.get("locked_markers", [])):
+        if _any_kw(full_norm, raw_text, loc.ui.get("locked_markers", [])):
             return True
     return False
 
@@ -675,12 +709,9 @@ def find_button_center(
 ) -> tuple[int, int] | None:
     """Locate the center of a clickable UI button matching any keyword within bounds."""
     lines = _extract_lines(ocr_or_lines)
-    norm_kws = [normalize_text(k) for k in keywords if normalize_text(k)]
     for ln in lines:
-        txt_norm = normalize_text(ln.get("text") or "")
-        if not txt_norm:
-            continue
-        if not any(kw in txt_norm for kw in norm_kws):
+        raw = ln.get("text") or ""
+        if not raw or not _any_kw(normalize_text(raw), raw, keywords):
             continue
         x0, y0, x1, y1 = _line_bbox(ln)
         if x1 <= x0 and y1 <= y0:

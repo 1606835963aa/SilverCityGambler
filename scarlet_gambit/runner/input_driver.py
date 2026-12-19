@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import ctypes
 import random
+import re
 import sys
 import threading
 import time
 from dataclasses import dataclass, field
-from typing import Protocol
+from typing import Any, Protocol
 
 from scarlet_gambit.vision.coordinates import ViewportTransform
 
@@ -118,6 +119,46 @@ VK_PAUSE = 0x13
 VK_F12 = 0x7B
 
 
+_GAME_TITLE = re.compile(r"(?:silver\s*palace|白银之城|白銀之城)(?:\s*(?:客户端|客戶端|client))?", re.IGNORECASE)
+
+
+def detect_game_window() -> dict[str, Any]:
+    """Share one positive identification rule between the GUI and CLI. Never guess by window size."""
+    empty = {"found": False, "title": "", "hwnd": None, "width": 0, "height": 0, "focused": False}
+    if sys.platform != "win32":
+        return empty
+    errors = _win32_error_types()
+    matches = []
+
+    def visit(hwnd: int, _: object) -> bool:
+        try:
+            if not win32gui.IsWindowVisible(hwnd) or win32gui.GetClassName(hwnd) != "UnrealWindow":
+                return True
+            title = win32gui.GetWindowText(hwnd).strip()
+            if not _GAME_TITLE.fullmatch(title):
+                return True
+            left, top, right, bottom = win32gui.GetClientRect(hwnd)
+            if right > left and bottom > top:
+                matches.append({
+                    "found": True, "title": title, "hwnd": int(hwnd),
+                    "width": right - left, "height": bottom - top, "focused": hwnd == foreground,
+                })
+        except errors:
+            pass  # A window may disappear during enumeration.
+        return True
+
+    try:
+        import win32gui
+
+        foreground = win32gui.GetForegroundWindow()
+        win32gui.EnumWindows(visit, None)
+    except errors + (ImportError,):
+        return empty
+    if len(matches) == 1:
+        return matches[0]
+    return next((window for window in matches if window["focused"]), empty)
+
+
 def focus_game_window(hwnd: int) -> bool:
     """Bring a visible Silver Palace (UnrealWindow) window to the foreground once on Live start.
 
@@ -141,6 +182,8 @@ def focus_game_window(hwnd: int) -> bool:
         if not win32gui.IsWindowVisible(target):
             return False
         if win32gui.GetClassName(target) != "UnrealWindow":
+            return False
+        if not _GAME_TITLE.fullmatch(win32gui.GetWindowText(target).strip()):
             return False
         iconic = bool(win32gui.IsIconic(target))
         if not iconic and int(win32gui.GetForegroundWindow()) == target:

@@ -86,7 +86,7 @@ from scarlet_gambit.vision.stage_vision import (
     inspect_level_select_stages,
     pick_next_uncleared_stage,
 )
-from .input_driver import FailsafeTriggered, FocusLost, InputSink, Win32InputDriver, _win32_error_types
+from .input_driver import FailsafeTriggered, FocusLost, InputSink, Win32InputDriver, _win32_error_types, detect_game_window
 from .replay_recorder import (
     RecordingInputSink,
     ReplayConfig,
@@ -216,6 +216,7 @@ class ScarletGambitAssistant:
         self._round_target_cache: int | None = None
         self._round_score_max: int = 0
         self._round_plays_left: int = self.opponent.plays_per_round
+        self._no_plays_since: float | None = None
         self._round_plays_used: int = 0
         self._round_discards_left: int = self._default_round_discards()
         self.reroll_cost: int = int(self.rules["economy"]["reroll_base_cost"])
@@ -246,6 +247,7 @@ class ScarletGambitAssistant:
         self._pending_buy_clues_before: int | None = None
         self._pending_buy_owned_before: int | None = None
         self._pending_buy_seals_before: int | None = None
+        self._pending_buy_waits = 0
         self._pending_data_leak_use: bool = False
         self._pending_data_leak_slot_idx: int = 0
         self._pending_data_leak_seals_total: int = 1
@@ -275,6 +277,8 @@ class ScarletGambitAssistant:
         self._stable_small_hand_sig: tuple[int, int, int] | None = None
         self._stable_small_hand_ticks: int = 0
         self._opponent_switch_attempts: int = 0
+        # None when attaching directly to an existing stage, False while navigating the menu.
+        self._menu_opponent_confirmed: bool | None = None
         self._free_time_remaining: int | None = None
         self._rewards_claimed_runs: int = 0
         self._stamina_exhausted: bool = False
@@ -314,6 +318,7 @@ class ScarletGambitAssistant:
         self._round_target_cache = None
         self._round_score_max = 0
         self._round_plays_left = self.opponent.plays_per_round
+        self._no_plays_since = None
         self._round_plays_used = 0
         self._round_discards_left = self._default_round_discards()
         self._last_play_ts = 0.0
@@ -435,14 +440,13 @@ class ScarletGambitAssistant:
         self,
         ocr_lines: list[dict[str, Any]],
         state: str,
+        det_opp: str | None,
         total_rounds_hint: int | None = None,
     ) -> None:
-        """Auto-sync opponent & effective difficulty tier when live UI reveals a different opponent/lounge."""
-        det_opp = detect_opponent_from_ocr(ocr_lines, left_only=False)
+        """Sync the active run without overwriting the user's opponent selection."""
         opp_changed = False
         if det_opp is not None and det_opp in self.rules.get("opponents", {}) and det_opp != self.opponent.id:
             self.opponent = OpponentConfig.from_rules(self.rules, det_opp)
-            self.cfg.opponent_id = det_opp
             opp_changed = True
             if state == "level_select" or self.current_round <= 1:
                 self.tracker = DeckTracker.for_opponent(self.opponent)
@@ -777,8 +781,6 @@ class ScarletGambitAssistant:
             cy = (y0 + y1) / 2.0
             if not (min_y <= cy <= max_y and 1480.0 <= cx <= 1780.0):
                 continue
-            if slot_center is not None and abs(cx - slot_center[0]) > 110.0:
-                continue
             txt_norm = normalize_text(ln.get("text") or "")
             if not txt_norm or any(st in txt_norm for st in sell_tokens):
                 continue
@@ -794,7 +796,7 @@ class ScarletGambitAssistant:
             for kw in self._ui_keywords(key)
             if len(normalize_text(kw)) >= 2
         } | {"购买", "purchase", "buy", "火漆印章", "waxseal", "waxseals"}
-        tooltip_lines: list[tuple[float, str]] = []
+        tooltip_lines: list[str] = []
         for ln in ocr_lines:
             txt = (ln.get("text") or "").strip()
             if not txt:
@@ -814,23 +816,22 @@ class ScarletGambitAssistant:
                     continue
                 if re.fullmatch(r"\d+[|丨]?购", norm_txt):
                     continue
-                tooltip_lines.append((y0, txt))
-        if not tooltip_lines:
+                tooltip_lines.append(txt)
+        # Shop text can show through the popup. Require a unique, exact name or
+        # alias before using a seal. An effect may contradict a name but cannot authorize Use.
+        names = {
+            card.id for txt in tooltip_lines
+            if (card := self.card_db.lookup(txt, category_hint="seal", fuzzy_cutoff=1.0))
+            and card.category == "seal"
+        }
+        if len(names) != 1:
             return None
-        tooltip_lines.sort(key=lambda item: item[0])
-        for _, txt in tooltip_lines:
-            card = self.card_db.lookup(txt, category_hint="seal")
-            if card is not None and card.category == "seal":
-                return card.id
-        body = " ".join(txt for _, txt in tooltip_lines)
-        card = self.card_db.lookup("", effect_text=body, category_hint="seal")
-        if card is not None and card.category == "seal":
-            return card.id
-        for _, txt in tooltip_lines:
-            card = self.card_db.lookup("", effect_text=txt, category_hint="seal")
-            if card is not None and card.category == "seal":
-                return card.id
-        return None
+        name = names.pop()
+        for txt in tooltip_lines:
+            effect = self.card_db.lookup("", effect_text=txt, category_hint="seal")
+            if effect is not None and effect.id != name:
+                return None
+        return name
 
     def _step_pending_data_leak(
         self,
@@ -903,21 +904,33 @@ class ScarletGambitAssistant:
             self._shop_no_change_retries = 0
             return "shop_data_leak_timeout"
 
+        # A successful input is not an acknowledgement. Wait for the HUD or the timeout
+        # without toggling the tray or clicking Use again on a stale popup.
+        if self._pending_data_leak_use_clicked:
+            self._pending_data_leak_ticks += 1
+            return "shop_waiting_data_leak"
+
         slot_center = get_wax_seal_slot_center(
             self._pending_data_leak_slot_idx,
             self._pending_data_leak_seals_total,
         )
+        if slot_center is None:
+            self._reset_pending_data_leak()
+            return None
+
         use_btn = self._find_wax_seal_use_button(obs.ocr_lines, slot_center)
         if use_btn is not None:
             popup_card_id = self._detect_wax_seal_popup_card_id(obs.ocr_lines)
-            if popup_card_id is not None and popup_card_id != "seal_data_leak":
+            # Slot centres are 77 px apart. Never accept a neighbouring slot or an
+            # unidentified tooltip, even if a valid Use button is visible there.
+            if abs(use_btn[0] - slot_center[0]) > 30 or popup_card_id != "seal_data_leak":
                 self.input_sink.click(
                     NEUTRAL_CURSOR_POS[0],
                     NEUTRAL_CURSOR_POS[1],
                     reason="abort_data_leak_wrong_seal",
                 )
                 self.log(
-                    f"[shop] 检测到火漆弹窗并非「溢流」（识别为 {popup_card_id}），安全中止点击并关闭弹窗"
+                    f"[shop] 无法确认目标槽位为「溢流」（识别为 {popup_card_id}），取消使用并关闭弹窗"
                 )
                 self._reset_pending_data_leak()
                 self._last_shop_snapshot = ""
@@ -928,10 +941,6 @@ class ScarletGambitAssistant:
             self.input_sink.click(use_btn[0], use_btn[1], reason="use_data_leak")
             self.log(f"[shop] 点击使用火漆印章「溢流」({use_btn[0]}, {use_btn[1]})")
             return "shop_use_data_leak"
-
-        if slot_center is None:
-            self._reset_pending_data_leak()
-            return None
 
         self._pending_data_leak_ticks += 1
         self.input_sink.click(
@@ -1205,7 +1214,20 @@ class ScarletGambitAssistant:
                         and self._pending_buy_seals_before is not None
                         and hud.seals_owned > self._pending_buy_seals_before
                     )
-                    if (slot_gone or owned_rose or seals_rose) and pend.slot_index not in self._recorded_shop_buys:
+                    # A missing OCR result for this slot is not a sold-out marker. Other
+                    # slots may already be sold out and both HUD counters can lag.
+                    paid = (
+                        self._pending_buy_clues_before is not None
+                        and clues is not None and pend.price > 0
+                        and self._pending_buy_clues_before - clues == pend.price
+                    )
+                    confirmed = owned_rose or seals_rose or (
+                        slot_gone and (paid or (cur_off is not None and cur_off.sold_out_confirmed))
+                    )
+                    if not confirmed and slot_gone and self.cfg.auto_shop and self._pending_buy_waits < SHOP_MAX_SETTLE_WAITS:
+                        self._pending_buy_waits += 1
+                        return "shop_waiting_purchase"
+                    if confirmed and pend.slot_index not in self._recorded_shop_buys:
                         self._apply_confirmed_purchase(pend, self._pending_buy_clues_before)
                         self._recorded_shop_buys.add(pend.slot_index)
                         if pend.category == "seal" and pend.card_id == "seal_data_leak" and self.cfg.auto_shop:
@@ -1233,7 +1255,7 @@ class ScarletGambitAssistant:
                                 hud.seals_owned is not None and hud.seals_owned >= seals_total
                             )
                             confirmed_data_leak_buy = True
-                    elif not slot_gone and not owned_rose and not seals_rose:
+                    elif not confirmed:
                         self.log(
                             f"[shop] 上次购买槽位 {pend.slot_index}（{pend.card_id or pend.raw_name}）未生效，不计入倍率/线人"
                         )
@@ -1347,7 +1369,7 @@ class ScarletGambitAssistant:
         seals_max = hud.seals_max if (hud.seals_max is not None and hud.seals_max > 0) else self.opponent.seal_slots
         seals_full = hud.seals_owned is not None and hud.seals_owned >= seals_max
         sstate = ShopState(
-            offers=automated_offers(offers, allow_data_leak=True, seals_full=seals_full),
+            offers=automated_offers(offers, allow_data_leak=hud.seals_owned is not None, seals_full=seals_full),
             clues=clues,
             informants=self.informants,
             hand_levels=self.hand_levels,
@@ -1492,6 +1514,7 @@ class ScarletGambitAssistant:
             self.clue_ledger.on_spend(off.price)
             # Defer committing hand_levels / informants until next frame verifies the buy actually succeeded!
             self._pending_buy_offer = off
+            self._pending_buy_waits = 0
             self._pending_buy_clues_before = clues
             self._pending_buy_owned_before = hud.informants_owned
             self._pending_buy_seals_before = hud.seals_owned
@@ -1551,6 +1574,19 @@ class ScarletGambitAssistant:
             plays_left=plays_left,
             discards_left=discards_left,
         )
+
+        # The old hand can stay visible throughout final scoring. Never reset, discard
+        # or play from it, even if the next OCR sample loses the remaining-play label.
+        if plays_left <= 0:
+            now = time.monotonic()
+            if self._no_plays_since is None:
+                self._no_plays_since = now
+            elif not self.cfg.dry_run and now - self._no_plays_since >= self.cfg.post_play_timeout_s:
+                self.log("[play] 出牌次数已用尽，等待结算超时，停止操作")
+                self._emit_telemetry(screen_state="stopped_unconfirmed", last_outcome="stopped_unconfirmed")
+                return "stopped_unconfirmed"
+            return "waiting_round_end"
+        self._no_plays_since = None
 
         if obs.frame_rgb is None:
             return "waiting_frame"
@@ -2123,6 +2159,7 @@ class ScarletGambitAssistant:
             self._retry_layout_ticks = 0
         if state != "in_game":
             self._stuck_selected_ticks = 0
+            self._no_plays_since = None
             self._stable_small_hand_sig = None
             self._stable_small_hand_ticks = 0
         if state != "stamina_popup":
@@ -2138,7 +2175,15 @@ class ScarletGambitAssistant:
         if state in ("victory", "finale_choice", "shop", "clear_rewards"):
             self._in_defeat_settlement = False
         if state in ("level_select", "round_banner"):
-            self._sync_detected_opponent_and_lounge(obs.ocr_lines, state, total_rounds_hint=hud.total_rounds)
+            detected = detect_opponent_from_ocr(obs.ocr_lines)
+            if state == "level_select" and self._menu_opponent_confirmed is not None:
+                if not self._menu_opponent_confirmed or (detected and detected != self.cfg.opponent_id):
+                    self.log(f"[nav] 选关页无法确认目标对手 {self.cfg.opponent_id}（识别到 {detected}），停止开局")
+                    self._emit_telemetry(screen_state="stopped_unconfirmed", last_outcome="opponent_select_mismatch")
+                    return "opponent_select_mismatch"
+                # A confirmed challenge is sufficient when the next page omits the name.
+                detected = self.cfg.opponent_id
+            self._sync_detected_opponent_and_lounge(obs.ocr_lines, state, detected, total_rounds_hint=hud.total_rounds)
         if hud.round_num:
             if hud.round_num == 1 and self.current_round > 1:
                 # Guard against single-frame OCR digit drop ('11/12' -> '1/12'): require explicit Round-1 target <= 300!
@@ -2549,8 +2594,12 @@ class ScarletGambitAssistant:
                 return "stopped_single_run_done"
 
             # Verify highlighted opponent matches target BEFORE checking clear progress or clicking Challenge!
+            self._menu_opponent_confirmed = False
+            if self.opponent.id != self.cfg.opponent_id:
+                self.opponent = OpponentConfig.from_rules(self.rules, self.cfg.opponent_id)
+                self._set_active_difficulty(self.cfg.difficulty)
             highlighted_opp = detect_opponent_from_ocr(obs.ocr_lines, left_only=True)
-            if highlighted_opp is not None and highlighted_opp != self.opponent.id:
+            if highlighted_opp != self.opponent.id:
                 if self._opponent_switch_attempts >= 5:
                     self.log(
                         f"[nav] 对手选择页连续 {self._opponent_switch_attempts} 次未能切换至目标对手 "
@@ -2558,6 +2607,14 @@ class ScarletGambitAssistant:
                     )
                     return "opponent_select_mismatch"
                 self._opponent_switch_attempts += 1
+                if highlighted_opp is None:
+                    # One page turn can expose Argos/Gratia. Always inspect a fresh frame
+                    # before challenging, even if the old frame contained the button.
+                    if self.opponent.index >= 5 and self._opponent_switch_attempts == 1:
+                        self.input_sink.click(*BTN_OPPONENT_PAGE_NEXT, reason="opponent_page_next")
+                        self.input_sink.sleep(0.35)
+                        return "opponent_select_switch"
+                    return "waiting_opponent"
 
                 # 1. Prefer directly clicking target opponent's badge/name if OCR'd in right-side cards
                 target_badge = f"{self.opponent.index:02d}"
@@ -2626,8 +2683,7 @@ class ScarletGambitAssistant:
                 self.input_sink.sleep(0.4)
                 return "opponent_select_switch"
 
-            if highlighted_opp == self.opponent.id:
-                self._opponent_switch_attempts = 0
+            self._opponent_switch_attempts = 0
 
             if self.cfg.auto_progress and not self._want_claim_rewards():
                 prog = parse_opponent_clear_progress(obs.ocr_lines)
@@ -2635,12 +2691,9 @@ class ScarletGambitAssistant:
                     self.log(f"[progress] 全部难度已通关 ({prog[0]}/{prog[1]})，自动停止！")
                     self._emit_telemetry(screen_state="all_stages_cleared", last_outcome="all_stages_cleared")
                     return "all_stages_cleared"
-            # Minimal-OCR fallback when highlighted opponent wasn't readable: paginate for 05 Argos / 06 Gratia
-            if highlighted_opp is None and self.opponent.index >= 5:
-                self.input_sink.click(BTN_OPPONENT_PAGE_NEXT[0], BTN_OPPONENT_PAGE_NEXT[1], reason="opponent_page_next")
-                self.input_sink.sleep(0.35)
             btn = find_button_center(obs.ocr_lines, self._ui_keywords("challenge"), y_min=850) or BTN_CHALLENGE
             self.input_sink.click(btn[0], btn[1], reason="opponent_challenge")
+            self._menu_opponent_confirmed = True
             return "opponent_challenge"
 
         self.input_sink.sleep(self.cfg.poll_interval_s)
@@ -2757,33 +2810,10 @@ def _enable_dpi_awareness() -> None:
 
 
 def _find_game_window() -> int:
-    import win32gui
-
-    win32_errors = _win32_error_types()
-    found: list[tuple[int, int, str, int]] = []
-
-    def _cb(hwnd: int, _: Any) -> bool:
-        try:
-            if not win32gui.IsWindowVisible(hwnd):
-                return True
-            if win32gui.GetClassName(hwnd) != "UnrealWindow":
-                return True
-            title = win32gui.GetWindowText(hwnd)
-            l, t, r, b = win32gui.GetWindowRect(hwnd)
-        except win32_errors:
-            return True
-        area = max(0, (r - l) * (b - t))
-        if area <= 0:
-            return True
-        pri = 0 if "silverpalace" in title.lower() else 1
-        found.append((pri, -area, title, int(hwnd)))
-        return True
-
-    win32gui.EnumWindows(_cb, None)
-    if not found:
-        raise RuntimeError("No visible Silver Palace (UnrealWindow) game window found.")
-    found.sort()
-    return int(found[0][3])
+    window = detect_game_window()
+    if not window["found"]:
+        raise RuntimeError("No unambiguous Silver Palace window found. Bring the game to the foreground.")
+    return int(window["hwnd"])
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -15,6 +15,10 @@ logger = logging.getLogger(__name__)
 _VALID_CATEGORIES = frozenset({"informant", "lager", "seal"})
 
 
+def _valid_category(value: Any) -> bool:
+    return isinstance(value, str) and value in _VALID_CATEGORIES
+
+
 def _clean_alias_list(raw: Any) -> list[str]:
     if not isinstance(raw, list):
         return []
@@ -250,7 +254,9 @@ def _merge_with_official(official: CardDef, fields: dict[str, Any]) -> CardDef:
         )
 
     # Sparse patch against an existing official card: only non-empty valid fields override
-    category = fields.get("category") if fields.get("category") in _VALID_CATEGORIES else official.category
+    category = fields.get("category")
+    if not _valid_category(category):
+        category = official.category
     raw_rarity = fields.get("rarity")
     rarity = raw_rarity.strip() if isinstance(raw_rarity, str) and raw_rarity.strip() else official.rarity
     raw_price = fields.get("base_price")
@@ -296,6 +302,10 @@ def _merge_with_official(official: CardDef, fields: dict[str, Any]) -> CardDef:
     )
 
 
+class CardStorageReadError(Exception):
+    """The overlay cannot be loaded safely for a read-modify-write."""
+
+
 class PortableCards:
     """Stores user card edits beside the portable EXE and safely merges with official cards.json."""
 
@@ -316,17 +326,20 @@ class PortableCards:
         tmp.write_text(json.dumps(edits, ensure_ascii=False, indent=2), encoding="utf-8")
         tmp.replace(self.edits)
 
-    def _read(self, db: CardDatabase) -> dict[str, Any]:
+    def _read(self, db: CardDatabase) -> dict[str, Any] | None:
+        """Only a missing file is an empty overlay. None means read-only fallback."""
         self.last_warnings = []
-        if self.edits.is_file():
-            try:
-                data = json.loads(self.edits.read_text(encoding="utf-8"))
-            except (OSError, ValueError) as exc:
-                self._warn(f"便携卡库 {self.edits.name} 损坏或无法解析（{exc}），已安全回退到内置卡库")
-                return {}
+        try:
+            data = json.loads(self.edits.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            pass
+        except (OSError, ValueError) as exc:
+            self._warn(f"便携卡库 {self.edits.name} 无法读取（{exc}），已只读回退到内置卡库")
+            return None
+        else:
             if not isinstance(data, dict):
-                self._warn(f"便携卡库 {self.edits.name} 格式无效（根节点须为对象），已安全回退到内置卡库")
-                return {}
+                self._warn(f"便携卡库 {self.edits.name} 格式无效（根节点须为对象），已只读回退到内置卡库")
+                return None
             return data
         if not self.legacy.is_file():
             return {}
@@ -337,13 +350,15 @@ class PortableCards:
             edits = {c.id: delta for c in old.cards if (delta := _legacy_changes(c, db.get(c.id)))}
             self._save(edits)
             return edits
-        except (OSError, ValueError, KeyError, TypeError) as exc:
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
             self._warn(f"旧版卡库备份 {self.legacy.name} 导入失败（{exc}），已跳过并保留原文件")
-            return {}
+            return None
 
     def save_card(self, card: CardDef) -> None:
         db = CardDatabase.load(self.base)
         edits = self._read(db)
+        if edits is None:
+            raise CardStorageReadError(f"{self.last_warnings[-1]}。请先备份并修复原文件后再录入。")
         delta = _changes(card, db.get(card.id))
         if delta:
             edits[card.id] = delta
@@ -353,7 +368,7 @@ class PortableCards:
 
     def load(self) -> CardDatabase:
         db = CardDatabase.load(self.base)
-        edits = self._read(db)
+        edits = self._read(db) or {}
         for cid, fields in edits.items():
             if not isinstance(cid, str) or not cid.strip() or not isinstance(fields, dict):
                 self._warn(f"便携卡库跳过格式异常的条目: {cid!r}")
@@ -367,5 +382,7 @@ class PortableCards:
                     else:
                         self._warn(f"便携卡库跳过无效自定义卡牌条目: {cid!r}")
                 continue
+            if "category" in fields and not _valid_category(fields["category"]):
+                self._warn(f"便携卡库忽略无效分类，沿用内置分类: {cid!r}")
             db.upsert(_merge_with_official(official, fields))
         return db

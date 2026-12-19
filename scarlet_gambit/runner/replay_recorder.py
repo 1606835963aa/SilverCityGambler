@@ -8,6 +8,7 @@ import math
 import os
 import re
 import shutil
+import stat
 import threading
 import time
 from dataclasses import dataclass, field
@@ -208,6 +209,29 @@ class RecordingInputSink:
 
 _UNSAFE_REASON_RE = re.compile(r"[^A-Za-z0-9_-]+")
 _MANAGED_DUMP_DIR_RE = re.compile(r"^\d{8}_\d{6}_")
+_REPLAY_FORMAT = "SilverCityGambler.replay"
+
+
+def _is_managed_dump(path: Path) -> bool:
+    """Never prune unmarked or legacy directories in a user-selected replay root."""
+    if not _MANAGED_DUMP_DIR_RE.match(path.name):
+        return False
+    try:
+        info = path.lstat()
+        if not stat.S_ISDIR(info.st_mode) or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+            return False
+        summary_path = path / "summary.json"
+        timeline = path / "timeline.jsonl"
+        if any(p.is_symlink() or not p.is_file() for p in (summary_path, timeline)):
+            return False
+        summary = json.loads(summary_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return (
+        isinstance(summary, dict)
+        and summary.get("format") == _REPLAY_FORMAT
+        and summary.get("schema_version") == 1
+    )
 
 
 def _json_dumps_safe(obj: Any, *, indent: int | None = None) -> str:
@@ -622,11 +646,7 @@ class ReplayRecorder:
         base_dir = Path(self.config.output_dir)
         max_dumps = max(1, int(self.config.max_dumps))
         try:
-            candidates = [
-                p
-                for p in base_dir.iterdir()
-                if p.is_dir() and _MANAGED_DUMP_DIR_RE.match(p.name) and (p / "summary.json").is_file()
-            ]
+            candidates = [p for p in base_dir.iterdir() if _is_managed_dump(p)]
         except OSError:
             return
         candidates.sort(key=lambda p: p.name)
@@ -635,7 +655,8 @@ class ReplayRecorder:
             return
         removable = [p for p in candidates if keep_dir is None or p != keep_dir]
         for oldest in removable[:excess]:
-            shutil.rmtree(oldest, ignore_errors=True)
+            if _is_managed_dump(oldest):
+                shutil.rmtree(oldest, ignore_errors=True)
 
     def dump(self, reason: str, *, meta: dict[str, Any] | None = None) -> Path | None:
         if not self.enabled:
@@ -685,6 +706,7 @@ class ReplayRecorder:
             )
             duration_s = round(max(0.0, ticks[-1].monotonic_s - ticks[0].monotonic_s), 3) if len(ticks) >= 2 else 0.0
             summary = {
+                "format": _REPLAY_FORMAT,
                 "schema_version": 1,
                 "reason": reason_slug,
                 "created_at_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
