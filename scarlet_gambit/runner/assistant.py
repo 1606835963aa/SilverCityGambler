@@ -63,8 +63,10 @@ from scarlet_gambit.vision.coordinates import (
     SHOP_BUY_CLICK_REL,
     SHOP_PORTRAIT_REL,
     SHOP_SLOT_BOXES,
+    WAX_SEAL_USE_DY,
     get_difficulty_row_center,
     get_informant_slot_center,
+    get_wax_seal_slot_center,
     normalize_opponent_difficulty,
     resolve_effective_difficulty_tier,
 )
@@ -243,6 +245,12 @@ class ScarletGambitAssistant:
         self._pending_buy_offer: ShopOffer | None = None
         self._pending_buy_clues_before: int | None = None
         self._pending_buy_owned_before: int | None = None
+        self._pending_buy_seals_before: int | None = None
+        self._pending_data_leak_use: bool = False
+        self._pending_data_leak_slot_idx: int = 0
+        self._pending_data_leak_seals_total: int = 1
+        self._pending_data_leak_clues_before: int | None = None
+        self._pending_data_leak_ticks: int = 0
         self._pending_reroll: bool = False
         self._pending_reroll_clues_before: int | None = None
         self._shop_reorder_failures: int = 0
@@ -338,7 +346,12 @@ class ScarletGambitAssistant:
         self.consecutive_high_card = 0
         self._in_shop = False
         self._shop_clues_unreadable_ticks = 0
+        self._pending_buy_offer = None
+        self._pending_buy_clues_before = None
+        self._pending_buy_owned_before = None
+        self._pending_buy_seals_before = None
         self._reset_shop_settle_state(leaving_shop=True)
+        self._reset_pending_data_leak()
         self.deduper.reset_shop_session()
 
     def _reset_shop_settle_state(self, *, leaving_shop: bool = False) -> None:
@@ -347,6 +360,13 @@ class ScarletGambitAssistant:
         self._shop_confirmed_unsettled_sig = None
         if leaving_shop:
             self._shop_saw_settled_offers = False
+
+    def _reset_pending_data_leak(self) -> None:
+        self._pending_data_leak_use = False
+        self._pending_data_leak_slot_idx = 0
+        self._pending_data_leak_seals_total = 1
+        self._pending_data_leak_clues_before = None
+        self._pending_data_leak_ticks = 0
 
     def _emit_telemetry(self, **patch: Any) -> None:
         self._last_telemetry.update(patch)
@@ -718,9 +738,164 @@ class ScarletGambitAssistant:
                     )
                 )
         elif off.category == "seal" and off.card_id == "seal_data_leak":
-            if clues_before is not None and not self.cfg.dry_run:
-                self.clue_ledger.on_gain(min(20, max(0, clues_before - off.price)))
+            # In live mode, buying Data Leak places it in the right Wax Seal tray;
+            # activation (clue doubling, seals_used, inf_wax_collector) is committed only after Use confirms!
+            if self.cfg.dry_run:
+                self.seals_used += 1
+
+    def _find_wax_seal_use_button(
+        self,
+        ocr_lines: list[dict[str, Any]],
+        slot_center: tuple[int, int] | None,
+    ) -> tuple[int, int] | None:
+        """Locate the Wax Seal '使用' / 'Use' action pill strictly below the sell pill (y >= 465) via exact token match."""
+        use_tokens = {normalize_text(kw) for kw in self._ui_keywords("use") if normalize_text(kw)}
+        if not use_tokens:
+            use_tokens = {"使用", "use"}
+        sell_tokens = {normalize_text(kw) for kw in self._ui_keywords("sell") if normalize_text(kw)}
+        min_y = 465.0
+        max_y = 560.0
+        if slot_center is not None:
+            expected_y = float(slot_center[1] + WAX_SEAL_USE_DY)
+            min_y = max(465.0, expected_y - 29.0)
+            max_y = expected_y + 56.0
+        for ln in ocr_lines:
+            words = [w for w in (ln.get("words") or []) if "x" in w and "y" in w]
+            if not words:
+                continue
+            x0 = min(w["x"] for w in words)
+            y0 = min(w["y"] for w in words)
+            x1 = max(w["x"] + w.get("w", 0) for w in words)
+            y1 = max(w["y"] + w.get("h", 0) for w in words)
+            cx = (x0 + x1) / 2.0
+            cy = (y0 + y1) / 2.0
+            if not (min_y <= cy <= max_y and 1480.0 <= cx <= 1780.0):
+                continue
+            if slot_center is not None and abs(cx - slot_center[0]) > 110.0:
+                continue
+            txt_norm = normalize_text(ln.get("text") or "")
+            if not txt_norm or any(st in txt_norm for st in sell_tokens):
+                continue
+            if txt_norm in use_tokens:
+                return int(round(cx)), int(round(cy))
+        return None
+
+    def _detect_wax_seal_popup_card_id(self, ocr_lines: list[dict[str, Any]]) -> str | None:
+        """Identify the Wax Seal shown in the right-side popup tooltip (x0>=1200, 1220<=cx<=1565, 420<=cy<=570)."""
+        tooltip_lines: list[tuple[float, str]] = []
+        for ln in ocr_lines:
+            txt = (ln.get("text") or "").strip()
+            if not txt:
+                continue
+            words = [w for w in (ln.get("words") or []) if "x" in w and "y" in w]
+            if not words:
+                continue
+            x0 = min(w["x"] for w in words)
+            y0 = min(w["y"] for w in words)
+            x1 = max(w["x"] + w.get("w", 0) for w in words)
+            y1 = max(w["y"] + w.get("h", 0) for w in words)
+            cx = (x0 + x1) / 2.0
+            cy = (y0 + y1) / 2.0
+            if x0 >= 1200.0 and 1220.0 <= cx <= 1565.0 and 420.0 <= cy <= 570.0:
+                tooltip_lines.append((y0, txt))
+        if not tooltip_lines:
+            return None
+        tooltip_lines.sort(key=lambda item: item[0])
+        for _, txt in tooltip_lines:
+            card = self.card_db.lookup(txt, category_hint="seal")
+            if card is not None and card.category == "seal":
+                return card.id
+        body = " ".join(txt for _, txt in tooltip_lines)
+        card = self.card_db.lookup("", effect_text=body, category_hint="seal")
+        if card is not None and card.category == "seal":
+            return card.id
+        return None
+
+    def _step_pending_data_leak(
+        self,
+        obs: FrameObservation,
+        hud: Any,
+        clues: int | None,
+    ) -> str | None:
+        """Drive live activation of a freshly purchased Data Leak (溢流) Wax Seal."""
+        if (
+            clues is not None
+            and self._pending_data_leak_clues_before is not None
+            and clues < self._pending_data_leak_clues_before
+        ):
+            self._pending_data_leak_clues_before = clues
+
+        base_clues = self._pending_data_leak_clues_before
+        clues_jumped = clues is not None and base_clues is not None and clues > base_clues
+        seals_dropped = (
+            hud.seals_owned is not None
+            and hud.seals_owned < self._pending_data_leak_seals_total
+        )
+        # Check activation confirmation BEFORE the 4-tick anti-stall cap!
+        if clues_jumped or seals_dropped:
+            if seals_dropped and not clues_jumped and base_clues is not None:
+                self.clue_ledger.on_gain(min(20, max(0, base_clues)))
             self.seals_used += 1
+            for inf in self.informants:
+                if inf.card_id == "inf_wax_collector":
+                    inf.scaled_mul_mult = round(inf.scaled_mul_mult + 0.1, 4)
+            self.log(
+                f"[shop] 已确认触发火漆印章「溢流」（seals_used={self.seals_used}, clues={self.clue_ledger.current}）"
+            )
+            self._reset_pending_data_leak()
+            return None
+
+        if self._pending_data_leak_clues_before is None and clues is not None:
+            self._pending_data_leak_clues_before = clues
+
+        if self._pending_data_leak_ticks >= 4:
+            self.input_sink.click(
+                NEUTRAL_CURSOR_POS[0],
+                NEUTRAL_CURSOR_POS[1],
+                reason="dismiss_data_leak_timeout",
+            )
+            self.log("[shop] 火漆印章「溢流」连续 4 次未能确认触发，关闭弹窗并恢复正常商店流程")
+            self._reset_pending_data_leak()
+            return "shop_data_leak_timeout"
+
+        slot_center = get_wax_seal_slot_center(
+            self._pending_data_leak_slot_idx,
+            self._pending_data_leak_seals_total,
+        )
+        use_btn = self._find_wax_seal_use_button(obs.ocr_lines, slot_center)
+        if use_btn is not None:
+            popup_card_id = self._detect_wax_seal_popup_card_id(obs.ocr_lines)
+            if popup_card_id is not None and popup_card_id != "seal_data_leak":
+                self.input_sink.click(
+                    NEUTRAL_CURSOR_POS[0],
+                    NEUTRAL_CURSOR_POS[1],
+                    reason="abort_data_leak_wrong_seal",
+                )
+                self.log(
+                    f"[shop] 检测到火漆弹窗并非「溢流」（识别为 {popup_card_id}），安全中止点击并关闭弹窗"
+                )
+                self._reset_pending_data_leak()
+                return "shop_data_leak_abort_mismatch"
+            self._pending_data_leak_ticks += 1
+            self.input_sink.click(use_btn[0], use_btn[1], reason="use_data_leak")
+            self.log(f"[shop] 点击使用火漆印章「溢流」({use_btn[0]}, {use_btn[1]})")
+            return "shop_use_data_leak"
+
+        if slot_center is None:
+            self._reset_pending_data_leak()
+            return None
+
+        self._pending_data_leak_ticks += 1
+        self.input_sink.click(
+            slot_center[0],
+            slot_center[1],
+            reason=f"open_data_leak_slot_{self._pending_data_leak_slot_idx}",
+        )
+        self.log(
+            f"[shop] 打开右侧火漆印章「溢流」槽位 {self._pending_data_leak_slot_idx + 1}/"
+            f"{self._pending_data_leak_seals_total} ({slot_center[0]}, {slot_center[1]})"
+        )
+        return "shop_open_data_leak"
 
     @staticmethod
     def _informant_slot_tile(rgb_any: np.ndarray, slot_idx: int, total_owned: int = 5) -> np.ndarray | None:
@@ -757,6 +932,8 @@ class ScarletGambitAssistant:
             self._pending_buy_offer = None
             self._pending_buy_clues_before = None
             self._pending_buy_owned_before = None
+            self._pending_buy_seals_before = None
+            self._reset_pending_data_leak()
             self._pending_reroll = False
             self._pending_reroll_clues_before = None
             self._shop_reorder_failures = 0
@@ -779,6 +956,13 @@ class ScarletGambitAssistant:
         else:
             self._shop_clues_unreadable_ticks = 0
             clues = self.clue_ledger.observe_ocr(raw_clues)
+
+        # Drive pending Data Leak Wax Seal activation BEFORE offer parsing, settle waits, unknown/anomaly queues, and no-change retries
+        if not self.cfg.dry_run and self._pending_data_leak_use:
+            dl_outcome = self._step_pending_data_leak(obs, hud, clues)
+            if dl_outcome is not None:
+                return dl_outcome
+            clues = self.clue_ledger.current
 
         # Verify previous sell action against live HUD informant count or real clue increase (never pop blindly!)
         if not self.cfg.dry_run and self._last_sell_idx is not None:
@@ -949,9 +1133,11 @@ class ScarletGambitAssistant:
                 self._pending_buy_offer = None
                 self._pending_buy_clues_before = None
                 self._pending_buy_owned_before = None
+                self._pending_buy_seals_before = None
                 self._prev_shop_offers = {}
             else:
-                # Live mode: confirm deferred buy only if slot actually became sold-out or informant count rose
+                # Live mode: confirm deferred buy only if slot actually became sold-out or informant/seal count rose
+                confirmed_data_leak_buy = False
                 if not self.cfg.dry_run and self._pending_buy_offer is not None:
                     pend = self._pending_buy_offer
                     cur_off = offers_by_slot.get(pend.slot_index)
@@ -962,16 +1148,57 @@ class ScarletGambitAssistant:
                         and self._pending_buy_owned_before is not None
                         and hud.informants_owned > self._pending_buy_owned_before
                     )
-                    if (slot_gone or owned_rose) and pend.slot_index not in self._recorded_shop_buys:
+                    seals_rose = (
+                        pend.category == "seal"
+                        and hud.seals_owned is not None
+                        and self._pending_buy_seals_before is not None
+                        and hud.seals_owned > self._pending_buy_seals_before
+                    )
+                    if (slot_gone or owned_rose or seals_rose) and pend.slot_index not in self._recorded_shop_buys:
                         self._apply_confirmed_purchase(pend, self._pending_buy_clues_before)
                         self._recorded_shop_buys.add(pend.slot_index)
-                    elif not slot_gone and not owned_rose:
+                        if pend.category == "seal" and pend.card_id == "seal_data_leak":
+                            if hud.seals_owned is not None and hud.seals_owned >= 1:
+                                seals_total = max(1, min(2, hud.seals_owned))
+                            elif self._pending_buy_seals_before is not None:
+                                seals_total = max(1, min(2, self._pending_buy_seals_before + 1))
+                            else:
+                                seals_total = 1
+                            self._pending_data_leak_use = True
+                            self._pending_data_leak_seals_total = seals_total
+                            self._pending_data_leak_slot_idx = seals_total - 1
+                            self._pending_data_leak_clues_before = (
+                                clues
+                                if clues is not None
+                                else (
+                                    max(0, self._pending_buy_clues_before - pend.price)
+                                    if self._pending_buy_clues_before is not None
+                                    else None
+                                )
+                            )
+                            self._pending_data_leak_ticks = 0
+                            confirmed_data_leak_buy = True
+                    elif not slot_gone and not owned_rose and not seals_rose:
                         self.log(
                             f"[shop] 上次购买槽位 {pend.slot_index}（{pend.card_id or pend.raw_name}）未生效，不计入倍率/线人"
                         )
                     self._pending_buy_offer = None
                     self._pending_buy_clues_before = None
                     self._pending_buy_owned_before = None
+                    self._pending_buy_seals_before = None
+
+                if confirmed_data_leak_buy:
+                    for o in offers:
+                        if not o.sold_out:
+                            self._prev_shop_offers[o.slot_index] = o
+                    if clues is not None:
+                        self._prev_shop_clues = clues
+                    if hud.informants_owned is not None:
+                        self._prev_shop_owned = hud.informants_owned
+                    dl_outcome = self._step_pending_data_leak(obs, hud, clues)
+                    if dl_outcome is not None:
+                        return dl_outcome
+                    clues = self.clue_ledger.current
 
                 # Dry-run (hint mode): passively detect ONLY real player purchases (slot flipped unsold -> sold_out + clue/owned delta)
                 if self.cfg.dry_run:
@@ -1045,6 +1272,7 @@ class ScarletGambitAssistant:
             self._in_shop = False
             self._shop_clues_unreadable_ticks = 0
             self._reset_shop_settle_state(leaving_shop=True)
+            self._reset_pending_data_leak()
             self.clue_ledger.on_leave_shop()
             return "shop_next_round"
 
@@ -1059,10 +1287,12 @@ class ScarletGambitAssistant:
         fated_chance = float(
             self.rules["difficulties"].get(self._effective_difficulty_tier(), {}).get("fated_chance", 0.0)
         )
-        # Live runner currently activates Informants & Lagers directly; exclude unactivated Wax Seals
-        # (e.g. Data Leak sits in right seal slot until manually clicked) so clues go into Informants/Lagers.
+        # Live Phase 1 Wax Seal support: auto-buy & auto-use Data Leak (溢流) when tray has space,
+        # while still excluding target-requiring Wax Seals (e.g. Decay).
+        seals_max = hud.seals_max if (hud.seals_max is not None and hud.seals_max > 0) else self.opponent.seal_slots
+        seals_full = hud.seals_owned is not None and hud.seals_owned >= seals_max
         sstate = ShopState(
-            offers=automated_offers(offers),
+            offers=automated_offers(offers, allow_data_leak=True, seals_full=seals_full),
             clues=clues,
             informants=self.informants,
             hand_levels=self.hand_levels,
@@ -1074,6 +1304,7 @@ class ScarletGambitAssistant:
             opponent=self.opponent,
             difficulty=self._effective_difficulty_tier(),
             deck_cards=self.tracker.full_deck,
+            seals_held=hud.seals_owned or 0,
             lagers_used=self.lagers_used,
             seals_used=self.seals_used,
             fated_chance=fated_chance,
@@ -1193,6 +1424,7 @@ class ScarletGambitAssistant:
             self.input_sink.click(btn[0], btn[1], reason="shop_next_round")
             self._in_shop = False
             self._reset_shop_settle_state(leaving_shop=True)
+            self._reset_pending_data_leak()
             self.clue_ledger.on_leave_shop()
             return "shop_next_round"
 
@@ -1207,6 +1439,7 @@ class ScarletGambitAssistant:
             self._pending_buy_offer = off
             self._pending_buy_clues_before = clues
             self._pending_buy_owned_before = hud.informants_owned
+            self._pending_buy_seals_before = hud.seals_owned
             return "shop_buy"
 
         if dec.action == "reroll":
@@ -1223,6 +1456,7 @@ class ScarletGambitAssistant:
         self.input_sink.click(btn[0], btn[1], reason="shop_next_round")
         self._in_shop = False
         self._reset_shop_settle_state(leaving_shop=True)
+        self._reset_pending_data_leak()
         self.clue_ledger.on_leave_shop()
         return "shop_next_round"
 
@@ -1230,6 +1464,7 @@ class ScarletGambitAssistant:
         if self._in_shop:
             self._in_shop = False
             self._reset_shop_settle_state(leaving_shop=True)
+            self._reset_pending_data_leak()
             self.clue_ledger.on_leave_shop()
         if hud.total_rounds:
             self.total_rounds = hud.total_rounds
@@ -1842,6 +2077,7 @@ class ScarletGambitAssistant:
         if state != "shop":
             self._shop_clues_unreadable_ticks = 0
             self._reset_shop_settle_state(leaving_shop=True)
+            self._reset_pending_data_leak()
         if state in ("in_game", "round_banner", "level_select", "opponent_select"):
             self._reset_settlement_claim_state()
         if state in ("victory", "finale_choice", "shop", "clear_rewards"):

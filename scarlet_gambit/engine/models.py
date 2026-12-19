@@ -196,9 +196,20 @@ class ShopOffer:
     sold_out: bool = False
 
 
-def automated_offers(offers: list[ShopOffer]) -> list[ShopOffer]:
-    """Keep slot indices intact but exclude seals requiring manual activation."""
-    return [replace(o, sold_out=True) if o.category == "seal" else o for o in offers]
+def automated_offers(
+    offers: list[ShopOffer],
+    *,
+    allow_data_leak: bool = True,
+    seals_full: bool = False,
+) -> list[ShopOffer]:
+    """Keep slot indices intact, allowing safe Data Leak (unless disabled/full) while disabling target seals."""
+    can_buy_data_leak = allow_data_leak and not seals_full
+    return [
+        replace(o, sold_out=True)
+        if (o.category == "seal" and not (can_buy_data_leak and o.card_id == "seal_data_leak"))
+        else o
+        for o in offers
+    ]
 
 
 @dataclass

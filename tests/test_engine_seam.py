@@ -1113,60 +1113,163 @@ class TestEngineSeam(unittest.TestCase):
         self.assertEqual(dec_ouro.indices, (1,))
 
     def test_automated_offers_disables_seals_without_mutating_originals(self) -> None:
-        """automated_offers marks seals sold_out without mutating inputs; HeadlessSimulator respects allow_manual_seals."""
+        """automated_offers allows seal_data_leak unless disabled/full while blocking target seals; HeadlessSimulator aligns."""
         import copy
         from dataclasses import replace as dc_replace
-        from scarlet_gambit.engine.models import automated_offers
+        from scarlet_gambit.engine.models import ShopDecision, automated_offers
 
         offers = [
             ShopOffer(slot_index=0, card_id="inf_twin_crown", category="informant", price=5, sold_out=False),
             ShopOffer(slot_index=1, card_id="seal_data_leak", category="seal", price=4, sold_out=False),
+            ShopOffer(slot_index=2, card_id="seal_decay", category="seal", price=3, sold_out=False),
         ]
+        # Default: Data Leak enabled, target-requiring seal (seal_decay) disabled, originals unmutated
         filtered = automated_offers(offers)
-        self.assertEqual(len(filtered), 2)
+        self.assertEqual(len(filtered), 3)
         self.assertFalse(filtered[0].sold_out)
-        self.assertTrue(filtered[1].sold_out)
+        self.assertFalse(filtered[1].sold_out)
+        self.assertTrue(filtered[2].sold_out)
         self.assertEqual(filtered[1].slot_index, 1)
-        # Originals must remain untouched
+        self.assertEqual(filtered[2].slot_index, 2)
+        self.assertFalse(offers[1].sold_out)
+        self.assertFalse(offers[2].sold_out)
+
+        # seals_full=True blocks seal_data_leak too without mutating originals
+        filtered_full = automated_offers(offers, seals_full=True)
+        self.assertFalse(filtered_full[0].sold_out)
+        self.assertTrue(filtered_full[1].sold_out)
+        self.assertTrue(filtered_full[2].sold_out)
         self.assertFalse(offers[1].sold_out)
 
-        # Build a DB where informants & lagers are unaffordable while seal_data_leak costs 4
+        # allow_data_leak=False blocks seal_data_leak too without mutating originals
+        filtered_no_dl = automated_offers(offers, allow_data_leak=False)
+        self.assertFalse(filtered_no_dl[0].sold_out)
+        self.assertTrue(filtered_no_dl[1].sold_out)
+        self.assertTrue(filtered_no_dl[2].sold_out)
+        self.assertFalse(offers[1].sold_out)
+
+        # Simulator alignment: HeadlessSimulator(allow_manual_seals=False) buys & activates seal_data_leak
+        # (+min(20, clues), seals_used+=1, scales inf_wax_collector) while blocking target seals like seal_decay.
         cards_mod = []
         for c in self.db.cards:
             if c.category in ("informant", "lager"):
                 cards_mod.append(dc_replace(c, base_price=999))
-            elif c.id == "seal_data_leak":
+            elif c.id in ("seal_data_leak", "seal_decay"):
                 cards_mod.append(dc_replace(c, base_price=4))
             else:
                 cards_mod.append(c)
 
-        class SealDataLeakOnlyDb(CardDatabase):
+        class SingleSealDb(CardDatabase):
+            def __init__(self, cards, seal_id: str):
+                super().__init__(cards)
+                self._seal_id = seal_id
+
             def by_category(self, category: str):
                 if category == "seal":
-                    return [self.get("seal_data_leak")]
+                    return [self.get(self._seal_id)]
                 return super().by_category(category)
 
         rules_mod = copy.deepcopy(self.rules)
         rules_mod["opponents"]["red_rose"]["no_interest_bonus"] = True
         rules_mod["opponents"]["red_rose"]["remaining_discards_clue_bonus"] = 0
         rules_mod["economy"]["base_starting_clues"] = 14
+        rules_mod["economy"]["reroll_base_cost"] = 999
         rules_mod["difficulties"]["I"]["regular_rounds"] = 2
         rules_mod["difficulties"]["I"]["thresholds"] = [1, 1]
 
-        # seed=1 produces a seal in slot 3 (random.Random(1).random() == 0.134 -> wait, pick seed where first random >= 0.25)
         seal_seed = next(s for s in range(1, 50) if random.Random(s).random() >= 0.25)
-        db_mod = SealDataLeakOnlyDb(cards_mod)
+        db_dl = SingleSealDb(cards_mod, "seal_data_leak")
+        db_decay = SingleSealDb(cards_mod, "seal_decay")
 
-        sim_auto = HeadlessSimulator(db_mod, rules_mod, mc_samples=10, allow_manual_seals=False)
-        res_auto = sim_auto.simulate_run("I", "red_rose", seed=seal_seed)
+        sim_auto_dl = HeadlessSimulator(db_dl, rules_mod, mc_samples=10, allow_manual_seals=False)
+        observed_auto_dl_states: list[ShopState] = []
+        real_planner_dl = sim_auto_dl.shop_planner
 
-        sim_manual = HeadlessSimulator(db_mod, rules_mod, mc_samples=10, allow_manual_seals=True)
-        res_manual = sim_manual.simulate_run("I", "red_rose", seed=seal_seed)
+        class _SpyPlanner:
+            def choose_action(self, sstate: ShopState) -> ShopDecision:
+                observed_auto_dl_states.append(sstate)
+                return real_planner_dl.choose_action(sstate)
 
-        self.assertTrue(res_auto.won)
-        self.assertTrue(res_manual.won)
-        # Manual mode buys seal_data_leak (costs 4, doubles clues up to +20 => +16 net clues!)
-        self.assertGreaterEqual(res_manual.final_clues - res_auto.final_clues, 10)
+        sim_auto_dl.shop_planner = _SpyPlanner()  # type: ignore[assignment]
+        res_auto_dl = sim_auto_dl.simulate_run("I", "red_rose", seed=seal_seed)
+
+        sim_manual_dl = HeadlessSimulator(db_dl, rules_mod, mc_samples=10, allow_manual_seals=True)
+        res_manual_dl = sim_manual_dl.simulate_run("I", "red_rose", seed=seal_seed)
+
+        sim_auto_decay = HeadlessSimulator(db_decay, rules_mod, mc_samples=10, allow_manual_seals=False)
+        res_auto_decay = sim_auto_decay.simulate_run("I", "red_rose", seed=seal_seed)
+
+        self.assertTrue(res_auto_dl.won)
+        self.assertTrue(res_manual_dl.won)
+        self.assertTrue(res_auto_decay.won)
+        # Automated mode MUST buy & immediately activate seal_data_leak (+16 net clues, seals_used==1), matching manual mode
+        self.assertGreaterEqual(res_auto_dl.final_clues - res_auto_decay.final_clues, 10)
+        self.assertEqual(res_auto_dl.final_clues, res_manual_dl.final_clues)
+        self.assertTrue(any(st.seals_used == 1 for st in observed_auto_dl_states))
+
+        # Verify seal_data_leak also scales owned inf_wax_collector (+0.1x) under allow_manual_seals=False
+        cards_wax = []
+        for c in self.db.cards:
+            if c.id == "inf_wax_collector":
+                cards_wax.append(dc_replace(c, base_price=1))
+            elif c.id == "seal_data_leak":
+                cards_wax.append(dc_replace(c, base_price=4))
+            else:
+                cards_wax.append(dc_replace(c, base_price=999))
+
+        class WaxAndDataLeakDb(CardDatabase):
+            def by_category(self, category: str):
+                if category == "informant":
+                    return [self.get("inf_wax_collector")]
+                if category == "seal":
+                    return [self.get("seal_data_leak")]
+                return super().by_category(category)
+
+        sim_wax = HeadlessSimulator(WaxAndDataLeakDb(cards_wax), rules_mod, mc_samples=10, allow_manual_seals=False)
+        wax_mults_seen: list[float] = []
+
+        class _BuyWaxThenDataLeakPlanner:
+            def choose_action(self, sstate: ShopState) -> ShopDecision:
+                for inf in sstate.informants:
+                    if inf.card_id == "inf_wax_collector":
+                        wax_mults_seen.append(inf.scaled_mul_mult)
+                for off in sstate.offers:
+                    if not off.sold_out and off.card_id == "inf_wax_collector" and not sstate.informants:
+                        return ShopDecision(action="buy", slot_index=off.slot_index, reason="buy_wax")
+                for off in sstate.offers:
+                    if not off.sold_out and off.card_id == "seal_data_leak":
+                        return ShopDecision(action="buy", slot_index=off.slot_index, reason="buy_dl")
+                return ShopDecision(action="next_round", reason="done")
+
+        sim_wax.shop_planner = _BuyWaxThenDataLeakPlanner()  # type: ignore[assignment]
+        sim_wax.simulate_run("I", "red_rose", seed=seal_seed)
+        self.assertTrue(any(abs(m - 1.1) < 1e-6 for m in wax_mults_seen), f"Expected 1.1x wax mult, got {wax_mults_seen}")
+
+        # Even if a planner tries to buy seal_decay directly, allow_manual_seals=False blocks it in simulator buy guard
+        class _ForceBuySlot3Planner:
+            def choose_action(self, sstate: ShopState) -> ShopDecision:
+                return ShopDecision(action="buy", slot_index=3, reason="force_buy_decay")
+
+        sim_guard_auto = HeadlessSimulator(db_decay, rules_mod, mc_samples=10, allow_manual_seals=False)
+        sim_guard_auto.shop_planner = _ForceBuySlot3Planner()  # type: ignore[assignment]
+        res_guard_auto = sim_guard_auto.simulate_run("I", "red_rose", seed=seal_seed)
+
+        sim_guard_manual = HeadlessSimulator(db_decay, rules_mod, mc_samples=10, allow_manual_seals=True)
+        sim_guard_manual.shop_planner = _ForceBuySlot3Planner()  # type: ignore[assignment]
+        res_guard_manual = sim_guard_manual.simulate_run("I", "red_rose", seed=seal_seed)
+
+        self.assertEqual(res_guard_auto.final_clues, res_auto_decay.final_clues)
+        self.assertEqual(res_guard_auto.final_clues - res_guard_manual.final_clues, 4)
+
+        # Also verify benchmark_sim banner reflects Phase 1 automated Data Leak rules
+        import io
+        from contextlib import redirect_stdout
+        from tools.benchmark_sim import main as bench_main
+
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            bench_main(["--difficulties", "I", "--games", "1", "--mc-samples", "5"])
+        self.assertIn("Automated shop rules: Data Leak enabled, target-requiring seals disabled", buf.getvalue())
 
     def test_simulator_devouring_crown_plus_sacrifice_and_unicorn_uid_updates(self) -> None:
         """Simulator prevents Devouring+Sacrifice crash/destruction, updates full_deck by uid, and resets Ouroboros per round."""

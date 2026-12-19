@@ -222,3 +222,21 @@ def get_informant_slot_center(slot_idx: int, total_owned: int) -> tuple[int, int
 
 
 BTN_INFORMANT_SELL_OFFSET = (132, 0)  # Click Informant -> wait 0.32s -> 'N | 出售' pill button at x=472
+
+# Owned Wax Seal tray on right side (below '火漆印章 k/2' / 'Wax Seals k/2')
+# Calibrated from live 1080p shop captures:
+# - 1 owned seal centers at (1609, 372); 2 owned seals sit side-by-side at (1570, 372) and (1647, 372)
+# - Clicking a held seal opens 'N | 出售' at dy=+67 (y~439) and '使用' / 'Use' at dy=+122 (y~494)
+WAX_SEAL_SLOTS_BY_COUNT: dict[int, list[tuple[int, int]]] = {
+    1: [(1609, 372)],
+    2: [(1570, 372), (1647, 372)],
+}
+WAX_SEAL_USE_DY = 122
+
+
+def get_wax_seal_slot_center(slot_idx: int, total_owned: int) -> tuple[int, int] | None:
+    """Return logical (x, y) center for held Wax Seal `slot_idx` when `total_owned` seals are in the tray."""
+    slots = WAX_SEAL_SLOTS_BY_COUNT.get(total_owned)
+    if not slots or slot_idx < 0 or slot_idx >= len(slots):
+        return None
+    return slots[slot_idx]

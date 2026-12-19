@@ -168,7 +168,7 @@ python -X utf8 tools/build_release.py --version v1.0.1
 提交代码或卡牌数据前，请确保以下 3 项检查全部通过：
 
 ```powershell
-# 1. 全量离线单元测试（策略引擎 + 视觉状态机 + 自动更新/反馈安全 + 桌面 GUI API + 隐私契约，共 182 项）
+# 1. 全量离线单元测试（策略引擎 + 视觉状态机 + 自动更新/反馈安全 + 桌面 GUI API + 隐私契约，共 188 项）
 python -X utf8 -m unittest discover -s tests -v
 
 # 2. 离线胜率压测

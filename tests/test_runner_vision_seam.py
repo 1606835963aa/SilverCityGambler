@@ -4873,6 +4873,505 @@ class TestRunnerVisionDataSeam(unittest.TestCase):
         self.assertEqual(self.locales["zh_CN"].ui.get("use"), ["使用"])
         self.assertEqual(self.locales["en_US"].ui.get("use"), ["Use"])
 
+    def test_wax_seal_slot_center_one_and_two_owned_and_bounds(self) -> None:
+        """Wax Seal right-tray coordinates resolve exact centers for 1/2 and 2/2 owned and reject out-of-bounds inputs."""
+        from scarlet_gambit.vision.coordinates import (
+            WAX_SEAL_SLOTS_BY_COUNT,
+            WAX_SEAL_USE_DY,
+            get_wax_seal_slot_center,
+        )
+
+        self.assertEqual(WAX_SEAL_SLOTS_BY_COUNT, {1: [(1609, 372)], 2: [(1570, 372), (1647, 372)]})
+        self.assertEqual(WAX_SEAL_USE_DY, 122)
+        self.assertEqual(get_wax_seal_slot_center(0, 1), (1609, 372))
+        self.assertEqual(get_wax_seal_slot_center(0, 2), (1570, 372))
+        self.assertEqual(get_wax_seal_slot_center(1, 2), (1647, 372))
+        for bad_idx, bad_total in ((-1, 1), (1, 1), (0, 0), (-1, 2), (2, 2), (0, 3), (0, -1)):
+            with self.subTest(slot_idx=bad_idx, total_owned=bad_total):
+                self.assertIsNone(get_wax_seal_slot_center(bad_idx, bad_total))
+
+    def test_live_shop_buys_opens_uses_data_leak_single_and_second_slot_without_queue_pollution(self) -> None:
+        """Live shop buys Data Leak, opens 1/2 (1609,372) or 2/2 (1647,372), clicks Use (y>=465) without polluting unknown/anomaly queues, scales inf_wax_collector, and proceeds."""
+        from scarlet_gambit.engine.models import OwnedInformant
+        from scarlet_gambit.feedback.collector import AnomalyCollector
+
+        def _line(text: str, cx: int, cy: int, w: int = 80, h: int = 24) -> dict:
+            return {
+                "text": text,
+                "words": [{"text": text, "x": cx - w // 2, "y": cy - h // 2, "w": w, "h": h}],
+            }
+
+        # --- Sub-case A: ZH 0/2 -> 1/2 + inf_wax_collector + overlapping tooltip + garbled slot OCR ---
+        pending_dir = TMP_TEST_DIR / "dl_pending"
+        feedback_dir = TMP_TEST_DIR / "dl_feedback"
+        collector = AnomalyCollector(queue_dir=feedback_dir, enabled=True)
+
+        zh_slot0_asceticism = [
+            _line("苦修", 660, 308, w=80, h=26),
+            _line("至高", 870, 308, w=60, h=22),
+            _line("愉悦：×1.5可信度", 700, 390, w=180, h=24),
+            _line("13 购买", 860, 472, w=100, h=26),
+        ]
+        zh_base_header = [
+            _line("桌边服务", 520, 230, w=120, h=30),
+            _line("知情者 1/5", 340, 220, w=110, h=24),
+            _line("暂无道具", 1220, 390, w=100, h=24),
+            _line("暂无道具", 680, 610, w=100, h=24),
+            _line("下一回合", 1204, 968, w=120, h=28),
+        ]
+        zh_tick1 = (
+            zh_base_header
+            + zh_slot0_asceticism
+            + [
+                _line("16", 385, 55, w=36, h=24),
+                _line("火漆印章 0/2", 1609, 240, w=120, h=24),
+                _line("溢流", 1200, 530, w=70, h=26),
+                _line("秘密线索数量加倍，最高20", 1260, 590, w=220, h=24),
+                _line("4 购买", 1410, 694, w=90, h=26),
+            ]
+        )
+        zh_tick2 = (
+            zh_base_header
+            + zh_slot0_asceticism
+            + [
+                _line("12", 385, 55, w=36, h=24),
+                _line("火漆印章 1/2", 1609, 240, w=120, h=24),
+                _line("暂无道具", 1220, 610, w=100, h=24),
+            ]
+        )
+        # Tick 3: popup open with sell pill at (1609,439), Use at (1609,494), tooltip overlapping slots 1 & 3 + garbled slot OCR
+        zh_tick3_popup = [
+            _line("桌边服务", 520, 230, w=120, h=30),
+            _line("知情者 1/5", 340, 220, w=110, h=24),
+            _line("12", 385, 55, w=36, h=24),
+            _line("火漆印章 1/2", 1609, 240, w=120, h=24),
+            _line("乱码卡片甲", 1180, 310, w=100, h=24),
+            _line("5 购买", 1410, 472, w=80, h=24),
+            _line("乱码卡片乙", 1180, 530, w=100, h=24),
+            _line("7 购买", 1410, 694, w=80, h=24),
+            # Wax Seal tooltip strictly in right-side tooltip region (x0 >= 1200, 1220 <= cx <= 1565, 420 <= cy <= 570)
+            _line("溢流", 1320, 448, w=70, h=26),
+            _line("秘密线索数量加倍，最高20", 1390, 500, w=240, h=24),
+            # Sell pill above y=465 and Use pill at (1609, 494)
+            _line("2 | 出售", 1609, 439, w=88, h=24),
+            _line("使用", 1609, 494, w=60, h=24),
+            _line("下一回合", 1204, 968, w=120, h=28),
+        ]
+        zh_tick4 = (
+            zh_base_header
+            + zh_slot0_asceticism
+            + [
+                _line("24", 385, 55, w=36, h=24),
+                _line("火漆印章 0/2", 1609, 240, w=120, h=24),
+                _line("暂无道具", 1220, 610, w=100, h=24),
+            ]
+        )
+
+        telem_a: list[dict] = []
+        sink_a = FakeInputSink()
+        bot_a = ScarletGambitAssistant(
+            RunnerConfig(
+                locale="zh_CN",
+                opponent_id="red_rose",
+                difficulty="II",
+                auto_shop=True,
+                save_unknown_cards=True,
+                pending_dir=pending_dir,
+            ),
+            ScriptedFrameSource([
+                FrameObservation(frame_rgb=None, ocr_lines=zh_tick1),
+                FrameObservation(frame_rgb=None, ocr_lines=zh_tick2),
+                FrameObservation(frame_rgb=None, ocr_lines=zh_tick3_popup),
+                FrameObservation(frame_rgb=None, ocr_lines=zh_tick4),
+            ]),
+            sink_a,
+            card_db=self.db,
+            rules=self.rules,
+            locales=self.locales,
+            on_telemetry=telem_a.append,
+            anomaly_collector=collector,
+            logger=lambda _: None,
+        )
+        bot_a.informants = [OwnedInformant(card_id="inf_wax_collector", buy_price=6)]
+
+        # Tick 1: buys Slot 3 Data Leak without premature doubling or seals_used bump
+        self.assertEqual(bot_a.step_once(), "shop_buy")
+        clicks_a = [a for a in sink_a.actions if a.kind == "click"]
+        self.assertEqual(len(clicks_a), 1)
+        self.assertIn("buy_slot_3_seal_data_leak", clicks_a[0].reason)
+        self.assertEqual(bot_a.seals_used, 0)
+        self.assertAlmostEqual(bot_a.informants[0].scaled_mul_mult, 1.0)
+        self.assertEqual(bot_a.clue_ledger.current, 12)
+
+        # Tick 2: confirms buy and immediately opens 1/2 seal center (1609, 372)
+        self.assertEqual(bot_a.step_once(), "shop_open_data_leak")
+        clicks_a = [a for a in sink_a.actions if a.kind == "click"]
+        self.assertEqual(len(clicks_a), 2)
+        self.assertEqual(clicks_a[1].coords, (1609, 372))
+        self.assertEqual(bot_a.seals_used, 0)
+
+        # Tick 3: clicks Use at (1609, 494) (y >= 465), ZERO unknown queue & ZERO anomaly pollution
+        self.assertEqual(bot_a.step_once(), "shop_use_data_leak")
+        clicks_a = [a for a in sink_a.actions if a.kind == "click"]
+        self.assertEqual(len(clicks_a), 3)
+        self.assertEqual(clicks_a[2].coords, (1609, 494))
+        self.assertGreaterEqual(clicks_a[2].coords[1], 465)
+        self.assertEqual(bot_a.deduper.entries, [])
+        self.assertEqual(collector.count(), 0)
+        self.assertEqual(bot_a.seals_used, 0)
+
+        # Tick 4: confirms activation (seals_used==1, inf_wax_collector==1.1, clues==24) & falls through to buy Slot 0
+        self.assertEqual(bot_a.step_once(), "shop_buy")
+        self.assertEqual(bot_a.seals_used, 1)
+        self.assertAlmostEqual(bot_a.informants[0].scaled_mul_mult, 1.1)
+        self.assertEqual(telem_a[-1]["clues"], 24)
+        clicks_a = [a for a in sink_a.actions if a.kind == "click"]
+        self.assertEqual(len(clicks_a), 4)
+        self.assertIn("buy_slot_0_inf_asceticism", clicks_a[3].reason)
+        self.assertEqual(bot_a.clue_ledger.current, 11)  # 24 - 13 after immediate fall-through buy
+
+        # --- Sub-case B: EN 1/2 -> 2/2 (right slot 1647,372 + "Use" + "Data Leak") + 1-frame HUD lag & seals_dropped credit ---
+        en_slot0 = [
+            _line("Asceticism", 680, 308, w=120, h=26),
+            _line("Supreme", 870, 308, w=90, h=22),
+            _line("Delight: x1.5 Integrity", 700, 390, w=190, h=24),
+            _line("13 Purchase", 860, 472, w=110, h=26),
+        ]
+        en_base = [
+            _line("Table Service", 520, 230, w=140, h=30),
+            _line("Informants 0/5", 340, 220, w=130, h=24),
+            _line("Sold Out", 1220, 390, w=90, h=24),
+            _line("Sold Out", 680, 610, w=90, h=24),
+            _line("Next Round", 1204, 968, w=120, h=28),
+        ]
+        en_tick1 = (
+            en_base
+            + en_slot0
+            + [
+                _line("16", 385, 55, w=36, h=24),
+                _line("Wax Seals 1/2", 1609, 240, w=130, h=24),
+                _line("Data Leak", 1220, 530, w=110, h=26),
+                _line("Double Insider Info (max +20)", 1260, 590, w=220, h=24),
+                _line("4 Purchase", 1410, 694, w=110, h=26),
+            ]
+        )
+        # Simulate 1-frame HUD lag on Tick 2 (clues still read 16 while Wax Seals already 2/2)
+        en_tick2 = (
+            en_base
+            + en_slot0
+            + [
+                _line("16", 385, 55, w=36, h=24),
+                _line("Wax Seals 2/2", 1609, 240, w=130, h=24),
+                _line("Sold Out", 1220, 610, w=90, h=24),
+            ]
+        )
+        # Tick 3: clues tighten to 12; right-slot popup opens with Use at (1647, 494) and Data Leak tooltip
+        en_tick3 = [
+            _line("Table Service", 520, 230, w=140, h=30),
+            _line("Informants 0/5", 340, 220, w=130, h=24),
+            _line("12", 385, 55, w=36, h=24),
+            _line("Wax Seals 2/2", 1609, 240, w=130, h=24),
+            _line("Data Leak", 1360, 448, w=110, h=26),
+            _line("2 | Sell", 1647, 439, w=88, h=24),
+            _line("Use", 1647, 494, w=50, h=24),
+            _line("Next Round", 1204, 968, w=120, h=28),
+        ]
+        # Tick 4: Wax Seals drops 2/2 -> 1/2 BEFORE clues visually jump (HUD still reads 12) -> seals_dropped credits +12 -> 24 & buys Slot 0!
+        en_tick4 = (
+            en_base
+            + en_slot0
+            + [
+                _line("12", 385, 55, w=36, h=24),
+                _line("Wax Seals 1/2", 1609, 240, w=130, h=24),
+                _line("Sold Out", 1220, 610, w=90, h=24),
+            ]
+        )
+
+        telem_b: list[dict] = []
+        sink_b = FakeInputSink()
+        bot_b = ScarletGambitAssistant(
+            RunnerConfig(locale="en_US", opponent_id="red_rose", difficulty="II", auto_shop=True, save_unknown_cards=False),
+            ScriptedFrameSource([
+                FrameObservation(frame_rgb=None, ocr_lines=en_tick1),
+                FrameObservation(frame_rgb=None, ocr_lines=en_tick2),
+                FrameObservation(frame_rgb=None, ocr_lines=en_tick3),
+                FrameObservation(frame_rgb=None, ocr_lines=en_tick4),
+            ]),
+            sink_b,
+            card_db=self.db,
+            rules=self.rules,
+            locales=self.locales,
+            on_telemetry=telem_b.append,
+            logger=lambda _: None,
+        )
+        self.assertEqual(bot_b.step_once(), "shop_buy")
+        self.assertEqual(bot_b.step_once(), "shop_open_data_leak")
+        self.assertEqual(bot_b.step_once(), "shop_use_data_leak")
+        self.assertEqual(bot_b.step_once(), "shop_buy")
+        clicks_b = [a for a in sink_b.actions if a.kind == "click"]
+        self.assertEqual(clicks_b[1].coords, (1647, 372))
+        self.assertEqual(clicks_b[2].coords, (1647, 494))
+        self.assertIn("buy_slot_0_inf_asceticism", clicks_b[3].reason)
+        self.assertEqual(bot_b.seals_used, 1)
+        self.assertEqual(telem_b[-1]["clues"], 24)
+
+    def test_live_data_leak_guards_wrong_seal_abort_full_tray_block_timeout_and_dry_run(self) -> None:
+        """Guards: wrong-seal tooltip abort, full 2/2 tray block, sell-pill immunity, exact-token Use matching, 4-tick anti-stall cap, leave-shop/reset cleanup, and dry_run."""
+        from scarlet_gambit.vision.coordinates import NEUTRAL_CURSOR_POS
+
+        def _line(text: str, cx: int, cy: int, w: int = 80, h: int = 24) -> dict:
+            return {
+                "text": text,
+                "words": [{"text": text, "x": cx - w // 2, "y": cy - h // 2, "w": w, "h": h}],
+            }
+
+        def _shop_frame(
+            *,
+            clues: int,
+            seals_text: str,
+            include_data_leak: bool = False,
+            extra_lines: list[dict] | None = None,
+        ) -> list[dict]:
+            lines = [
+                _line("桌边服务", 520, 230, w=120, h=30),
+                _line("知情者 0/5", 340, 220, w=110, h=24),
+                _line(str(clues), 385, 55, w=36, h=24),
+                _line(seals_text, 1609, 240, w=120, h=24),
+                _line("暂无道具", 680, 390, w=100, h=24),
+                _line("暂无道具", 1220, 390, w=100, h=24),
+                _line("暂无道具", 680, 610, w=100, h=24),
+                _line("下一回合", 1204, 968, w=120, h=28),
+            ]
+            if include_data_leak:
+                lines.extend([
+                    _line("溢流", 1200, 530, w=70, h=26),
+                    _line("秘密线索数量加倍，最高20", 1260, 590, w=220, h=24),
+                    _line("4 购买", 1410, 694, w=90, h=26),
+                ])
+            else:
+                lines.append(_line("暂无道具", 1220, 610, w=100, h=24))
+            if extra_lines:
+                lines.extend(extra_lines)
+            return lines
+
+        # 1. Wrong-seal tooltip (衰变 at x0>=1200, 1220<=cx<=1565, 420<=cy<=570) + 使用 at (1647, 494)
+        #    -> aborts mismatch, clicks NEUTRAL_CURSOR_POS (960, 620), NEVER clicks Use/Sell, resumes normal shop next tick
+        sink_mismatch = FakeInputSink()
+        bot_mismatch = ScarletGambitAssistant(
+            RunnerConfig(locale="zh_CN", opponent_id="red_rose", difficulty="II", auto_shop=True, save_unknown_cards=False),
+            ScriptedFrameSource([
+                FrameObservation(frame_rgb=None, ocr_lines=_shop_frame(clues=16, seals_text="火漆印章 1/2", include_data_leak=True)),
+                FrameObservation(frame_rgb=None, ocr_lines=_shop_frame(clues=12, seals_text="火漆印章 2/2")),
+                FrameObservation(
+                    frame_rgb=None,
+                    ocr_lines=_shop_frame(
+                        clues=12,
+                        seals_text="火漆印章 2/2",
+                        extra_lines=[
+                            _line("衰变", 1320, 455, w=70, h=26),
+                            _line("2 | 出售", 1647, 439, w=88, h=24),
+                            _line("使用", 1647, 494, w=60, h=24),
+                        ],
+                    ),
+                ),
+                FrameObservation(frame_rgb=None, ocr_lines=_shop_frame(clues=12, seals_text="火漆印章 2/2")),
+            ]),
+            sink_mismatch,
+            card_db=self.db,
+            rules=self.rules,
+            locales=self.locales,
+            logger=lambda _: None,
+        )
+        self.assertEqual(bot_mismatch.step_once(), "shop_buy")
+        self.assertEqual(bot_mismatch.step_once(), "shop_open_data_leak")
+        self.assertEqual(bot_mismatch.step_once(), "shop_data_leak_abort_mismatch")
+        mismatch_clicks = [a.coords for a in sink_mismatch.actions if a.kind == "click"]
+        self.assertEqual(mismatch_clicks[-1], NEUTRAL_CURSOR_POS)
+        self.assertNotIn((1647, 494), mismatch_clicks)
+        self.assertNotIn((1647, 439), mismatch_clicks)
+        self.assertEqual(bot_mismatch.seals_used, 0)
+        self.assertEqual(bot_mismatch.step_once(), "shop_next_round")
+
+        # 2. Full tray (火漆印章 2/2) blocks buying 溢流 -> shop_next_round
+        sink_full = FakeInputSink()
+        bot_full = ScarletGambitAssistant(
+            RunnerConfig(locale="zh_CN", opponent_id="red_rose", difficulty="II", auto_shop=True, save_unknown_cards=False),
+            ScriptedFrameSource([
+                FrameObservation(frame_rgb=None, ocr_lines=_shop_frame(clues=16, seals_text="火漆印章 2/2", include_data_leak=True)),
+            ]),
+            sink_full,
+            card_db=self.db,
+            rules=self.rules,
+            locales=self.locales,
+            logger=lambda _: None,
+        )
+        self.assertEqual(bot_full.step_once(), "shop_next_round")
+        self.assertFalse(any("seal_data_leak" in a.reason for a in sink_full.actions if a.kind == "click"))
+
+        # 3. Sell-pill immunity (ONLY '2 | 出售' at (1609,439)) & Exact-token Use ('house'/'used' at (1609,494) rejected)
+        sink_tok = FakeInputSink()
+        bot_tok = ScarletGambitAssistant(
+            RunnerConfig(locale="en_US", opponent_id="red_rose", difficulty="II", auto_shop=True, save_unknown_cards=False),
+            ScriptedFrameSource([
+                FrameObservation(frame_rgb=None, ocr_lines=_shop_frame(clues=16, seals_text="火漆印章 0/2", include_data_leak=True)),
+                FrameObservation(frame_rgb=None, ocr_lines=_shop_frame(clues=12, seals_text="火漆印章 1/2")),
+                FrameObservation(
+                    frame_rgb=None,
+                    ocr_lines=_shop_frame(
+                        clues=12,
+                        seals_text="火漆印章 1/2",
+                        extra_lines=[_line("2 | 出售", 1609, 439, w=88, h=24)],
+                    ),
+                ),
+                FrameObservation(
+                    frame_rgb=None,
+                    ocr_lines=_shop_frame(
+                        clues=12,
+                        seals_text="火漆印章 1/2",
+                        extra_lines=[_line("house", 1609, 494, w=80, h=24)],
+                    ),
+                ),
+                FrameObservation(
+                    frame_rgb=None,
+                    ocr_lines=_shop_frame(
+                        clues=12,
+                        seals_text="火漆印章 1/2",
+                        extra_lines=[_line("used", 1609, 494, w=70, h=24)],
+                    ),
+                ),
+            ]),
+            sink_tok,
+            card_db=self.db,
+            rules=self.rules,
+            locales=self.locales,
+            logger=lambda _: None,
+        )
+        self.assertEqual(bot_tok.step_once(), "shop_buy")
+        self.assertEqual(bot_tok.step_once(), "shop_open_data_leak")
+        self.assertEqual(bot_tok.step_once(), "shop_open_data_leak")
+        self.assertEqual(bot_tok.step_once(), "shop_open_data_leak")
+        self.assertEqual(bot_tok.step_once(), "shop_open_data_leak")
+        tok_clicks = [a.coords for a in sink_tok.actions if a.kind == "click"]
+        self.assertNotIn((1609, 439), tok_clicks)
+        self.assertNotIn((1609, 494), tok_clicks)
+
+        # 4. 4-tick anti-stall cap (4 stuck clicks without burning _shop_no_change_retries,
+        #    5th tick clicks NEUTRAL_CURSOR_POS & returns shop_data_leak_timeout, 6th tick executes shop_next_round)
+        stuck_frame = _shop_frame(clues=12, seals_text="火漆印章 1/2")
+        telem_cap: list[dict] = []
+        sink_cap = FakeInputSink()
+        bot_cap = ScarletGambitAssistant(
+            RunnerConfig(locale="zh_CN", opponent_id="red_rose", difficulty="II", auto_shop=True, save_unknown_cards=False),
+            ScriptedFrameSource(
+                [FrameObservation(frame_rgb=None, ocr_lines=_shop_frame(clues=16, seals_text="火漆印章 0/2", include_data_leak=True))]
+                + [FrameObservation(frame_rgb=None, ocr_lines=stuck_frame)] * 6
+            ),
+            sink_cap,
+            card_db=self.db,
+            rules=self.rules,
+            locales=self.locales,
+            on_telemetry=telem_cap.append,
+            logger=lambda _: None,
+        )
+        self.assertEqual(bot_cap.step_once(), "shop_buy")
+        for _ in range(4):
+            self.assertEqual(bot_cap.step_once(), "shop_open_data_leak")
+        self.assertEqual(bot_cap.step_once(), "shop_data_leak_timeout")
+        cap_clicks = [a.coords for a in sink_cap.actions if a.kind == "click"]
+        self.assertEqual(cap_clicks[-1], NEUTRAL_CURSOR_POS)
+        self.assertEqual(bot_cap.step_once(), "shop_next_round")
+        self.assertEqual(telem_cap[-1]["last_decision"]["action"], "shop_next_round")
+        self.assertIn("proceed", telem_cap[-1]["last_decision"]["reason"])
+        self.assertEqual(bot_cap.seals_used, 0)
+
+        # 4b. Activation confirmation beats the 4-tick cap on the 5th pending tick
+        sink_beat_cap = FakeInputSink()
+        bot_beat_cap = ScarletGambitAssistant(
+            RunnerConfig(locale="zh_CN", opponent_id="red_rose", difficulty="II", auto_shop=True, save_unknown_cards=False),
+            ScriptedFrameSource(
+                [FrameObservation(frame_rgb=None, ocr_lines=_shop_frame(clues=16, seals_text="火漆印章 0/2", include_data_leak=True))]
+                + [FrameObservation(frame_rgb=None, ocr_lines=stuck_frame)] * 4
+                + [FrameObservation(frame_rgb=None, ocr_lines=_shop_frame(clues=24, seals_text="火漆印章 0/2"))]
+            ),
+            sink_beat_cap,
+            card_db=self.db,
+            rules=self.rules,
+            locales=self.locales,
+            logger=lambda _: None,
+        )
+        self.assertEqual(bot_beat_cap.step_once(), "shop_buy")
+        for _ in range(4):
+            self.assertEqual(bot_beat_cap.step_once(), "shop_open_data_leak")
+        # 5th tick confirms activation BEFORE cap and proceeds straight to shop_next_round
+        self.assertEqual(bot_beat_cap.step_once(), "shop_next_round")
+        self.assertEqual(bot_beat_cap.seals_used, 1)
+
+        # 5. Cleanup on leaving shop (state == "in_game") and reset_run_state()
+        in_game_lines = [
+            _line("对方：150", 1680, 120, w=120, h=24),
+            _line("出牌（4）", 1228, 692, w=90, h=24),
+            _line("弃牌（4）", 690, 683, w=90, h=24),
+        ]
+        sink_leave = FakeInputSink()
+        bot_leave = ScarletGambitAssistant(
+            RunnerConfig(locale="zh_CN", opponent_id="red_rose", difficulty="II", auto_shop=True, save_unknown_cards=False),
+            ScriptedFrameSource([
+                FrameObservation(frame_rgb=None, ocr_lines=_shop_frame(clues=16, seals_text="火漆印章 0/2", include_data_leak=True)),
+                FrameObservation(frame_rgb=None, ocr_lines=stuck_frame),
+                FrameObservation(frame_rgb=None, ocr_lines=in_game_lines),
+                FrameObservation(frame_rgb=None, ocr_lines=stuck_frame),
+            ]),
+            sink_leave,
+            card_db=self.db,
+            rules=self.rules,
+            locales=self.locales,
+            logger=lambda _: None,
+        )
+        self.assertEqual(bot_leave.step_once(), "shop_buy")
+        self.assertEqual(bot_leave.step_once(), "shop_open_data_leak")
+        self.assertEqual(bot_leave.step_once(), "waiting_frame")
+        self.assertEqual(bot_leave.step_once(), "shop_next_round")
+
+        sink_reset = FakeInputSink()
+        bot_reset = ScarletGambitAssistant(
+            RunnerConfig(locale="zh_CN", opponent_id="red_rose", difficulty="II", auto_shop=True, save_unknown_cards=False),
+            ScriptedFrameSource([
+                FrameObservation(frame_rgb=None, ocr_lines=_shop_frame(clues=16, seals_text="火漆印章 0/2", include_data_leak=True)),
+                FrameObservation(frame_rgb=None, ocr_lines=stuck_frame),
+                FrameObservation(frame_rgb=None, ocr_lines=stuck_frame),
+            ]),
+            sink_reset,
+            card_db=self.db,
+            rules=self.rules,
+            locales=self.locales,
+            logger=lambda _: None,
+        )
+        self.assertEqual(bot_reset.step_once(), "shop_buy")
+        self.assertEqual(bot_reset.step_once(), "shop_open_data_leak")
+        bot_reset.reset_run_state()
+        self.assertEqual(bot_reset.step_once(), "shop_next_round")
+
+        # 6. dry_run=True: recommends shop_buy on 溢流 with 0 clicks when 0/2; skips when 2/2
+        sink_dry = FakeInputSink()
+        telem_dry: list[dict] = []
+        bot_dry = ScarletGambitAssistant(
+            RunnerConfig(locale="zh_CN", opponent_id="red_rose", difficulty="II", auto_shop=True, dry_run=True, save_unknown_cards=False),
+            ScriptedFrameSource([
+                FrameObservation(frame_rgb=None, ocr_lines=_shop_frame(clues=16, seals_text="火漆印章 0/2", include_data_leak=True)),
+                FrameObservation(frame_rgb=None, ocr_lines=_shop_frame(clues=16, seals_text="火漆印章 2/2", include_data_leak=True)),
+            ]),
+            sink_dry,
+            card_db=self.db,
+            rules=self.rules,
+            locales=self.locales,
+            on_telemetry=telem_dry.append,
+            logger=lambda _: None,
+        )
+        self.assertEqual(bot_dry.step_once(), "shop_buy")
+        self.assertIn("Data Leak", telem_dry[-1]["last_decision"]["reason"])
+        self.assertEqual(bot_dry.step_once(), "shop_next_round")
+        self.assertEqual([a for a in sink_dry.actions if a.kind == "click"], [])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -25,7 +25,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     sim = HeadlessSimulator(mc_samples=args.mc_samples)
-    print("Automated shop rules: manual seals disabled")
+    print("Automated shop rules: Data Leak enabled, target-requiring seals disabled")
     print(f"Benchmarking opponent={args.opponent}, games={args.games}, mc_samples={args.mc_samples}")
     print(f"{'Diff':<6} {'WinRate':<10} {'AvgRounds':<12} {'AvgPeakHand':<14} {'AvgClues':<10} {'Elapsed':<8}")
     print("-" * 66)

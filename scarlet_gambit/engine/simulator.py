@@ -394,7 +394,7 @@ class HeadlessSimulator:
                     continue
                 if sdec.action == "buy" and 0 <= sdec.slot_index < len(offers):
                     off = offers[sdec.slot_index]
-                    if off.sold_out or ((not use_manual_seals) and off.category == "seal") or clues < off.price:
+                    if off.sold_out or ((not use_manual_seals) and off.category == "seal" and off.card_id != "seal_data_leak") or clues < off.price:
                         break
                     clues -= off.price
                     offers[sdec.slot_index] = ShopOffer(
