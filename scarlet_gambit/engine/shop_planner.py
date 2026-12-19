@@ -191,13 +191,29 @@ class ShopPlanner:
         elif inst.card_id == "inf_wax_collector":
             proj.scaled_mul_mult = max(proj.scaled_mul_mult, 1.0 + 0.1 * min(horizon, 4))
         elif inst.card_id == "inf_the_benevolent":
-            proj.scaled_mul_mult = max(proj.scaled_mul_mult, 1.0 + 0.25 * min(horizon, 3))
+            proj.scaled_mul_mult = max(proj.scaled_mul_mult, 1.0 + 0.2 * min(horizon, 3))
         elif inst.card_id == "inf_devouring_crown":
             has_unicorn = any(i.card_id == "inf_unicorn_crown" for i in all_informants)
             rate = 0.85 if has_unicorn else (0.45 if deck_insignia_types > 0 else 0.15)
             proj.scaled_mul_mult = max(proj.scaled_mul_mult, 1.0 + 0.1 * horizon * rate)
         elif inst.card_id == "inf_double_dealer":
             proj.scaled_mul_mult = max(proj.scaled_mul_mult, 1.0 + 0.1 * horizon * 0.5)
+        else:
+            # Generic scaling projection for auto-parsed dynamic cards (no hardcoded card_id needed)
+            for eff in cdef.effects:
+                op = eff.get("op")
+                if op == "mul_scaled_mult":
+                    init_mul = float(eff.get("initial_mul_mult", 1.0))
+                    rate = float(eff.get("projected_mul_rate", 0.0))
+                    proj.scaled_mul_mult = max(proj.scaled_mul_mult, init_mul + rate * horizon)
+                elif op == "add_scaled_mult":
+                    init_m = float(eff.get("initial_mult", 0.0))
+                    rate = float(eff.get("projected_mult_rate", 0.0))
+                    proj.scaled_mult = max(proj.scaled_mult, init_m + rate * horizon)
+                elif op == "add_scaled_chips":
+                    init_c = float(eff.get("initial_chips", 0.0))
+                    rate = float(eff.get("projected_chips_rate", 0.0))
+                    proj.scaled_chips = max(proj.scaled_chips, init_c + rate * horizon)
         return proj
 
     def evaluate_build_power(
@@ -269,6 +285,17 @@ class ShopPlanner:
                     round_score += 45.0 * min(remaining_rounds, 3)
             elif inst.card_id == "inf_double_dealer":
                 round_score += 40.0 * min(remaining_rounds, 4)
+            else:
+                # Generic utility valuation for passive/deck-shaping dynamic cards (e.g. hand_size +1, chaos summon)
+                cdef = self.card_db.get(inst.card_id)
+                if cdef:
+                    for eff in cdef.effects:
+                        if eff.get("trigger") == "passive_rule" and eff.get("rule") == "hand_size_delta":
+                            delta = int(eff.get("value", 0))
+                            if delta > 0:
+                                round_score += 110.0 * delta * min(remaining_rounds, 4)
+                        elif eff.get("op") == "add_chaos_to_deck":
+                            round_score += 65.0 * min(remaining_rounds, 4)
         return round_score
 
     def _effective_interest_floor(self, state: ShopState, safety_ratio: float) -> int:

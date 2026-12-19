@@ -10,6 +10,8 @@ from .shop_vision import (
     prepare_upscaled_ocr_crop,
 )
 from .ocr_worker import OcrLine, OcrResult, OcrWord, PersistentWinRTOcr
+from .rapid_ocr import HybridOcrEngine, RapidOcrEngine
+from .generic_card_parser import parse_generic_card
 
 __all__ = [
     "LOGICAL_W",
@@ -27,4 +29,7 @@ __all__ = [
     "OcrLine",
     "OcrResult",
     "PersistentWinRTOcr",
+    "RapidOcrEngine",
+    "HybridOcrEngine",
+    "parse_generic_card",
 ]

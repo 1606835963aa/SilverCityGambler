@@ -224,7 +224,7 @@
     },
     "VIII": {
       "roman": "VIII",
-      "lounge": { "en": "Scarlet Depths", "zh": "绯红深渊" },
+      "lounge": { "en": "Scarlet Depths", "zh": "红藤深处" },
       "regular_rounds": 14,
       "victory_clue_delta": -1,
       "discard_delta": -1,

@@ -396,7 +396,7 @@ _LOUNGE_TIER_KEYWORDS: list[tuple[str, tuple[str, ...]]] = [
     ("V", ("圆桌小厅", "roundtablehall")),
     ("VI", ("丝绒耳室", "velvetchamber")),
     ("VII", ("烛光高台", "candlelitdais")),
-    ("VIII", ("绯红深渊", "scarletdepths")),
+    ("VIII", ("红藤深处", "绯红深渊", "scarletdepths")),
 ]
 
 
@@ -636,6 +636,32 @@ def parse_hud_snapshot(
                     deck_left, deck_total = a, b
             elif 0 <= a <= b <= 120 and b >= 30 and b != 300:
                 deck_left, deck_total = a, b
+
+    # Cross-line round banner target fallback: '对手得分' and '25000' are physically 160px apart
+    if score_tgt is None:
+        banner_label_y: float | None = None
+        for ln in lines:
+            t_comp = _compact_cjk(ln.get("text") or "")
+            if not t_comp:
+                continue
+            bx0, by0, bx1, by1 = _line_bbox(ln)
+            if bx1 <= 0:
+                continue
+            if re.search(r"(?:对手得分|情报价值|Target\s*Score|Opponent\s*Score)", t_comp, re.IGNORECASE):
+                banner_label_y = (by0 + by1) / 2.0
+                break
+        if banner_label_y is not None:
+            for ln in lines:
+                t_clean = re.sub(r"[\s,]+", "", ln.get("text") or "")
+                bx0, by0, bx1, by1 = _line_bbox(ln)
+                if bx1 <= 0:
+                    continue
+                bcx, bcy = (bx0 + bx1) / 2.0, (by0 + by1) / 2.0
+                if abs(bcy - banner_label_y) <= 32 and bcx >= 1400 and t_clean.isdigit():
+                    val = int(t_clean)
+                    if val >= 100:
+                        score_tgt = val
+                        break
 
     clues = parse_clue_balance(lines, screen_state=screen_state)
     return HudSnapshot(

@@ -287,6 +287,8 @@ class ScoringEngine:
         discards_left: int,
         consecutive_high_card: int,
         max_same_suit_cards: int = 0,
+        distinct_scoring_ranks_count: int = 0,
+        all_scoring_ranks_distinct: bool = False,
     ) -> bool:
         if not cond:
             return True
@@ -296,6 +298,9 @@ class ScoringEngine:
             return False
         if "min_same_suit_cards" in cond and max_same_suit_cards < int(cond["min_same_suit_cards"]):
             return False
+        if "distinct_scoring_ranks_min" in cond:
+            if (not all_scoring_ranks_distinct) or distinct_scoring_ranks_count < int(cond["distinct_scoring_ranks_min"]):
+                return False
         if cond.get("all_five_score") and not (played_count == 5 and scoring_count == 5):
             return False
         if "scoring_count_eq" in cond and scoring_count != int(cond["scoring_count_eq"]):
@@ -442,6 +447,9 @@ class ScoringEngine:
         )
         wild_suit_count = sum(1 for c in played if (not c.is_chaos) and c.is_wild_suit)
         max_same_suit_cards = max(suit_counts.values(), default=0) + wild_suit_count
+        scoring_non_chaos_ranks = [played[idx].rank_value for idx in scoring_indices if not played[idx].is_chaos]
+        distinct_scoring_ranks_count = len(set(scoring_non_chaos_ranks))
+        all_scoring_ranks_distinct = len(scoring_non_chaos_ranks) == distinct_scoring_ranks_count
 
         for inst, cdef in inf_defs:
             cur_scaled_chips = inst.scaled_chips
@@ -464,6 +472,8 @@ class ScoringEngine:
                         discards_left=discards_left,
                         consecutive_high_card=consecutive_high_card,
                         max_same_suit_cards=max_same_suit_cards,
+                        distinct_scoring_ranks_count=distinct_scoring_ranks_count,
+                        all_scoring_ranks_distinct=all_scoring_ranks_distinct,
                     ):
                         continue
 

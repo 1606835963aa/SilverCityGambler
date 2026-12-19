@@ -259,6 +259,14 @@ class CardDatabase:
     def get(self, card_id: str) -> CardDef | None:
         return self.by_id.get(card_id)
 
+    def register_dynamic(self, card: CardDef) -> CardDef:
+        """Register an auto-parsed runtime CardDef in memory without mutating static cards.json."""
+        existing = self.by_id.get(card.id)
+        if existing is not None:
+            return existing
+        self.by_id[card.id] = card
+        return card
+
     def by_category(self, category: str) -> list[CardDef]:
         return [c for c in self.cards if c.category == category]
 

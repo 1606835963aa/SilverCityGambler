@@ -117,13 +117,17 @@ def build_release(version: str, *, skip_pyinstaller: bool = False) -> tuple[Path
             f"{REPO_ROOT / 'scarlet_gambit' / 'gui' / 'web'}{sep}scarlet_gambit/gui/web",
             "--add-data",
             f"{REPO_ROOT / 'scarlet_gambit' / 'vision' / 'ocr_worker.ps1'}{sep}scarlet_gambit/vision",
-            # Collect pywebview + pythonnet / WebView2 managed assemblies
+            # Collect pywebview + pythonnet / WebView2 managed assemblies and local RapidOCR ONNX models
             "--collect-all",
             "webview",
             "--collect-all",
             "clr_loader",
             "--collect-all",
             "pythonnet",
+            "--collect-all",
+            "rapidocr_onnxruntime",
+            "--collect-all",
+            "onnxruntime",
             # Explicit Win32 hidden imports
             "--hidden-import",
             "win32gui",

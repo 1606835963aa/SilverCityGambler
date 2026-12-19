@@ -208,9 +208,10 @@ class PlayPlanner:
         owned_ids = self._owned_ids(state.informants)
 
         all_results: list[tuple[tuple[int, ...], ScoreBreakdown]] = []
-        best_win: tuple[float, tuple[int, ...], ScoreBreakdown] | None = None
+        best_win: tuple[tuple[int, float, float], tuple[int, ...], ScoreBreakdown] | None = None
         best_any: tuple[float, tuple[int, ...], ScoreBreakdown] | None = None
         deficit = state.deficit
+        target_verified = bool(state.score_target_verified)
 
         max_k = min(5, n)
         for k in range(1, max_k + 1):
@@ -232,9 +233,22 @@ class PlayPlanner:
                 all_results.append((combo, br))
                 sec = self._subset_priority_score(br, played, held, state, owned_ids)
 
-                if br.total_score >= deficit:
-                    # Winning play: prioritize permanent scaling/clues/preservation, then excess score
-                    win_key = sec + min(br.total_score - deficit, 500) * 0.01
+                if target_verified and br.total_score >= deficit:
+                    # Only prefer a lower-scoring winning hand when it grants real permanent/economy
+                    # upside (scaling/clues/upgrade/insignia) AND clears deficit with >=25% headroom.
+                    # Never downgrade a Pair (e.g. 8850) to a High Card (1980) just for tiny chip savings.
+                    has_real_upside = (
+                        br.scaling_mult_gained > 0
+                        or br.scaling_chips_gained > 0
+                        or br.hand_upgrade_triggered is not None
+                        or br.clues_gained > 0
+                        or br.discards_gained > 0
+                        or bool(br.random_insignia_indices)
+                    )
+                    if has_real_upside and br.total_score >= deficit * 1.25:
+                        win_key = (1, sec, float(br.total_score))
+                    else:
+                        win_key = (0, float(br.total_score) + sec * 0.35, float(br.total_score))
                     if best_win is None or win_key > best_win[0]:
                         best_win = (win_key, combo, br)
 
@@ -416,8 +430,8 @@ class PlayPlanner:
 
         best_idxs, best_br, all_plays = self.best_play_exact(state)
 
-        # 1. Immediate one-shot win -> ALWAYS take it (saves remaining plays = +1 clue each!)
-        if best_br.total_score >= deficit:
+        # 1. Immediate one-shot win -> take it ONLY when target score is verified
+        if state.score_target_verified and best_br.total_score >= deficit:
             return PlayDecision(
                 action="play",
                 indices=best_idxs,

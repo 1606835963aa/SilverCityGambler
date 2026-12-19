@@ -12,6 +12,7 @@ import numpy as np
 from scarlet_gambit.data_loader import CardDatabase, LocalePack, normalize_text
 from scarlet_gambit.engine.models import ShopOffer
 from .cards_vision import normalize_to_logical_1080p
+from .generic_card_parser import parse_generic_card
 from .coordinates import (
     SHOP_PORTRAIT_REL,
     SHOP_PRICE_BTN_REL,
@@ -132,17 +133,6 @@ def read_clue_balance_visual(
         return None
     rgb1080 = normalize_to_logical_1080p(frame_rgb)
     return digit_bank.read_number_in_roi(rgb1080, (340, 42, 465, 82))
-
-
-def read_player_score_visual(
-    frame_rgb: np.ndarray | None,
-    digit_bank: HudDigitBank | None,
-) -> int | None:
-    """Read top-right '我方：N' current round score directly from pixels (immune to WinRT dropping '0')."""
-    if frame_rgb is None or digit_bank is None:
-        return None
-    rgb1080 = normalize_to_logical_1080p(frame_rgb)
-    return digit_bank.read_number_in_roi(rgb1080, (1580, 140, 1690, 174), threshold=135, max_rmse=0.45)
 
 
 def read_victory_clue_gain_visual(
@@ -489,6 +479,24 @@ def parse_shop_offers(
         # 2. If OCR missed title or failed lookup, use RGB artwork icon bank!
         if card_def is None and icon_match and icon_match["ok"]:
             card_def = card_db.get(icon_match["card_id"])
+        # 3. Generic bilingual rule compiler: auto-parse unseen cards directly from effect text
+        if card_def is None and full_body:
+            det_rarity = "common"
+            for loc in locales:
+                r = loc.detect_rarity(full_slot_text)
+                if r:
+                    det_rarity = r
+                    break
+            dyn_card = parse_generic_card(
+                raw_name=raw_title,
+                effect_body=full_body,
+                category_hint=border_cat,
+                price=price,
+                rarity=det_rarity,
+                locales=locales,
+            )
+            if dyn_card is not None:
+                card_def = card_db.register_dynamic(dyn_card)
 
         category = card_def.category if card_def else border_cat
         if category == "unknown":

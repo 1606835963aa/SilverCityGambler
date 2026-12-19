@@ -151,6 +151,7 @@ class RoundState:
     seals_used: int = 0
     deck_chaos_count: int = 0
     deck_insignia_types: int = 0
+    score_target_verified: bool = True
 
     @property
     def deficit(self) -> int:

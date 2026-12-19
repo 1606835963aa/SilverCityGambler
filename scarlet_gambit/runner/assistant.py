@@ -71,6 +71,7 @@ from scarlet_gambit.vision.coordinates import (
     resolve_effective_difficulty_tier,
 )
 from scarlet_gambit.vision.ocr_worker import OcrResult, PersistentWinRTOcr
+from scarlet_gambit.vision.rapid_ocr import HybridOcrEngine
 from scarlet_gambit.vision.shop_vision import (
     SOLD_OUT_MARKERS,
     CardIconBank,
@@ -78,7 +79,6 @@ from scarlet_gambit.vision.shop_vision import (
     compute_color_phash,
     parse_shop_offers,
     read_clue_balance_visual,
-    read_player_score_visual,
     read_victory_clue_gain_visual,
 )
 from scarlet_gambit.vision.stage_vision import (
@@ -199,6 +199,11 @@ class ScarletGambitAssistant:
         self.play_planner = PlayPlanner(self.scoring, mc_samples=config.mc_samples)
         self.shop_planner = ShopPlanner(self.scoring, self.card_db, self.rules)
 
+        self._configured_opponent_id: str = config.opponent_id
+        self._configured_difficulty: str = config.difficulty
+        self._configured_tier: str = resolve_effective_difficulty_tier(
+            config.opponent_id, config.difficulty, self.rules
+        )
         self.opponent = OpponentConfig.from_rules(self.rules, config.opponent_id)
         self.tracker = DeckTracker.for_opponent(self.opponent)
         self.hand_levels = default_hand_levels()
@@ -475,16 +480,69 @@ class ScarletGambitAssistant:
                 self._set_active_difficulty(det_stage)
         elif opp_changed:
             avail = self.rules["opponents"][self.opponent.id].get("available_difficulties", [])
+            if self.opponent.id == self._configured_opponent_id:
+                desired_diff = normalize_opponent_difficulty(self.opponent.id, self._configured_difficulty)
+            else:
+                # Map immutable user-configured canonical tier onto the newly detected opponent
+                # so glancing at Alf (I..III) never permanently downgrades Red Rose VIII -> III.
+                tier_map = self.rules["opponents"][self.opponent.id].get("difficulty_tier_map") or {}
+                inv_map = {str(v): str(k) for k, v in tier_map.items()}
+                desired_diff = inv_map.get(self._configured_tier) or normalize_opponent_difficulty(
+                    self.opponent.id, self._configured_tier
+                )
             if self.opponent.id != "red_rose" and total_rounds_hint == 12:
                 self._set_active_difficulty("I")
             elif self.opponent.id != "red_rose" and total_rounds_hint == 14 and self._effective_difficulty_tier() not in ("VII", "VIII"):
-                self._set_active_difficulty("II")
+                self._set_active_difficulty("III" if self._configured_tier == "VIII" else "II")
+            elif avail and desired_diff not in avail:
+                self._set_active_difficulty(avail[0])
             else:
-                cur_norm = normalize_opponent_difficulty(self.opponent.id, self.cfg.difficulty)
-                if avail and cur_norm not in avail:
-                    self._set_active_difficulty(avail[0])
+                self._set_active_difficulty(desired_diff)
+
+    def _reconcile_difficulty_invariants(
+        self,
+        round_num: int | None,
+        total_rounds: int | None,
+        score_target: int | None,
+    ) -> None:
+        """Self-heal active difficulty tier when HUD invariants contradict the cached tier."""
+        eff_tier = self._effective_difficulty_tier()
+        desired_tier: str | None = None
+
+        if total_rounds == 14 and eff_tier not in ("VII", "VIII"):
+            desired_tier = "VIII" if self._configured_tier == "VIII" else "VII"
+
+        if round_num is not None and score_target is not None and score_target >= 100:
+            check_tier = desired_tier or eff_tier
+            cur_th = self.rules["difficulties"].get(check_tier, {}).get("thresholds", [])
+            cur_expected = cur_th[round_num - 1] if 1 <= round_num <= len(cur_th) else (cur_th[-1] if cur_th else 0)
+            if score_target > cur_expected:
+                # Find the lowest canonical tier matching total_rounds (if known) whose threshold >= score_target
+                for cand_tier in ("I", "II", "III", "IV", "V", "VI", "VII", "VIII"):
+                    dinfo = self.rules["difficulties"].get(cand_tier, {})
+                    if total_rounds and int(dinfo.get("regular_rounds", 0)) != total_rounds:
+                        continue
+                    cth = dinfo.get("thresholds", [])
+                    if 1 <= round_num <= len(cth) and cth[round_num - 1] == score_target:
+                        desired_tier = cand_tier
+                        break
                 else:
-                    self._set_active_difficulty(cur_norm)
+                    if total_rounds == 14:
+                        t7 = self.rules["difficulties"].get("VII", {}).get("thresholds", [])
+                        if 1 <= round_num <= len(t7) and score_target > t7[round_num - 1]:
+                            desired_tier = "VIII"
+
+        if desired_tier is not None and desired_tier != eff_tier:
+            if self.opponent.id == "red_rose":
+                mapped = desired_tier
+            else:
+                mapped = {"VI": "I", "VII": "II", "VIII": "III"}.get(desired_tier)
+            if mapped is not None:
+                self._set_active_difficulty(mapped)
+                self.log(
+                    f"[nav] 不变量自校验修正难度阶梯：{eff_tier} -> {desired_tier}"
+                    f"（回合={round_num}/{total_rounds}, 目标={score_target}）"
+                )
 
     def _apply_round_end_informant_scaling(self) -> None:
         """Apply once-per-round end-of-round scaling triggers (Asceticism +0.3x, Double Dealer +0.1x on 1-play win)."""
@@ -1604,8 +1662,7 @@ class ScarletGambitAssistant:
         vis_clues = read_clue_balance_visual(obs.frame_rgb, self.digit_bank)
         if vis_clues is not None:
             self.clue_ledger.observe_ocr(vis_clues)
-        vis_score_cur = read_player_score_visual(obs.frame_rgb, self.digit_bank) if hud.score_current is None else None
-        score_cur_eff = hud.score_current if hud.score_current is not None else vis_score_cur
+        score_cur_eff = hud.score_current
         if score_cur_eff is not None and score_cur_eff > self._round_score_max:
             if self._last_play_ts > 0.0:
                 self._last_score_change_ts = time.monotonic()
@@ -1618,6 +1675,7 @@ class ScarletGambitAssistant:
         plays_left = self._round_plays_left
         discards_left = self._round_discards_left
         target_eff = self._round_target_cache if self._round_target_cache is not None else hud.score_target
+        self._reconcile_difficulty_invariants(self.current_round, self.total_rounds, target_eff)
         self._emit_telemetry(
             screen_state="in_game",
             score_current=cur if (score_cur_eff is not None or self._round_score_max > 0) else self._last_telemetry.get("score_current"),
@@ -1761,9 +1819,10 @@ class ScarletGambitAssistant:
         ]
         self.tracker.mark_observed_hand(playing_cards)
 
-        target = target_eff if (target_eff is not None and target_eff >= 100) else self._estimate_next_threshold(self.current_round)
-        if score_cur_eff is not None and score_cur_eff >= target and target >= 100:
-            # Already beat target score; wait cleanly for victory banner instead of burning an extra play!
+        target_verified = target_eff is not None and target_eff >= 100
+        target = target_eff if target_verified else self._estimate_next_threshold(self.current_round)
+        if target_verified and score_cur_eff is not None and score_cur_eff >= target:
+            # Already beat verified target score; wait cleanly for victory banner instead of burning an extra play!
             return "waiting_victory"
 
         rstate = RoundState(
@@ -1785,6 +1844,7 @@ class ScarletGambitAssistant:
             seals_used=self.seals_used,
             deck_chaos_count=self.tracker.chaos_count,
             deck_insignia_types=self.tracker.insignia_type_count,
+            score_target_verified=target_verified,
         )
         decision = self.play_planner.choose_action(rstate, rng=self._rng)
         cards_summary = [f"{vis_cards[i].rank}:{vis_cards[i].suit[0]}" for i in decision.indices]
@@ -2264,6 +2324,12 @@ class ScarletGambitAssistant:
         if state in ("in_game", "round_banner") and hud.score_target is not None and hud.score_target >= 100:
             if self._round_target_cache is None or hud.score_target > self._round_target_cache:
                 self._round_target_cache = hud.score_target
+        if state in ("in_game", "round_banner"):
+            self._reconcile_difficulty_invariants(
+                self.current_round,
+                self.total_rounds,
+                self._round_target_cache if self._round_target_cache is not None else hud.score_target,
+            )
         self._emit_telemetry(
             screen_state=state,
             score_current=hud.score_current if hud.score_current is not None else self._last_telemetry.get("score_current"),
@@ -2815,7 +2881,7 @@ class ScarletGambitAssistant:
 
 
 class LiveWindowFrameSource:
-    """Captures the live game client area and OCRs it via PersistentWinRTOcr."""
+    """Captures the live game client area and OCRs it via HybridOcrEngine (RapidOCR + WinRT fallback)."""
 
     def __init__(
         self,
@@ -2826,7 +2892,7 @@ class LiveWindowFrameSource:
         timeout_s: float = 15.0,
     ):
         self.hwnd = hwnd
-        self.ocr = PersistentWinRTOcr(default_lang=default_lang, stop_event=stop_event, timeout_s=timeout_s)
+        self.ocr = HybridOcrEngine(default_lang=default_lang, stop_event=stop_event, timeout_s=timeout_s)
 
     def capture_rgb(self) -> np.ndarray:
         """Fast raw RGB client-area capture normalized to 1920x1080 (no OCR latency)."""

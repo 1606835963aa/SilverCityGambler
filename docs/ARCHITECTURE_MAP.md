@@ -22,6 +22,8 @@ High-level module map and **symbol-only** navigation index (no volatile line num
 ### `scarlet_gambit/vision/` — Hybrid Screen Recognition
 - `coordinates.py` — `ViewportTransform` + logical `1920x1080` UI coordinates, shop slot boxes, Informant/Wax Seal tray helpers, difficulty tier mapping.
 - `ocr_worker.py` / `ocr_worker.ps1` — `PersistentWinRTOcr` warm PowerShell WinRT OCR worker with `1440x810` fallback and temp cleanup.
+- `rapid_ocr.py` — `RapidOcrEngine` (PP-OCRv4 ONNX batch fixed-ROI reader) and `HybridOcrEngine` (RapidOCR-first in-game/shop with per-slot cache and WinRT menu fallback).
+- `generic_card_parser.py` — `parse_generic_card` bilingual rule compiler turning unseen shop card effect text into live `CardDef` rules for `ScoringEngine` and `ShopPlanner`.
 - `cards_vision.py` — `HandVisionReader` rank & 4-suit visual detection (`normalize_to_logical_1080p`, dynamic 6–12 hand sizes).
 - `shop_vision.py` — `CardIconBank`, `HudDigitBank`, slot border classification, artwork matching, color pHash, bilingual offer parsing.
 - `stage_vision.py` — Visual checkmark/lock scanner for Level Selection (`inspect_level_select_stages`, `pick_next_uncleared_stage`).

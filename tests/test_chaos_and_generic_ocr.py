@@ -1,0 +1,421 @@
+"""Chaos fault-injection tests, generic card compiler tests, and HybridOcrEngine seam tests."""
+
+from __future__ import annotations
+
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import numpy as np
+
+from scarlet_gambit.data_loader import CardDatabase, load_all_locales, load_rules
+from scarlet_gambit.engine.models import (
+    OpponentConfig,
+    OwnedInformant,
+    PlayingCard,
+    RoundState,
+    ShopOffer,
+    ShopState,
+)
+from scarlet_gambit.engine.play_planner import PlayPlanner
+from scarlet_gambit.engine.scoring import ScoringEngine
+from scarlet_gambit.engine.shop_planner import ShopPlanner
+from scarlet_gambit.runner.assistant import FrameObservation, RunnerConfig, ScarletGambitAssistant
+from scarlet_gambit.runner.input_driver import FakeInputSink
+from scarlet_gambit.runner.state_machine import detect_lounge_tier_from_ocr, parse_hud_snapshot
+from scarlet_gambit.vision.coordinates import SHOP_SLOT_BOXES
+from scarlet_gambit.vision.generic_card_parser import parse_generic_card
+from scarlet_gambit.vision.ocr_worker import OcrResult
+from scarlet_gambit.vision.rapid_ocr import HybridOcrEngine, RapidOcrEngine
+from scarlet_gambit.vision.shop_vision import parse_shop_offers
+
+
+def _ocr_line(text: str, x: int, y: int, w: int = 120, h: int = 24) -> dict:
+    return {"text": text, "words": [{"text": text, "x": x, "y": y, "w": w, "h": h}]}
+
+
+class _SeqFrameSource:
+    def __init__(self, frames: list[FrameObservation]):
+        self._frames = list(frames)
+        self._idx = 0
+
+    def capture(self, lang: str) -> FrameObservation:
+        obs = self._frames[min(self._idx, len(self._frames) - 1)]
+        self._idx += 1
+        return obs
+
+    def close(self) -> None:
+        pass
+
+
+class ChaosAndInvariantTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.rules = load_rules()
+        self.card_db = CardDatabase.load()
+        self.locales = load_all_locales()
+        self.scoring = ScoringEngine(self.card_db, self.rules)
+        self.planner = PlayPlanner(self.scoring, mc_samples=20)
+
+    def test_lounge_tier_detects_real_tier_viii_name(self) -> None:
+        lines = [_ocr_line("红藤深处", 1500, 110), _ocr_line("难度VIII", 1500, 145)]
+        self.assertEqual(detect_lounge_tier_from_ocr(lines), "VIII")
+
+    def test_cross_line_round_banner_parses_target_score(self) -> None:
+        lines = [
+            _ocr_line("回合开始", 400, 506),
+            _ocr_line("回合13/14", 410, 566),
+            _ocr_line("对手得分", 1290, 516, w=110, h=26),
+            _ocr_line("25000", 1563, 517, w=83, h=23),
+        ]
+        hud = parse_hud_snapshot(lines, screen_state="round_banner")
+        self.assertEqual(hud.round_num, 13)
+        self.assertEqual(hud.total_rounds, 14)
+        self.assertEqual(hud.score_target, 25000)
+
+    def test_glancing_at_alf_never_downgrades_red_rose_difficulty_viii(self) -> None:
+        """Chaos regression: starting on Alf's menu page then entering Red Rose VIII must NOT mutate VIII -> III."""
+        frames = [
+            # Frame 1: User started while game was showing 02 阿芙 level select
+            FrameObservation(
+                frame_rgb=None,
+                ocr_lines=[
+                    _ocr_line("关卡选择", 120, 60),
+                    _ocr_line("02阿芙", 480, 640),
+                    _ocr_line("红藤深处", 1520, 110),
+                ],
+            ),
+            # Frame 2: User switched back to 01 红蔷薇 round 13/14 banner (no lounge name on banner)
+            FrameObservation(
+                frame_rgb=None,
+                ocr_lines=[
+                    _ocr_line("红蔷薇", 1260, 440),
+                    _ocr_line("回合开始", 400, 506),
+                    _ocr_line("回合13/14", 410, 566),
+                ],
+            ),
+        ]
+        cfg = RunnerConfig(opponent_id="red_rose", difficulty="VIII", dry_run=True, save_unknown_cards=False)
+        bot = ScarletGambitAssistant(
+            cfg,
+            frame_source=_SeqFrameSource(frames),
+            input_sink=FakeInputSink(),
+            card_db=self.card_db,
+            rules=self.rules,
+            locales=self.locales,
+            logger=lambda _: None,
+        )
+        bot.step_once()
+        self.assertEqual(bot.opponent.id, "alf")
+        self.assertEqual(bot._effective_difficulty_tier(), "VIII")
+
+        bot.step_once()
+        self.assertEqual(bot.opponent.id, "red_rose")
+        self.assertEqual(bot.cfg.difficulty, "VIII")
+        self.assertEqual(bot._effective_difficulty_tier(), "VIII")
+        self.assertEqual(bot._estimate_next_threshold(13), 25000)
+
+    def test_invariant_self_heals_mismatched_tier_from_14_rounds_and_target(self) -> None:
+        """Chaos regression: if tier somehow drifts to III while HUD shows 14 rounds / 25000, auto-heal to VIII."""
+        cfg = RunnerConfig(opponent_id="red_rose", difficulty="III", dry_run=True, save_unknown_cards=False)
+        bot = ScarletGambitAssistant(
+            cfg,
+            frame_source=_SeqFrameSource([FrameObservation(frame_rgb=None, ocr_lines=[])]),
+            input_sink=FakeInputSink(),
+            card_db=self.card_db,
+            rules=self.rules,
+            locales=self.locales,
+            logger=lambda _: None,
+        )
+        self.assertEqual(bot._effective_difficulty_tier(), "III")
+        bot._reconcile_difficulty_invariants(round_num=13, total_rounds=14, score_target=None)
+        self.assertIn(bot._effective_difficulty_tier(), ("VII", "VIII"))
+        bot._reconcile_difficulty_invariants(round_num=13, total_rounds=14, score_target=25000)
+        self.assertEqual(bot._effective_difficulty_tier(), "VIII")
+
+    def test_play_planner_never_downgrades_pair_to_high_card_under_stale_target_or_score(self) -> None:
+        """Chaos regression of the exact Round 13 play 3 & 4 failure: never throw K/J when pairs exist."""
+        opp = OpponentConfig.from_rules(self.rules, "red_rose")
+        infs = [
+            OwnedInformant(card_id="inf_gemini_chips_crown"),
+            OwnedInformant(card_id="inf_twin_crown"),
+            OwnedInformant(card_id="inf_high_society", edition="cunning"),
+            OwnedInformant(card_id="inf_cornered_crown"),
+        ]
+        hand_p3 = [
+            PlayingCard(rank=r, suit=s, uid=i)
+            for i, (r, s) in enumerate(
+                [
+                    ("A", "moon"),
+                    ("A", "feather"),
+                    ("K", "feather"),
+                    ("J", "moon"),
+                    ("10", "moon"),
+                    ("10", "snowflake"),
+                    ("9", "snowflake"),
+                    ("5", "feather"),
+                ]
+            )
+        ]
+        # Case A: target unverified + stale cur=8450 vs wrong estimated target=9450
+        st_unverified = RoundState(
+            hand=hand_p3,
+            deck_remaining=[],
+            hand_levels={"one_pair": 6, "high_card": 2},
+            informants=infs,
+            score_current=8450,
+            score_target=9450,
+            plays_left=2,
+            discards_left=2,
+            round_num=13,
+            total_rounds=14,
+            clues=36,
+            opponent=opp,
+            difficulty="III",
+            score_target_verified=False,
+        )
+        dec_u = self.planner.choose_action(st_unverified)
+        self.assertEqual(dec_u.action, "play")
+        self.assertEqual(dec_u.hand_type, "one_pair")
+
+        # Case B: even if target IS verified with small deficit=1000, still never downgrade Pair (8000+) to High Card (1680)
+        st_verified = RoundState(
+            hand=hand_p3,
+            deck_remaining=[],
+            hand_levels={"one_pair": 6, "high_card": 2},
+            informants=infs,
+            score_current=8450,
+            score_target=9450,
+            plays_left=2,
+            discards_left=2,
+            round_num=13,
+            total_rounds=14,
+            clues=36,
+            opponent=opp,
+            difficulty="VIII",
+            score_target_verified=True,
+        )
+        dec_v = self.planner.choose_action(st_verified)
+        self.assertEqual(dec_v.action, "play")
+        self.assertEqual(dec_v.hand_type, "one_pair")
+
+
+class GenericCardCompilerTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.rules = load_rules()
+        self.card_db = CardDatabase.load()
+        self.locales = load_all_locales()
+        self.locale_list = list(self.locales.values())
+        self.scoring = ScoringEngine(self.card_db, self.rules)
+        self.shop_planner = ShopPlanner(self.scoring, self.card_db, self.rules)
+
+    def test_compile_and_score_unseen_odd_retrigger_card(self) -> None:
+        """Unregistered '奇数至上' auto-compiles to odd retrigger and doubles odd-card chip triggers."""
+        cdef = parse_generic_card(
+            raw_name="奇数至上",
+            effect_body="计分时，打出的奇数传闻（A、9、7、5、3）将额外触发1次 宿命：无法卖出或摧毁",
+            category_hint="informant",
+            price=8,
+            rarity="uncommon",
+            locales=self.locale_list,
+        )
+        self.assertIsNotNone(cdef)
+        assert cdef is not None
+        self.card_db.register_dynamic(cdef)
+        cards = [PlayingCard("A", "moon", uid=0), PlayingCard("A", "rose", uid=1)]
+        base = self.scoring.score_play(cards, informants=[])
+        boosted = self.scoring.score_play(cards, informants=[OwnedInformant(cdef.id, fated=True)])
+        # Pair of Aces (11+11=22) retriggered once -> +22 extra chips
+        self.assertEqual(boosted.chips, base.chips + 22)
+
+    def test_compile_and_score_unseen_disjoint_set_card(self) -> None:
+        """Unregistered '互斥集' triggers +60 chips on distinct ranks >= 2, NOT on pairs."""
+        cdef = parse_generic_card(
+            raw_name="互斥集",
+            effect_body="若打出的可计分传闻不少于2张且点数各不相同时 +60传闻 狡猾：可信度+10",
+            category_hint="informant",
+            price=6,
+            rarity="common",
+            locales=self.locale_list,
+        )
+        self.assertIsNotNone(cdef)
+        assert cdef is not None
+        # Edition '狡猾：可信度+10' must be stripped from base effects (avoid double counting with ShopOffer.edition)
+        self.assertEqual(len(cdef.effects), 1)
+        self.card_db.register_dynamic(cdef)
+
+        straight = [
+            PlayingCard("10", "moon", uid=0),
+            PlayingCard("9", "rose", uid=1),
+            PlayingCard("8", "snowflake", uid=2),
+            PlayingCard("7", "feather", uid=3),
+            PlayingCard("6", "moon", uid=4),
+        ]
+        pair = [PlayingCard("A", "moon", uid=0), PlayingCard("A", "rose", uid=1)]
+        br_st_base = self.scoring.score_play(straight, informants=[])
+        br_st = self.scoring.score_play(straight, informants=[OwnedInformant(cdef.id)])
+        br_pr_base = self.scoring.score_play(pair, informants=[])
+        br_pr = self.scoring.score_play(pair, informants=[OwnedInformant(cdef.id)])
+        self.assertEqual(br_st.chips, br_st_base.chips + 60)
+        self.assertEqual(br_pr.chips, br_pr_base.chips)
+
+    def test_compile_privilege_lurker_chaos_summon_and_delight_seal(self) -> None:
+        """Verify all other unseen cards from live run compile cleanly without manual ingestion."""
+        priv = parse_generic_card(
+            raw_name="特权",
+            effect_body="手牌上限+1 恐惧：传闻+50",
+            category_hint="informant",
+            price=6,
+            locales=self.locale_list,
+        )
+        self.assertIsNotNone(priv)
+        assert priv is not None
+        self.card_db.register_dynamic(priv)
+        mods = self.scoring.active_rules([OwnedInformant(priv.id, edition="fear")])
+        self.assertEqual(mods["hand_size_delta"], 1)
+
+        lurker = parse_generic_card(
+            raw_name="蛰伏者",
+            effect_body="牌组中每有2张印记传闻 x0.15可信度 当前可信度x1 狡猾：可信度+10",
+            category_hint="informant",
+            price=10,
+            rarity="uncommon",
+            locales=self.locale_list,
+        )
+        self.assertIsNotNone(lurker)
+        assert lurker is not None
+        self.assertEqual(lurker.effects[0]["op"], "mul_scaled_mult")
+        self.assertGreater(lurker.effects[0]["projected_mul_rate"], 0.0)
+        self.card_db.register_dynamic(lurker)
+
+        # ShopPlanner should project >1.0x multiplier for dynamic scaling card and order it after +Mult cards
+        proj = self.shop_planner._project_informant_for_valuation(
+            OwnedInformant(lurker.id, edition="cunning"), remaining_rounds=5, all_informants=[]
+        )
+        self.assertGreater(proj.scaled_mul_mult, 1.2)
+
+        chaos = parse_generic_card(
+            raw_name="混沌召唤",
+            effect_body="回合开始时，增加1张混沌印记传闻到牌组中",
+            category_hint="informant",
+            price=6,
+            locales=self.locale_list,
+        )
+        self.assertIsNotNone(chaos)
+        assert chaos is not None
+        self.assertEqual(chaos.effects[0]["op"], "add_chaos_to_deck")
+
+        delight_seal = parse_generic_card(
+            raw_name="取悦",
+            effect_body="为1张选定传闻添加愉悦效果（愉悦：×1.5可信度）",
+            category_hint="seal",
+            price=7,
+            locales=self.locale_list,
+        )
+        self.assertIsNotNone(delight_seal)
+        assert delight_seal is not None
+        self.assertEqual(delight_seal.category, "seal")
+        self.assertEqual(delight_seal.effects[0]["insignia"], "delight")
+
+        # Unintelligible / empty text still returns None so real unknown queue keeps working
+        self.assertIsNone(parse_generic_card(raw_name="神秘卡", effect_body="未知的古老低语", locales=self.locale_list))
+
+    def test_parse_shop_offers_auto_registers_unseen_card_end_to_end(self) -> None:
+        sx0, sy0, sx1, sy1 = SHOP_SLOT_BOXES[0]
+        ocr_lines = [
+            _ocr_line("互斥集", sx0 + 170, sy0 + 14, w=90, h=24),
+            _ocr_line("普通", sx0 + 380, sy0 + 14, w=50, h=20),
+            _ocr_line("若打出的可计分传闻不少于2张且点数各不相同时", sx0 + 170, sy0 + 60, w=290, h=22),
+            _ocr_line("+60传闻", sx0 + 170, sy0 + 88, w=90, h=22),
+            _ocr_line("狡猾：可信度+10", sx0 + 170, sy0 + 120, w=140, h=22),
+            _ocr_line("6 | 购买", sx0 + 360, sy0 + 185, w=110, h=26),
+        ]
+        offers = parse_shop_offers(ocr_lines, self.card_db, self.locale_list)
+        off0 = offers[0]
+        self.assertFalse(off0.sold_out)
+        self.assertIsNotNone(off0.card_id)
+        self.assertTrue(str(off0.card_id).startswith("dyn_inf_"))
+        self.assertEqual(off0.edition, "cunning")
+        self.assertEqual(off0.price, 6)
+        self.assertIsNotNone(self.card_db.get(off0.card_id))
+
+        # Verify ShopPlanner can evaluate and choose to buy this unseen dynamic card
+        sstate = ShopState(
+            clues=15,
+            informants=[],
+            max_informant_slots=5,
+            hand_levels={"one_pair": 1, "straight": 1, "flush": 1, "high_card": 1},
+            offers=[off0],
+            round_completed=3,
+            total_rounds=14,
+            next_round_target=1500,
+            opponent=OpponentConfig.from_rules(self.rules, "red_rose"),
+            difficulty="VIII",
+        )
+        dec = self.shop_planner.choose_action(sstate)
+        self.assertEqual(dec.action, "buy")
+        self.assertEqual(dec.slot_index, 0)
+
+
+class HybridOcrEngineTests(unittest.TestCase):
+    def test_in_game_uses_rapid_batch_without_invoking_winrt(self) -> None:
+        fake_rapid = mock.MagicMock(spec=RapidOcrEngine)
+        fake_rapid.is_available.return_value = True
+        fake_rapid.recognize_lines_batch.return_value = {
+            "round": _ocr_line("回合13/14", 1625, 70),
+            "score_me": _ocr_line("我方：20200", 1500, 140),
+            "score_opp": _ocr_line("对方：25000", 1735, 140),
+            "btn_discard": _ocr_line("弃牌(2)", 640, 675),
+            "btn_play": _ocr_line("出牌(2)", 1175, 675),
+        }
+        fake_winrt = mock.MagicMock()
+        eng = HybridOcrEngine(rapid=fake_rapid, winrt=fake_winrt)
+        rgb = np.zeros((1080, 1920, 3), dtype=np.uint8)
+        res = eng.recognize_rgb(rgb)
+        fake_winrt.recognize_rgb.assert_not_called()
+        hud = parse_hud_snapshot(res.lines)
+        self.assertEqual(hud.round_num, 13)
+        self.assertEqual(hud.total_rounds, 14)
+        self.assertEqual(hud.score_current, 20200)
+        self.assertEqual(hud.score_target, 25000)
+
+    def test_shop_caches_unchanged_slots_across_ticks(self) -> None:
+        fake_rapid = mock.MagicMock(spec=RapidOcrEngine)
+        fake_rapid.is_available.return_value = True
+        fake_rapid.recognize_lines_batch.return_value = {
+            "shop_title": _ocr_line("桌边服务", 430, 220),
+            "btn_next_round": _ocr_line("下一回合", 1100, 960),
+            "clues": _ocr_line("35", 380, 50),
+        }
+        fake_rapid.recognize_crop.return_value = [_ocr_line("蛰伏者", 600, 300)]
+        fake_winrt = mock.MagicMock()
+        eng = HybridOcrEngine(rapid=fake_rapid, winrt=fake_winrt)
+        rgb = np.full((1080, 1920, 3), 40, dtype=np.uint8)
+
+        _ = eng.recognize_rgb(rgb)
+        self.assertEqual(fake_rapid.recognize_crop.call_count, 4)
+        # Second identical shop frame reuses all 4 cached slots -> 0 extra recognize_crop calls!
+        _ = eng.recognize_rgb(rgb)
+        self.assertEqual(fake_rapid.recognize_crop.call_count, 4)
+        fake_winrt.recognize_rgb.assert_not_called()
+
+    def test_menu_screen_falls_back_to_winrt_and_merges_rapid_hud(self) -> None:
+        fake_rapid = mock.MagicMock(spec=RapidOcrEngine)
+        fake_rapid.is_available.return_value = True
+        fake_rapid.recognize_lines_batch.return_value = {}
+        fake_winrt = mock.MagicMock()
+        fake_winrt.recognize_rgb.return_value = OcrResult(
+            language="zh-Hans-CN",
+            width=1920,
+            height=1080,
+            ocr_ms=90,
+            lines=[_ocr_line("关卡选择", 120, 60)],
+        )
+        eng = HybridOcrEngine(rapid=fake_rapid, winrt=fake_winrt)
+        rgb = np.zeros((1080, 1920, 3), dtype=np.uint8)
+        res = eng.recognize_rgb(rgb)
+        fake_winrt.recognize_rgb.assert_called_once()
+        self.assertTrue(any("关卡选择" in ln["text"] for ln in res.lines))
+
+
+if __name__ == "__main__":
+    unittest.main()
