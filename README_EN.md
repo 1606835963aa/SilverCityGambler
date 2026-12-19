@@ -31,6 +31,7 @@
   <a href="#quick-start">📥 Download</a> &nbsp;·&nbsp;
   <a href="#highlights">✨ Highlights</a> &nbsp;·&nbsp;
   <a href="#benchmarks">🏆 Benchmarks</a> &nbsp;·&nbsp;
+  <a href="#roadmap">🗺️ Roadmap</a> &nbsp;·&nbsp;
   <a href="#dev">🛠️ Build & Dev</a> &nbsp;·&nbsp;
   <a href="README.md">🇨🇳 简体中文文档</a>
 </p>
@@ -127,6 +128,21 @@ Deterministic seeded benchmark across randomized decks and shops (`python -X utf
 | 06 Gratia (2-Suit Deck) | VI | **100%** (10/10) | 19,545 | 45.6 |
 
 </details>
+
+---
+
+<a id="roadmap"></a>
+
+## 🗺️ Long-Term Roadmap (TODO)
+
+> These are early ideas and long-term exploration directions with no fixed release schedule. Priorities and approaches will evolve with game updates and real-world feasibility; every future module will keep the same **pure-vision, zero memory reading/injection** and **resource-safety** guardrails.
+
+- [ ] **Near-Term · *Scarlet Gambit* Polish**: Finish remaining bilingual card entries/artworks, live-calibrate Opponents 03–06, and expand pure-vision hand insignia detection & targeted Wax Seals.
+- [ ] **Next Up · Coffeehouse Minigame**: Add support for the in-game coffee-making minigame (order recognition and automated brewing workflow).
+- [ ] **Mid-Term · Auto-Daily & All-in-One Collection**: Explore automated daily combat/farming and modular one-click routine collection across in-game systems.
+- [ ] **Long-Term · Mobile Support**: Explore mobile automation (such as auto-playing *Scarlet Gambit* on mobile, prioritizing practical paths like Android emulators or ADB bridging due to OS input restrictions).
+
+Feel free to share what you would like to see prioritized in [GitHub Issues](https://github.com/1606835963aa/SilverCityGambler/issues) or contribute via Pull Requests.
 
 ---
 
