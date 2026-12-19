@@ -330,6 +330,18 @@ class ScoringEngine:
         # Pre-fetch CardDefs for speed
         inf_defs = [(inst, self.card_db.get(inst.card_id)) for inst in infs]
 
+        # Devouring Crown (吞噬之冠): removes insignia from scoring played cards during scoring
+        has_devour = any(
+            cdef is not None and any(eff.get("op") == "devour_played_insignias" for eff in cdef.effects)
+            for _, cdef in inf_defs
+        )
+        devoured_indices: tuple[int, ...] = (
+            tuple(idx for idx in scoring_indices if played[idx].insignia is not None)
+            if has_devour
+            else ()
+        )
+        devoured_set = set(devoured_indices)
+
         # 1. Score each scoring card in play order (with retriggers like Encore)
         for idx in scoring_indices:
             card = played[idx]
@@ -349,8 +361,8 @@ class ScoringEngine:
 
             for _ in range(triggers):
                 chips += card.chip_value
-                # Card's own insignia
-                if card.insignia and card.insignia in self.insignias_table:
+                # Card's own insignia (skipped if devoured by Devouring Crown during scoring)
+                if idx not in devoured_set and card.insignia and card.insignia in self.insignias_table:
                     ins = self.insignias_table[card.insignia]
                     if ins.get("trigger") == "on_card_scored":
                         op = ins.get("op")
@@ -394,6 +406,7 @@ class ScoringEngine:
         total_upgrades = sum(max(0, lvl - 1) for lvl in levels.values())
         played_hand_level = levels.get(hand_type, 1)
         owned_count = len(infs)
+        remaining_devour_count = len(devoured_indices)
 
         for inst, cdef in inf_defs:
             cur_scaled_chips = inst.scaled_chips
@@ -445,6 +458,10 @@ class ScoringEngine:
                             elif eff.get("stat") == "chips":
                                 cur_scaled_chips += delta
                                 scaling_chips_gained += delta
+                    elif op == "devour_played_insignias":
+                        if remaining_devour_count > 0:
+                            cur_scaled_mul += float(eff["value"]) * remaining_devour_count
+                            remaining_devour_count = 0
                     elif op == "add_scaled_chips":
                         chips += cur_scaled_chips
                     elif op == "add_scaled_mult":
@@ -503,6 +520,7 @@ class ScoringEngine:
             scaling_mult_gained=scaling_mult_gained,
             clues_gained=clues_gained,
             hand_upgrade_triggered=hand_upgrade_triggered,
+            devoured_indices=devoured_indices,
         )
 
     def optimal_informant_order(self, informants: list[OwnedInformant]) -> list[int]:

@@ -3271,6 +3271,205 @@ class TestRunnerVisionDataSeam(unittest.TestCase):
         self.assertEqual(bot_b.step_once(), "opponent_select_switch")
         self.assertEqual(sink_b.actions[0].coords, (1245, 460))
 
+    # ------------------------------------------------------------------
+    # Pending-Queue Card Ingestion Slices (Double Dealer, Devouring Crown, Transformation icon)
+    # ------------------------------------------------------------------
+
+    def test_newly_ingested_icons_load_and_match_in_card_icon_bank(self) -> None:
+        """All 3 newly ingested card icons (inf_double_dealer, inf_devouring_crown, seal_transformation) match cleanly."""
+        import cv2
+        import numpy as np
+        from scarlet_gambit.vision.shop_vision import CardIconBank, classify_card_border_category
+
+        bank = CardIconBank.load()
+        self.assertIsNotNone(bank)
+        assert bank is not None
+        self.assertGreaterEqual(len(bank.card_ids), 47)
+
+        expected = [
+            ("inf_double_dealer", "informant"),
+            ("inf_devouring_crown", "informant"),
+            ("seal_transformation", "seal"),
+        ]
+        icons_dir = REPO_ROOT / "data" / "card_icons"
+        for cid, expected_cat in expected:
+            with self.subTest(card_id=cid):
+                png = icons_dir / f"{cid}.png"
+                self.assertTrue(png.is_file(), f"Missing icon file: {png}")
+                bgr = cv2.imdecode(np.frombuffer(png.read_bytes(), dtype=np.uint8), cv2.IMREAD_COLOR)
+                self.assertIsNotNone(bgr)
+                rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+                self.assertEqual(rgb.shape[:2], (128, 96))
+                self.assertEqual(classify_card_border_category(rgb), expected_cat)
+                res = bank.match(rgb, category_hint=expected_cat)
+                self.assertIsNotNone(res)
+                assert res is not None
+                self.assertTrue(res["ok"], f"Icon match failed for {cid}: {res}")
+                self.assertEqual(res["card_id"], cid)
+
+    def test_shop_ocr_recovers_transformation_when_ocr_drops_title_via_icon_bank(self) -> None:
+        """When WinRT drops Transformation's title/body ('0 3 》 购 头'), visual icon matching recovers seal_transformation."""
+        import cv2
+        import numpy as np
+        from scarlet_gambit.vision.coordinates import SHOP_PORTRAIT_REL, SHOP_SLOT_BOXES
+        from scarlet_gambit.vision.shop_vision import CardIconBank
+
+        png = REPO_ROOT / "data" / "card_icons" / "seal_transformation.png"
+        self.assertTrue(png.is_file())
+        bgr = cv2.imdecode(np.frombuffer(png.read_bytes(), dtype=np.uint8), cv2.IMREAD_COLOR)
+        rgb_icon = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+
+        frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
+        sx0, sy0, _, _ = SHOP_SLOT_BOXES[1]
+        px0, py0, px1, py1 = SHOP_PORTRAIT_REL
+        resized = cv2.resize(rgb_icon, (px1 - px0, py1 - py0), interpolation=cv2.INTER_CUBIC)
+        frame[sy0 + py0 : sy0 + py1, sx0 + px0 : sx0 + px1] = resized
+
+        # Exact garbled OCR captured in live pending queue (r7_s1_b0890ff0)
+        ocr = [
+            {"text": "0 3 》 购 头", "words": [{"text": "3", "x": sx0 + 380, "y": sy0 + 180, "w": 85, "h": 22}]},
+        ]
+        offers = parse_shop_offers(ocr, self.db, list(self.locales.values()), frame_rgb=frame, icon_bank=CardIconBank.load())
+        slot1 = next((o for o in offers if o.slot_index == 1), None)
+        self.assertIsNotNone(slot1)
+        assert slot1 is not None
+        self.assertEqual(slot1.card_id, "seal_transformation")
+        self.assertEqual(slot1.category, "seal")
+        self.assertEqual(slot1.price, 3)
+
+    def test_shop_ocr_parses_double_dealer_and_devouring_crown_with_garbled_fated(self) -> None:
+        """Shop OCR parses both ZH/EN Double Dealer and Devouring Crown (including WinRT '：无法卖出或毁' Fated fallback)."""
+        ocr_zh = [
+            # Slot 0: Double Dealer (两面派, 5)
+            {"text": "两 面 派", "words": [{"text": "两面派", "x": 605, "y": 300, "w": 84, "h": 24}]},
+            {"text": "若 1 次 出 牌 即 获 得 胜 利 ， 这 名 知 情 者 获 得 xO ． 1 可 信 度", "words": [{"text": "若1次", "x": 605, "y": 345, "w": 280, "h": 20}]},
+            {"text": "5 》 购 头", "words": [{"text": "5", "x": 830, "y": 465, "w": 80, "h": 22}]},
+            # Slot 1: Devouring Crown (吞噬之冠, 7) with real garbled Fated OCR '：无法卖出或毁'
+            {"text": "吞 噬 之 冠", "words": [{"text": "吞噬之冠", "x": 1145, "y": 300, "w": 100, "h": 24}]},
+            {"text": "计 分 时 ， 每 打 出 1 张 印 记 传 闻 ， 移 除 该 传 闻 的 印 记 效 果", "words": [{"text": "计分时", "x": 1145, "y": 345, "w": 280, "h": 20}]},
+            {"text": "： 无 法 卖 出 或 毁", "words": [{"text": "无法卖出或毁", "x": 1145, "y": 430, "w": 180, "h": 20}]},
+            {"text": "7 》 购 头", "words": [{"text": "7", "x": 1370, "y": 465, "w": 80, "h": 22}]},
+        ]
+        offers_zh = {o.slot_index: o for o in parse_shop_offers(ocr_zh, self.db, list(self.locales.values()))}
+        self.assertEqual(offers_zh[0].card_id, "inf_double_dealer")
+        self.assertEqual(offers_zh[0].price, 5)
+        self.assertFalse(offers_zh[0].fated)
+        self.assertEqual(offers_zh[1].card_id, "inf_devouring_crown")
+        self.assertEqual(offers_zh[1].price, 7)
+        self.assertTrue(offers_zh[1].fated)
+
+        ocr_en = [
+            {"text": "Double Dealer", "words": [{"text": "Double", "x": 605, "y": 300, "w": 120, "h": 24}]},
+            {"text": "5 Buy", "words": [{"text": "5", "x": 830, "y": 465, "w": 80, "h": 22}]},
+            {"text": "Devouring Crown", "words": [{"text": "Devouring", "x": 1145, "y": 300, "w": 140, "h": 24}]},
+            {"text": "7 Buy", "words": [{"text": "7", "x": 1370, "y": 465, "w": 80, "h": 22}]},
+        ]
+        offers_en = {o.slot_index: o for o in parse_shop_offers(ocr_en, self.db, list(self.locales.values()))}
+        self.assertEqual(offers_en[0].card_id, "inf_double_dealer")
+        self.assertEqual(offers_en[1].card_id, "inf_devouring_crown")
+
+    def test_live_double_dealer_scales_on_one_play_victory_only(self) -> None:
+        """Double Dealer (两面派) scales +0.1x via step_once() ONLY when winning a round in 1 play (not 2 plays)."""
+        flush_8 = [
+            ("A", "rose"), ("K", "rose"), ("Q", "rose"), ("J", "rose"), ("9", "rose"),
+            ("2", "moon"), ("3", "feather"), ("4", "snowflake"),
+        ]
+        pair_8 = [
+            ("A", "rose"), ("A", "moon"), ("9", "feather"), ("7", "snowflake"),
+            ("5", "rose"), ("3", "moon"), ("2", "feather"), ("4", "snowflake"),
+        ]
+        flush_rgb = make_readable_hand_frame(flush_8)
+        pair_rgb = make_readable_hand_frame(pair_8)
+
+        shop_buy_ocr = [
+            {"text": "桌边服务", "words": [{"text": "桌边服务", "x": 880, "y": 140, "w": 110, "h": 28}]},
+            {"text": "20", "words": [{"text": "20", "x": 380, "y": 50, "w": 36, "h": 24}]},
+            {"text": "两面派", "words": [{"text": "两面派", "x": 605, "y": 300, "w": 80, "h": 24}]},
+            {"text": "5 购买", "words": [{"text": "5 购买", "x": 830, "y": 465, "w": 80, "h": 22}]},
+            {"text": "刷新", "words": [{"text": "刷新", "x": 690, "y": 950, "w": 60, "h": 28}]},
+            {"text": "下一回合", "words": [{"text": "下一回合", "x": 1160, "y": 950, "w": 110, "h": 28}]},
+            {"text": "0 / 5", "words": [{"text": "0/5", "x": 270, "y": 215, "w": 50, "h": 20}]},
+        ]
+        shop_after_ocr = [
+            {"text": "桌边服务", "words": [{"text": "桌边服务", "x": 880, "y": 140, "w": 110, "h": 28}]},
+            {"text": "15", "words": [{"text": "15", "x": 380, "y": 50, "w": 36, "h": 24}]},
+            {"text": "暂无道具", "words": [{"text": "暂无道具", "x": 660, "y": 380, "w": 100, "h": 24}]},
+            {"text": "刷新", "words": [{"text": "刷新", "x": 690, "y": 950, "w": 60, "h": 28}]},
+            {"text": "下一回合", "words": [{"text": "下一回合", "x": 1160, "y": 950, "w": 110, "h": 28}]},
+            {"text": "1 / 5", "words": [{"text": "1/5", "x": 270, "y": 215, "w": 50, "h": 20}]},
+        ]
+        def _ig_ocr(round_num: int, score_cur: int, target: int, plays_left: int, discards_left: int = 4) -> list[dict]:
+            return [
+                {"text": f"回合 {round_num}/8", "words": [{"text": f"{round_num}/8", "x": 1620, "y": 55, "w": 70, "h": 24}]},
+                {"text": f"对方：{target}", "words": [{"text": str(target), "x": 1620, "y": 100, "w": 90, "h": 24}]},
+                {"text": f"我方：{score_cur}", "words": [{"text": str(score_cur), "x": 1620, "y": 145, "w": 90, "h": 24}]},
+                {"text": f"出牌({plays_left})", "words": [{"text": "出牌", "x": 1192, "y": 681, "w": 70, "h": 24}]},
+                {"text": f"弃牌({discards_left})", "words": [{"text": "弃牌", "x": 657, "y": 681, "w": 70, "h": 24}]},
+                {"text": "8 / 8", "words": [{"text": "8/8", "x": 946, "y": 998, "w": 40, "h": 19}]},
+                {"text": "44 / 52", "words": [{"text": "44/52", "x": 1573, "y": 1012, "w": 51, "h": 20}]},
+            ]
+        vic_ocr = [
+            {"text": "竞秘成功", "words": [{"text": "竞秘成功", "x": 860, "y": 210, "w": 180, "h": 40}]},
+            {"text": "点击空白处继续", "words": [{"text": "继续", "x": 880, "y": 960, "w": 160, "h": 24}]},
+        ]
+
+        def _run_scenario(two_plays: bool) -> float:
+            from unittest import mock
+
+            telem_scores: list[float] = []
+            def _on_tel(t: dict) -> None:
+                ld = t.get("last_decision")
+                if ld and ld.get("action") == "play" and ld.get("expected_score") is not None:
+                    telem_scores.append(float(ld["expected_score"]))
+
+            obs_list = [
+                FrameObservation(frame_rgb=None, ocr_lines=shop_buy_ocr),
+                FrameObservation(frame_rgb=None, ocr_lines=shop_after_ocr),
+            ]
+            if two_plays:
+                # Round 2 takes 2 plays (pair -> score-settle tick -> flush), then victory, then Round 3 probe flush
+                obs_list.extend([
+                    FrameObservation(frame_rgb=pair_rgb, ocr_lines=_ig_ocr(2, 0, 400, 4, discards_left=0)),
+                    FrameObservation(frame_rgb=flush_rgb, ocr_lines=_ig_ocr(2, 104, 400, 3, discards_left=0)),
+                    FrameObservation(frame_rgb=flush_rgb, ocr_lines=_ig_ocr(2, 104, 400, 3, discards_left=0)),
+                    FrameObservation(frame_rgb=None, ocr_lines=vic_ocr),
+                    FrameObservation(frame_rgb=flush_rgb, ocr_lines=_ig_ocr(3, 0, 800, 4, discards_left=0)),
+                ])
+            else:
+                # Round 2 wins in 1 play (flush 600 >= 300), then victory, then Round 3 probe flush
+                obs_list.extend([
+                    FrameObservation(frame_rgb=flush_rgb, ocr_lines=_ig_ocr(2, 0, 300, 4, discards_left=0)),
+                    FrameObservation(frame_rgb=None, ocr_lines=vic_ocr),
+                    FrameObservation(frame_rgb=flush_rgb, ocr_lines=_ig_ocr(3, 0, 800, 4, discards_left=0)),
+                ])
+
+            sink = FakeInputSink()
+            now = [100.0]
+            with mock.patch("scarlet_gambit.runner.assistant.time.monotonic", side_effect=lambda: now[0]):
+                bot = ScarletGambitAssistant(
+                    RunnerConfig(opponent_id="red_rose", difficulty="II", verify_card_selection=False, save_unknown_cards=False),
+                    ScriptedFrameSource(obs_list),
+                    sink,
+                    card_db=self.db,
+                    rules=self.rules,
+                    locales=self.locales,
+                    logger=lambda _: None,
+                    on_telemetry=_on_tel,
+                )
+                outcomes = []
+                for _ in range(len(obs_list)):
+                    now[0] += 2.0
+                    outcomes.append(bot.step_once())
+            self.assertEqual(outcomes[0], "shop_buy")
+            self.assertEqual(outcomes.count("in_game_play"), 3 if two_plays else 2)
+            self.assertEqual(outcomes[-2], "victory_continue")
+            self.assertEqual(outcomes[-1], "in_game_play")
+            return telem_scores[-1]
+
+        # Rose Flush (A,K,Q,J,9): base 50c/6m + (11+10+10+10+9=50c) = 100c * 6m = 600; with 1.1x Double Dealer = 660.0!
+        self.assertAlmostEqual(_run_scenario(two_plays=False), 660.0, places=1)
+        self.assertAlmostEqual(_run_scenario(two_plays=True), 600.0, places=1)
+
 
 if __name__ == "__main__":
     unittest.main()

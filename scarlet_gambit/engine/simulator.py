@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import random
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from scarlet_gambit.data_loader import CardDatabase, load_rules
@@ -189,6 +189,7 @@ class HeadlessSimulator:
             hand = tracker.draw(hand_size)
             score_cur = 0
             consec_hc = 0
+            plays_used = 0
 
             while plays_left > 0 and score_cur < target and hand:
                 rstate = RoundState(
@@ -258,11 +259,18 @@ class HeadlessSimulator:
                     clues += int(round(br.clues_gained))
                 if br.hand_upgrade_triggered:
                     hand_levels[br.hand_upgrade_triggered] = hand_levels.get(br.hand_upgrade_triggered, 1) + 1
+                if br.devoured_indices:
+                    devoured_uids = {played[idx].uid for idx in br.devoured_indices}
+                    tracker.full_deck = [
+                        replace(c, insignia=None) if (c.uid in devoured_uids and c.insignia is not None) else c
+                        for c in tracker.full_deck
+                    ]
                 consec_hc = (consec_hc + 1) if br.hand_type == "high_card" else 0
 
                 for i in reversed(idxs):
                     hand.pop(i)
                 plays_left -= 1
+                plays_used += 1
                 if score_cur < target and plays_left > 0:
                     hand.extend(tracker.draw(hand_size - len(hand)))
 
@@ -279,10 +287,15 @@ class HeadlessSimulator:
 
             rounds_cleared = round_num
 
-            # End-of-round Informant triggers (Asceticism, Professional Quaffer) & Bind held cards
+            # End-of-round Informant triggers (Asceticism, Double Dealer, Professional Quaffer) & Bind held cards
             for inf in informants:
                 if inf.card_id == "inf_asceticism" and discards_left >= 3:
                     inf.scaled_mul_mult += 0.3
+                elif inf.card_id == "inf_double_dealer":
+                    if plays_used == 1:
+                        inf.scaled_mul_mult += 0.1
+                    else:
+                        clues += 3
                 elif inf.card_id == "inf_professional_quaffer" and lagers_used > 0:
                     clues += lagers_used
             for hc in hand:

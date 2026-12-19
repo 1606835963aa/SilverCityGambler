@@ -196,6 +196,7 @@ class ScarletGambitAssistant:
         self._round_target_cache: int | None = None
         self._round_score_max: int = 0
         self._round_plays_left: int = self.opponent.plays_per_round
+        self._round_plays_used: int = 0
         self._round_discards_left: int = self._default_round_discards()
         self.reroll_cost: int = int(self.rules["economy"]["reroll_base_cost"])
         self.rerolls_used: int = 0
@@ -270,6 +271,7 @@ class ScarletGambitAssistant:
         self._round_target_cache = None
         self._round_score_max = 0
         self._round_plays_left = self.opponent.plays_per_round
+        self._round_plays_used = 0
         self._round_discards_left = self._default_round_discards()
         self._last_play_ts = 0.0
         self._last_play_lethal = False
@@ -410,7 +412,7 @@ class ScarletGambitAssistant:
                     self._set_active_difficulty(cur_norm)
 
     def _apply_round_end_informant_scaling(self) -> None:
-        """Apply once-per-round end-of-round scaling triggers (e.g. Asceticism +0.3x if discards >= 3)."""
+        """Apply once-per-round end-of-round scaling triggers (Asceticism +0.3x, Double Dealer +0.1x on 1-play win)."""
         if self.cfg.dry_run:
             return
         if self._round_end_mutated_round == self.current_round:
@@ -420,6 +422,11 @@ class ScarletGambitAssistant:
             for inf in self.informants:
                 if inf.card_id == "inf_asceticism":
                     inf.scaled_mul_mult += 0.3
+        plays_used = max(self._round_plays_used, self.opponent.plays_per_round - self._round_plays_left)
+        if plays_used == 1:
+            for inf in self.informants:
+                if inf.card_id == "inf_double_dealer":
+                    inf.scaled_mul_mult += 0.1
 
     def _park_cursor_neutral(self) -> None:
         """Move cursor to a neutral table area so hovered cards drop back to normal scale."""
@@ -1411,6 +1418,7 @@ class ScarletGambitAssistant:
                 ht = br_live.hand_upgrade_triggered
                 self.hand_levels[ht] = self.hand_levels.get(ht, 1) + 1
             self._round_plays_left = max(0, self._round_plays_left - 1)
+            self._round_plays_used += 1
             self.consecutive_high_card = (self.consecutive_high_card + 1) if decision.hand_type == "high_card" else 0
             self._last_play_ts = time.monotonic()
             self._last_play_lethal = bool(

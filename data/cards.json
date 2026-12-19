@@ -1268,6 +1268,45 @@
       "effects": [{ "trigger": "on_hand_played", "op": "mul_mult_per_deck_insignia_type", "value": 0.3 }],
       "confirmed": { "en": false, "zh": true },
       "notes": "Verified from live Alf run (rare, base price 8)."
+    },
+    {
+      "id": "inf_double_dealer",
+      "category": "informant",
+      "rarity": "common",
+      "base_price": 5,
+      "name": { "en": "Double Dealer", "zh": "两面派" },
+      "ocr_aliases": { "zh": [], "en": ["Two-Faced"] },
+      "effect_text": {
+        "en": "This Informant gains x0.1 Integrity if you win within 1 play. Otherwise, gain 3 Insider Info.",
+        "zh": "若1次出牌即获得胜利，这名知情者获得x0.1可信度；否则，获得3则秘密线索"
+      },
+      "upgrade_hand_type": null,
+      "effects": [
+        { "trigger": "on_round_end", "condition": { "plays_used_eq": 1 }, "op": "scale_stat", "stat": "mul_mult", "value": 0.1 },
+        { "trigger": "on_round_end", "condition": { "plays_used_gt": 1 }, "op": "grant_clues", "value": 3 },
+        { "trigger": "on_hand_played", "op": "mul_scaled_mult" }
+      ],
+      "confirmed": { "en": true, "zh": true },
+      "notes": "Verified from live Alf run (common, base price 5) and Silver Palace wiki."
+    },
+    {
+      "id": "inf_devouring_crown",
+      "category": "informant",
+      "rarity": "uncommon",
+      "base_price": 7,
+      "name": { "en": "Devouring Crown", "zh": "吞噬之冠" },
+      "ocr_aliases": { "zh": [], "en": ["Vampire"] },
+      "effect_text": {
+        "en": "For every 1 Insignia card played, remove the Insignia effect from that card during scoring. This Informant gains x0.1 Integrity.",
+        "zh": "计分时，每打出1张印记传闻，移除该传闻的印记效果，这名知情者获得x0.1可信度"
+      },
+      "upgrade_hand_type": null,
+      "effects": [
+        { "trigger": "on_hand_played", "op": "devour_played_insignias", "stat": "mul_mult", "value": 0.1 },
+        { "trigger": "on_hand_played", "op": "mul_scaled_mult" }
+      ],
+      "confirmed": { "en": true, "zh": true },
+      "notes": "Verified from live Alf run (uncommon, base price 7) and Silver Palace wiki."
     }
   ]
 }

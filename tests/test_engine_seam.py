@@ -744,6 +744,90 @@ class TestEngineSeam(unittest.TestCase):
         self.assertEqual(res.total_rounds, 12)
         self.assertGreaterEqual(res.rounds_cleared, 1)
 
+    def test_devouring_crown_strips_scoring_insignias_scales_exact_score_and_sorts_bottom(self) -> None:
+        """Devouring Crown (吞噬之冠) removes scoring insignias before scoring, gains +0.1x each, ignores unscored, and sorts Tier 3."""
+        devour = OwnedInformant("inf_devouring_crown", scaled_mul_mult=1.0)
+        pair_ins = [
+            PlayingCard("A", "rose", insignia="seize", uid=1),
+            PlayingCard("A", "moon", insignia="bellow", uid=2),
+            PlayingCard("2", "feather", insignia="delight", uid=3),  # unscored -> NOT devoured!
+        ]
+        # Side-effect-free lookahead: One Pair base 30c/2m + A(11) + A(11) = 52c; seize(+30c) & bellow(+4m) stripped;
+        # Devouring Crown scales 1.0 -> 1.2x => round(52 * (2 * 1.2)) = round(124.8) = 125!
+        br_plan = self.scoring.score_play(pair_ins, informants=[devour], mutate_informants=False)
+        self.assertEqual(br_plan.hand_type, "one_pair")
+        self.assertEqual(br_plan.devoured_indices, (0, 1))
+        self.assertAlmostEqual(br_plan.chips, 52.0, places=5)
+        self.assertAlmostEqual(br_plan.mult, 2.4, places=5)
+        self.assertEqual(br_plan.total_score, 125)
+        self.assertAlmostEqual(devour.scaled_mul_mult, 1.0, places=5)
+
+        # Committed play mutates scaled_mul_mult permanently
+        br_live = self.scoring.score_play(pair_ins, informants=[devour], mutate_informants=True)
+        self.assertEqual(br_live.total_score, 125)
+        self.assertAlmostEqual(devour.scaled_mul_mult, 1.2, places=5)
+
+        # Two Devouring Crowns do NOT double-devour the same scoring insignia
+        d1 = OwnedInformant("inf_devouring_crown", scaled_mul_mult=1.0)
+        d2 = OwnedInformant("inf_devouring_crown", scaled_mul_mult=1.0)
+        one_ins = [PlayingCard("K", "rose", insignia="seize", uid=10)]
+        self.scoring.score_play(one_ins, informants=[d1, d2], mutate_informants=True)
+        self.assertAlmostEqual(d1.scaled_mul_mult, 1.1, places=5)
+        self.assertAlmostEqual(d2.scaled_mul_mult, 1.0, places=5)
+
+        # Sorts into Tier 3 (xMult bottom, after +Chips and +Mult)
+        infs = [
+            OwnedInformant("inf_devouring_crown"),
+            OwnedInformant("inf_bandit"),
+            OwnedInformant("inf_twin_crown"),
+        ]
+        order = self.scoring.optimal_informant_order(infs)
+        self.assertEqual(infs[order[-1]].card_id, "inf_devouring_crown")
+
+    def test_devouring_crown_shop_valuation_scales_higher_with_insignia_synergy(self) -> None:
+        """ShopPlanner values Devouring Crown higher when owning Unicorn Crown / deck insignias."""
+        probes = [[
+            PlayingCard("A", "moon"),
+            PlayingCard("A", "rose"),
+            PlayingCard("9", "feather"),
+            PlayingCard("5", "snowflake"),
+            PlayingCard("2", "moon"),
+        ]]
+        base_power = self.shop_planner.evaluate_build_power(
+            probes, default_hand_levels(), [OwnedInformant("inf_twin_crown"), OwnedInformant("inf_devouring_crown")],
+            remaining_rounds=6, plays_per_round=4, discards_per_round=4, project_scaling=True, deck_insignia_types=0,
+        )
+        syn_power = self.shop_planner.evaluate_build_power(
+            probes, default_hand_levels(), [OwnedInformant("inf_twin_crown"), OwnedInformant("inf_devouring_crown")],
+            remaining_rounds=6, plays_per_round=4, discards_per_round=4, project_scaling=True, deck_insignia_types=2,
+        )
+        self.assertGreater(syn_power, base_power)
+
+    def test_double_dealer_exact_score_tier3_sort_and_shop_projection(self) -> None:
+        """Double Dealer (两面派) multiplies by scaled_mul_mult, sorts Tier 3, and gains projected shop value."""
+        dd = OwnedInformant("inf_double_dealer", scaled_mul_mult=1.3)
+        pair = [PlayingCard("A", "rose", uid=1), PlayingCard("A", "moon", uid=2)]
+        # One Pair: (30 + 11 + 11) * (2 * 1.3) = 52 * 2.6 = 135.2 -> 135
+        br = self.scoring.score_play(pair, informants=[dd])
+        self.assertEqual(br.total_score, 135)
+
+        infs = [OwnedInformant("inf_double_dealer"), OwnedInformant("inf_bandit"), OwnedInformant("inf_twin_crown")]
+        order = self.scoring.optimal_informant_order(infs)
+        self.assertEqual(infs[order[-1]].card_id, "inf_double_dealer")
+
+        probes = [[
+            PlayingCard("A", "moon"), PlayingCard("A", "rose"), PlayingCard("9", "feather"),
+            PlayingCard("5", "snowflake"), PlayingCard("2", "moon"),
+        ]]
+        base_p = self.shop_planner.evaluate_build_power(
+            probes, default_hand_levels(), [], remaining_rounds=6, plays_per_round=4, discards_per_round=4, project_scaling=True
+        )
+        dd_p = self.shop_planner.evaluate_build_power(
+            probes, default_hand_levels(), [OwnedInformant("inf_double_dealer")],
+            remaining_rounds=6, plays_per_round=4, discards_per_round=4, project_scaling=True,
+        )
+        self.assertGreater(dd_p, base_p + 100.0)
+
 
 if __name__ == "__main__":
     unittest.main()

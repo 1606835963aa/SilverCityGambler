@@ -160,6 +160,8 @@ class ShopPlanner:
         inst: OwnedInformant,
         remaining_rounds: int,
         all_informants: list[OwnedInformant],
+        *,
+        deck_insignia_types: int = 0,
     ) -> OwnedInformant:
         """Project realistic mid-run scaling stacks for newly offered scaling Informants."""
         proj = inst.clone()
@@ -190,6 +192,12 @@ class ShopPlanner:
             proj.scaled_mul_mult = max(proj.scaled_mul_mult, 1.0 + 0.1 * min(horizon, 4))
         elif inst.card_id == "inf_the_benevolent":
             proj.scaled_mul_mult = max(proj.scaled_mul_mult, 1.0 + 0.25 * min(horizon, 3))
+        elif inst.card_id == "inf_devouring_crown":
+            has_unicorn = any(i.card_id == "inf_unicorn_crown" for i in all_informants)
+            rate = 0.85 if has_unicorn else (0.45 if deck_insignia_types > 0 else 0.15)
+            proj.scaled_mul_mult = max(proj.scaled_mul_mult, 1.0 + 0.1 * horizon * rate)
+        elif inst.card_id == "inf_double_dealer":
+            proj.scaled_mul_mult = max(proj.scaled_mul_mult, 1.0 + 0.1 * horizon * 0.5)
         return proj
 
     def evaluate_build_power(
@@ -207,7 +215,12 @@ class ShopPlanner:
         if not probes:
             return 0.0
         eval_infs = (
-            [self._project_informant_for_valuation(i, remaining_rounds, informants) for i in informants]
+            [
+                self._project_informant_for_valuation(
+                    i, remaining_rounds, informants, deck_insignia_types=deck_insignia_types
+                )
+                for i in informants
+            ]
             if project_scaling
             else [i.clone() for i in informants]
         )
@@ -254,6 +267,8 @@ class ShopPlanner:
                     round_score += 110.0 * min(remaining_rounds, 4)
                 else:
                     round_score += 45.0 * min(remaining_rounds, 3)
+            elif inst.card_id == "inf_double_dealer":
+                round_score += 40.0 * min(remaining_rounds, 4)
         return round_score
 
     def _effective_interest_floor(self, state: ShopState, safety_ratio: float) -> int:

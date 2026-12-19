@@ -140,7 +140,7 @@ class TestGuiServerAndController(unittest.TestCase):
     def test_state_meta_cards_and_icons(self) -> None:
         code, state = _http_json(f"{self.base_url}/api/state")
         self.assertEqual(code, 200)
-        self.assertEqual(state["counts"]["cards_total"], 77)
+        self.assertEqual(state["counts"]["cards_total"], 79)
 
         code, meta = _http_json(f"{self.base_url}/api/meta")
         self.assertEqual(code, 200)
@@ -153,7 +153,7 @@ class TestGuiServerAndController(unittest.TestCase):
 
         code, catalog = _http_json(f"{self.base_url}/api/cards")
         self.assertEqual(code, 200)
-        self.assertEqual(catalog["total"], 77)
+        self.assertEqual(catalog["total"], 79)
         self.assertGreaterEqual(catalog["with_icons"], 40)
 
         with urllib.request.urlopen(f"{self.base_url}/api/card-icon/lager_solo.png", timeout=5) as resp:

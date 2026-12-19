@@ -170,6 +170,7 @@ class ScoreBreakdown:
     scaling_mult_gained: float = 0.0
     clues_gained: float = 0.0
     hand_upgrade_triggered: str | None = None
+    devoured_indices: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True)
