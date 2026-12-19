@@ -387,6 +387,8 @@ class GuiController:
             tag = "unknown"
         elif "[nav]" in msg:
             tag = "nav"
+            if "安全停机" in msg:
+                level = "success"
         elif "[verify]" in msg:
             tag = "verify"
             if "不一致" in msg or "未通过" in msg or "残留" in msg:

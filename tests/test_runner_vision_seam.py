@@ -2979,7 +2979,7 @@ class TestRunnerVisionDataSeam(unittest.TestCase):
             on_telemetry=telem_ls.append,
             logger=lambda _: None,
         )
-        self.assertEqual(bot_ls.step_once(), "idle_level_select")
+        self.assertEqual(bot_ls.step_once(), "level_start")
         self.assertEqual(telem_ls[-1]["opponent_id"], "alf")
         self.assertEqual(telem_ls[-1]["difficulty"], "I")
         self.assertEqual(telem_ls[-1]["total_rounds"], 12)
@@ -3803,6 +3803,309 @@ class TestRunnerVisionDataSeam(unittest.TestCase):
         self.assertEqual(bot5.step_once(), "shop_waiting_settle")
         self.assertEqual(bot5.step_once(), "shop_waiting_settle")
         self.assertEqual(bot5.step_once(), "shop_next_round")
+
+    def test_single_run_mode_starts_from_level_select_preserving_difficulty_and_from_opponent_select(self) -> None:
+        """Single-run mode (auto_progress=False, auto_continue=False, claim_rewards_mode='off') launches from level_select & opponent_select while preserving target difficulty."""
+        # 1. Red Rose level_select defaulting to 外客大厅 / 难度 I while user chose difficulty='VIII'
+        level_sel_i = [
+            {"text": "关 卡 选 择", "words": []},
+            {"text": "外 客 大 厅", "words": []},
+            {"text": "难 度 I", "words": []},
+            {"text": "常 规 回 合 数", "words": []},
+            {"text": "开 始 竞 秘", "words": [{"text": "开 始 竞 秘", "x": 1624, "y": 978, "w": 87, "h": 22}]},
+        ]
+        sink_ls = FakeInputSink()
+        bot_ls = ScarletGambitAssistant(
+            RunnerConfig(
+                opponent_id="red_rose",
+                difficulty="VIII",
+                auto_progress=False,
+                auto_continue=False,
+                claim_rewards_mode="off",
+                save_unknown_cards=False,
+            ),
+            ScriptedFrameSource([FrameObservation(frame_rgb=None, ocr_lines=level_sel_i)]),
+            sink_ls,
+            card_db=self.db,
+            rules=self.rules,
+            locales=self.locales,
+            logger=lambda _: None,
+        )
+        self.assertEqual(bot_ls.step_once(), "level_start")
+        self.assertEqual(bot_ls.cfg.difficulty, "VIII")
+        clicks_ls = [a for a in sink_ls.actions if a.kind == "click"]
+        self.assertEqual([c.reason for c in clicks_ls], ["select_difficulty_VIII", "start_stage"])
+        self.assertEqual(clicks_ls[0].coords, (180, 947))
+
+        # 2. opponent_select: Alf highlighted -> switches to Red Rose -> sees '已通关 8 / 8' -> still clicks 挑战 -> enters level_select -> level_start
+        opp_alf = [
+            {"text": "红 藤 秘 弈", "words": []},
+            {"text": "阿 芙", "words": [{"text": "阿芙", "x": 244, "y": 320, "w": 80, "h": 28}]},
+            {"text": "可 收 买 知 情 者 的 数 量 上 限 + 1", "words": [{"text": "可", "x": 244, "y": 433, "w": 267, "h": 21}]},
+            {"text": "01 红蔷薇", "words": [{"text": "01", "x": 1245, "y": 440, "w": 90, "h": 24}]},
+            {"text": "红 藤 漫 游 16", "words": []},
+            {"text": "挑 战", "words": [{"text": "挑 战", "x": 1645, "y": 931, "w": 70, "h": 34}]},
+            {"text": "已 通 关 0 / 3", "words": [{"text": "已通关", "x": 1635, "y": 981, "w": 96, "h": 21}]},
+        ]
+        opp_rr_cleared = [
+            {"text": "红 藤 秘 弈", "words": []},
+            {"text": "红 蔷 薇", "words": [{"text": "红蔷薇", "x": 244, "y": 320, "w": 90, "h": 28}]},
+            {"text": "开 局 时 ， 额 外 获 得 10 则 秘 密 线 索", "words": [{"text": "开", "x": 244, "y": 433, "w": 267, "h": 21}]},
+            {"text": "红 藤 漫 游 16", "words": []},
+            {"text": "挑 战", "words": [{"text": "挑 战", "x": 1645, "y": 931, "w": 70, "h": 34}]},
+            {"text": "已 通 关 8 / 8", "words": [{"text": "已通关", "x": 1635, "y": 981, "w": 96, "h": 21}]},
+        ]
+        sink_opp = FakeInputSink()
+        bot_opp = ScarletGambitAssistant(
+            RunnerConfig(
+                opponent_id="red_rose",
+                difficulty="VIII",
+                auto_progress=False,
+                auto_continue=False,
+                claim_rewards_mode="off",
+                save_unknown_cards=False,
+            ),
+            ScriptedFrameSource([
+                FrameObservation(frame_rgb=None, ocr_lines=opp_alf),
+                FrameObservation(frame_rgb=None, ocr_lines=opp_rr_cleared),
+                FrameObservation(frame_rgb=None, ocr_lines=level_sel_i),
+            ]),
+            sink_opp,
+            card_db=self.db,
+            rules=self.rules,
+            locales=self.locales,
+            logger=lambda _: None,
+        )
+        self.assertEqual(bot_opp.step_once(), "opponent_select_switch")
+        self.assertEqual(bot_opp.step_once(), "opponent_challenge")
+        self.assertEqual(bot_opp.step_once(), "level_start")
+        self.assertEqual(bot_opp.cfg.difficulty, "VIII")
+        click_reasons = [a.reason for a in sink_opp.actions if a.kind == "click"]
+        self.assertEqual(
+            click_reasons,
+            ["opponent_select_switch_red_rose", "opponent_challenge", "select_difficulty_VIII", "start_stage"],
+        )
+
+    def test_single_run_mode_stops_cleanly_after_completing_one_run_from_menu_or_mid_run(self) -> None:
+        """Single-run mode tolerates menu fade-out lag, stops cleanly once a run finishes (from menu or mid-run), and honors hot-toggling auto_continue."""
+        level_sel_ii = [
+            {"text": "关 卡 选 择", "words": []},
+            {"text": "难 度 II", "words": []},
+            {"text": "常 规 回 合 数", "words": []},
+            {"text": "开 始 竞 秘", "words": [{"text": "开 始 竞 秘", "x": 1624, "y": 978, "w": 87, "h": 22}]},
+        ]
+        round_banner = [
+            {"text": "回合开始", "words": []},
+            {"text": "回合 1/8", "words": []},
+            {"text": "对方：150", "words": []},
+        ]
+        clear_first = [
+            {"text": "竞秘成功", "words": []},
+            {"text": "获得道具", "words": []},
+            {"text": "退出", "words": [{"text": "退出", "x": 705, "y": 989, "w": 55, "h": 24}]},
+            {"text": "重新挑战", "words": [{"text": "重新挑战", "x": 1216, "y": 989, "w": 90, "h": 24}]},
+        ]
+        opp_rr = [
+            {"text": "红 藤 秘 弈", "words": []},
+            {"text": "红 蔷 薇", "words": [{"text": "红蔷薇", "x": 244, "y": 320, "w": 90, "h": 28}]},
+            {"text": "红 藤 漫 游 16", "words": []},
+            {"text": "挑 战", "words": [{"text": "挑 战", "x": 1645, "y": 931, "w": 70, "h": 34}]},
+            {"text": "已 通 关 8 / 8", "words": [{"text": "已通关", "x": 1635, "y": 981, "w": 96, "h": 21}]},
+        ]
+        shop_empty = [
+            {"text": "桌边服务", "words": [{"text": "桌边服务", "x": 880, "y": 140, "w": 110, "h": 28}]},
+            {"text": "3", "words": [{"text": "3", "x": 380, "y": 50, "w": 36, "h": 24}]},
+            {"text": "暂无道具", "words": [{"text": "暂无道具", "x": 660, "y": 380, "w": 100, "h": 24}]},
+            {"text": "下一回合", "words": [{"text": "下一回合", "x": 1160, "y": 950, "w": 110, "h": 28}]},
+        ]
+
+        # 1. Menu launch -> 1-tick fade-out lag (still level_start!) -> round_banner -> clear_first_reward -> level_select -> stopped_single_run_done
+        telem_1: list[dict] = []
+        logs_1: list[str] = []
+        sink_1 = FakeInputSink()
+        src_1 = ScriptedFrameSource([
+            FrameObservation(frame_rgb=None, ocr_lines=level_sel_ii),
+            FrameObservation(frame_rgb=None, ocr_lines=level_sel_ii),  # 1-tick menu fade-out lag
+            FrameObservation(frame_rgb=None, ocr_lines=round_banner),
+            FrameObservation(frame_rgb=None, ocr_lines=clear_first),
+            FrameObservation(frame_rgb=None, ocr_lines=level_sel_ii),
+            FrameObservation(frame_rgb=None, ocr_lines=level_sel_ii),  # must NEVER be reached!
+        ])
+        bot_1 = ScarletGambitAssistant(
+            RunnerConfig(
+                opponent_id="red_rose",
+                difficulty="II",
+                auto_progress=False,
+                auto_continue=False,
+                claim_rewards_mode="off",
+                poll_interval_s=0.0,
+                max_steps=10,
+                save_unknown_cards=False,
+            ),
+            src_1,
+            sink_1,
+            card_db=self.db,
+            rules=self.rules,
+            locales=self.locales,
+            logger=logs_1.append,
+            on_telemetry=telem_1.append,
+        )
+        self.assertEqual(bot_1.run(), 0)
+        # Terminated cleanly on step 5 (never consumed frame 6 or hit max_steps=10)
+        self.assertEqual(src_1._idx, 5)
+        self.assertEqual(telem_1[-1]["screen_state"], "single_run_done")
+        self.assertEqual(telem_1[-1]["last_outcome"], "stopped_single_run_done")
+        self.assertTrue(any("安全停机" in m for m in logs_1), f"Expected 安全停机 in {logs_1}")
+        # Exact 4 clicks across steps 1..4 (start_stage, start_stage, banner_continue, first_clear_exit) and 0 clicks on step 5!
+        click_reasons_1 = [a.reason for a in sink_1.actions if a.kind == "click"]
+        self.assertEqual(click_reasons_1, ["start_stage", "start_stage", "banner_continue", "first_clear_exit"])
+
+        # 2. Mid-run start (shop -> clear_first_reward -> opponent_select) -> stops cleanly with 0 clicks on opponent_select
+        sink_2 = FakeInputSink()
+        bot_2 = ScarletGambitAssistant(
+            RunnerConfig(
+                opponent_id="red_rose",
+                difficulty="II",
+                auto_progress=False,
+                auto_continue=False,
+                claim_rewards_mode="off",
+                save_unknown_cards=False,
+            ),
+            ScriptedFrameSource([
+                FrameObservation(frame_rgb=None, ocr_lines=shop_empty),
+                FrameObservation(frame_rgb=None, ocr_lines=clear_first),
+                FrameObservation(frame_rgb=None, ocr_lines=opp_rr),
+            ]),
+            sink_2,
+            card_db=self.db,
+            rules=self.rules,
+            locales=self.locales,
+            logger=lambda _: None,
+        )
+        self.assertEqual(bot_2.step_once(), "shop_next_round")
+        self.assertEqual(bot_2.step_once(), "first_clear_exit")
+        clicks_before_opp = len(sink_2.physical_clicks)
+        self.assertEqual(bot_2.step_once(), "stopped_single_run_done")
+        self.assertEqual(len(sink_2.physical_clicks), clicks_before_opp)
+
+        # 3a. Hot-toggle auto_continue ON -> OFF mid-run: stops cleanly on level_select after run
+        sink_3a = FakeInputSink()
+        bot_3a = ScarletGambitAssistant(
+            RunnerConfig(
+                opponent_id="red_rose",
+                difficulty="II",
+                auto_progress=False,
+                auto_continue=True,
+                claim_rewards_mode="off",
+                save_unknown_cards=False,
+            ),
+            ScriptedFrameSource([
+                FrameObservation(frame_rgb=None, ocr_lines=round_banner),
+                FrameObservation(frame_rgb=None, ocr_lines=clear_first),
+                FrameObservation(frame_rgb=None, ocr_lines=level_sel_ii),
+            ]),
+            sink_3a,
+            card_db=self.db,
+            rules=self.rules,
+            locales=self.locales,
+            logger=lambda _: None,
+        )
+        self.assertEqual(bot_3a.step_once(), "banner_continue")
+        bot_3a.cfg.auto_continue = False
+        self.assertEqual(bot_3a.step_once(), "first_clear_exit")
+        clicks_before_stop = len(sink_3a.physical_clicks)
+        self.assertEqual(bot_3a.step_once(), "stopped_single_run_done")
+        self.assertEqual(len(sink_3a.physical_clicks), clicks_before_stop)
+
+        # 3b. Hot-toggle auto_continue OFF -> ON mid-run: continues into next run on level_select
+        sink_3b = FakeInputSink()
+        bot_3b = ScarletGambitAssistant(
+            RunnerConfig(
+                opponent_id="red_rose",
+                difficulty="II",
+                auto_progress=False,
+                auto_continue=False,
+                claim_rewards_mode="off",
+                save_unknown_cards=False,
+            ),
+            ScriptedFrameSource([
+                FrameObservation(frame_rgb=None, ocr_lines=round_banner),
+                FrameObservation(frame_rgb=None, ocr_lines=level_sel_ii),
+            ]),
+            sink_3b,
+            card_db=self.db,
+            rules=self.rules,
+            locales=self.locales,
+            logger=lambda _: None,
+        )
+        self.assertEqual(bot_3b.step_once(), "banner_continue")
+        bot_3b.cfg.auto_continue = True
+        self.assertEqual(bot_3b.step_once(), "level_start")
+
+    def test_dry_run_still_idles_with_zero_clicks_on_level_and_opponent_select(self) -> None:
+        """Dry-run mode ALWAYS returns idle_level_select / idle_opponent_select with 0 clicks even after seeing round_banner/in_game."""
+        level_sel = [
+            {"text": "关 卡 选 择", "words": []},
+            {"text": "难 度 II", "words": []},
+            {"text": "常 规 回 合 数", "words": []},
+            {"text": "开 始 竞 秘", "words": [{"text": "开 始 竞 秘", "x": 1624, "y": 978, "w": 87, "h": 22}]},
+        ]
+        opp_sel = [
+            {"text": "红 藤 秘 弈", "words": []},
+            {"text": "红 蔷 薇", "words": [{"text": "红蔷薇", "x": 244, "y": 320, "w": 90, "h": 28}]},
+            {"text": "红 藤 漫 游 16", "words": []},
+            {"text": "挑 战", "words": [{"text": "挑 战", "x": 1645, "y": 931, "w": 70, "h": 34}]},
+            {"text": "已 通 关 8 / 8", "words": [{"text": "已通关", "x": 1635, "y": 981, "w": 96, "h": 21}]},
+        ]
+        round_banner = [
+            {"text": "回合开始", "words": []},
+            {"text": "回合 1/8", "words": []},
+            {"text": "对方：150", "words": []},
+        ]
+        in_game = [
+            {"text": "回合 1/8", "words": []},
+            {"text": "对方：150", "words": []},
+            {"text": "我方：0", "words": []},
+            {"text": "出牌（4）", "words": [{"text": "出牌", "x": 1192, "y": 681, "w": 70, "h": 24}]},
+            {"text": "弃牌（4）", "words": [{"text": "弃牌", "x": 657, "y": 681, "w": 70, "h": 24}]},
+        ]
+
+        sink = FakeInputSink()
+        src = ScriptedFrameSource([
+            FrameObservation(frame_rgb=None, ocr_lines=level_sel),
+            FrameObservation(frame_rgb=None, ocr_lines=round_banner),
+            FrameObservation(frame_rgb=None, ocr_lines=in_game),
+            FrameObservation(frame_rgb=None, ocr_lines=level_sel),
+            FrameObservation(frame_rgb=None, ocr_lines=opp_sel),
+        ])
+        bot = ScarletGambitAssistant(
+            RunnerConfig(
+                opponent_id="red_rose",
+                difficulty="II",
+                dry_run=True,
+                auto_progress=False,
+                auto_continue=False,
+                claim_rewards_mode="off",
+                poll_interval_s=0.0,
+                max_steps=5,
+                save_unknown_cards=False,
+            ),
+            src,
+            sink,
+            card_db=self.db,
+            rules=self.rules,
+            locales=self.locales,
+            logger=lambda _: None,
+        )
+        self.assertEqual(bot.step_once(), "idle_level_select")
+        self.assertEqual(len(sink.physical_clicks), 0)
+        self.assertEqual(bot.step_once(), "banner_continue")
+        self.assertEqual(bot.step_once(), "waiting_frame")
+        clicks_before_menus = len(sink.physical_clicks)
+        self.assertEqual(bot.step_once(), "idle_level_select")
+        self.assertEqual(bot.step_once(), "idle_opponent_select")
+        self.assertEqual(len(sink.physical_clicks), clicks_before_menus)
+        self.assertFalse(bot._session_run_entered)
 
 
 if __name__ == "__main__":

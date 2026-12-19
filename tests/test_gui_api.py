@@ -626,6 +626,74 @@ console.log(JSON.stringify(results));
                     self.assertIn("Locked" if row["active"] else "Targets", row["oppHint"])
                     self.assertIn("Auto Progression" if row["auto_progress"] else "Fixed stage", row["diffHint"])
 
+    def test_single_run_done_i18n_screen_label_and_nav_safe_stop_success_log(self) -> None:
+        """Seam 8: single_run_done exists in both ZH/EN screen_labels and [nav] 安全停机 logs with level='success'."""
+        import re
+        import subprocess
+
+        with urllib.request.urlopen(f"{self.base_url}/app.js", timeout=5) as resp:
+            self.assertEqual(resp.status, 200)
+            js_src = resp.read().decode("utf-8")
+
+        node_bin = shutil.which("node")
+        self.assertIsNotNone(node_bin, "node is required for I18N check")
+        m_i18n = re.search(r"const I18N\s*=\s*(\{.*?\n\});", js_src, re.DOTALL)
+        self.assertIsNotNone(m_i18n)
+        assert m_i18n is not None
+        proc = subprocess.run(
+            [str(node_bin), "-e", f"const I18N = {m_i18n.group(1)}; console.log(JSON.stringify(I18N));"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=True,
+        )
+        i18n = json.loads(proc.stdout)
+        self.assertEqual(i18n["zh"]["screen_labels"].get("single_run_done"), "本局完成")
+        self.assertEqual(i18n["en"]["screen_labels"].get("single_run_done"), "Run Done")
+        self.assertEqual(set(i18n["zh"]["screen_labels"].keys()), set(i18n["en"]["screen_labels"].keys()))
+
+        # Real GuiController runner logger seam -> /api/state logs
+        logged = threading.Event()
+
+        def _nav_stop_factory(cfg, hwnd, logger, on_telemetry, stop_event):
+            class _NavStopAssistant:
+                def run(self_inner) -> int:
+                    logger("[nav] 本局对局已完成（未开启「自动续局与重开」），安全停机")
+                    logged.set()
+                    return 0
+
+            return _NavStopAssistant()
+
+        ctrl = GuiController(
+            cards_path=self.cards_copy,
+            pending_dir=self.pending_dir,
+            enable_hotkeys=False,
+            enable_env_monitor=False,
+            enable_auto_update_check=False,
+            runner_factory=_nav_stop_factory,
+            settings_path=self._tmpdir / "settings_p1.json",
+            feedback_queue_dir=self._tmpdir / "feedback_p1",
+        )
+        srv = LocalGuiServer(ctrl, host="127.0.0.1", port=0)
+        url = srv.start().rstrip("/")
+        hdrs = {"X-SG-Token": srv.token}
+        try:
+            code, res = _http_json(f"{url}/api/runner/start", method="POST", payload={}, headers=hdrs)
+            self.assertEqual(code, 200)
+            self.assertTrue(res["ok"])
+            self.assertTrue(logged.wait(timeout=2.0))
+            time.sleep(0.05)
+            _, st = _http_json(f"{url}/api/state")
+            nav_stop = [
+                entry for entry in st["logs"]
+                if entry["tag"] == "nav" and "安全停机" in entry["message"]
+            ]
+            self.assertEqual(len(nav_stop), 1)
+            self.assertEqual(nav_stop[0]["level"], "success")
+        finally:
+            ctrl.shutdown()
+            srv.stop()
+
 
 if __name__ == "__main__":
     unittest.main()

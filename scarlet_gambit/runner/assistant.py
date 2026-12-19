@@ -238,6 +238,7 @@ class ScarletGambitAssistant:
         self._last_dry_shop_log_key: str = ""
         self._last_dry_play_log_key: str = ""
         self._in_active_run: bool = False
+        self._session_run_entered: bool = False
         self._in_defeat_settlement: bool = False
         self._saw_clear_victory: bool = False
         self._stage_failures: int = 0
@@ -409,7 +410,7 @@ class ScarletGambitAssistant:
                 state == "round_banner"
                 or opp_changed
                 or self.cfg.dry_run
-                or (not self.cfg.auto_continue and not self.cfg.auto_progress and not self._want_claim_rewards())
+                or (not self._want_multi_run() and self._session_run_entered)
             )
             if det_stage is not None and should_sync_diff:
                 self._set_active_difficulty(det_stage)
@@ -480,6 +481,9 @@ class ScarletGambitAssistant:
         if mode == "count":
             return self._rewards_claimed_runs < max(1, int(self.cfg.claim_rewards_limit))
         return False
+
+    def _want_multi_run(self) -> bool:
+        return bool(self.cfg.auto_continue or self.cfg.auto_progress or self._want_claim_rewards())
 
     def _selection_interrupted(self) -> bool:
         self.input_sink.check_failsafe()
@@ -1554,6 +1558,18 @@ class ScarletGambitAssistant:
             )
             if not has_first_clear_kw:
                 state = "failure"
+        if not self.cfg.dry_run and state in (
+            "round_banner",
+            "in_game",
+            "shop",
+            "victory",
+            "finale_choice",
+            "clear_summary",
+            "clear_rewards",
+            "clear_first_reward",
+            "failure",
+        ):
+            self._session_run_entered = True
         if self.anomaly_collector is not None and self.anomaly_collector.enabled:
             try:
                 self.anomaly_collector.observe_screen_state(
@@ -1973,8 +1989,10 @@ class ScarletGambitAssistant:
                 self._emit_telemetry(screen_state="stamina_done", last_outcome=stop_outcome)
                 return stop_outcome
 
-            if not self.cfg.auto_continue and not self.cfg.auto_progress and not self._want_claim_rewards():
-                return "idle_level_select"
+            if not self._want_multi_run() and self._session_run_entered:
+                self.log("[nav] 本局对局已完成（未开启「自动续局与重开」），安全停机")
+                self._emit_telemetry(screen_state="single_run_done", last_outcome="stopped_single_run_done")
+                return "stopped_single_run_done"
 
             if (self.cfg.auto_progress or self._want_claim_rewards()) and self._stage_failures >= self.cfg.max_stage_retries:
                 self.log(f"[progress] 难度 {self.cfg.difficulty} 连续失败已达上限 ({self.cfg.max_stage_retries})，安全停止")
@@ -2048,8 +2066,10 @@ class ScarletGambitAssistant:
                 self._emit_telemetry(screen_state="stamina_done", last_outcome=stop_outcome)
                 return stop_outcome
 
-            if not self.cfg.auto_continue and not self.cfg.auto_progress and not self._want_claim_rewards():
-                return "idle_opponent_select"
+            if not self._want_multi_run() and self._session_run_entered:
+                self.log("[nav] 本局对局已完成（未开启「自动续局与重开」），安全停机")
+                self._emit_telemetry(screen_state="single_run_done", last_outcome="stopped_single_run_done")
+                return "stopped_single_run_done"
 
             # Verify highlighted opponent matches target BEFORE checking clear progress or clicking Challenge!
             highlighted_opp = detect_opponent_from_ocr(obs.ocr_lines, left_only=True)
@@ -2171,6 +2191,7 @@ class ScarletGambitAssistant:
                     "all_stages_cleared",
                     "stopped_stamina_empty",
                     "stopped_rewards_done",
+                    "stopped_single_run_done",
                     "opponent_select_mismatch",
                 ):
                     break
