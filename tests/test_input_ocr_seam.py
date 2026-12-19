@@ -429,6 +429,193 @@ for raw in sys.stdin:
                 ocr_stub.start()
                 ocr_stub.close()  # Must not raise!
 
+    def test_ocr_rgb_falls_back_to_1440x810_on_zero_line_large_frame_and_rescales_boxes(self) -> None:
+        """Large textured 1920x1080 frame with 0 primary lines falls back to 1440x810, rescales word bboxes, sums ocr_ms, and leaks 0 PNGs."""
+        worker_code = r"""
+import json, struct, sys
+from pathlib import Path
+
+log_file = Path(sys.argv[1])
+mode_file = Path(sys.argv[2])
+print(json.dumps({"ready": True}, separators=(",", ":")), flush=True)
+for raw in sys.stdin:
+    raw = raw.strip()
+    if not raw:
+        continue
+    req = json.loads(raw)
+    if req.get("cmd") == "quit":
+        sys.exit(0)
+    data = Path(req["path"]).read_bytes()
+    assert data[:8] == b"\x89PNG\r\n\x1a\n" and data[12:16] == b"IHDR"
+    pw, ph = struct.unpack(">II", data[16:24])
+    with log_file.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps([pw, ph]) + "\n")
+    mode = mode_file.read_text(encoding="utf-8").strip() if mode_file.exists() else "fallback_hit"
+    if (pw, ph) == (1920, 1080):
+        resp = {
+            "ok": True,
+            "language": req.get("lang", "zh-Hans-CN"),
+            "width": pw,
+            "height": ph,
+            "ocr_ms": 200,
+            "lines": [],
+        }
+    elif (pw, ph) == (1440, 810):
+        lines = (
+            [{"text": "挑战", "words": [{"text": "挑战", "x": 1200, "y": 702, "w": 60, "h": 24}]}]
+            if mode == "fallback_hit"
+            else []
+        )
+        resp = {
+            "ok": True,
+            "language": req.get("lang", "zh-Hans-CN"),
+            "width": pw,
+            "height": ph,
+            "ocr_ms": 75,
+            "lines": lines,
+        }
+    else:
+        resp = {
+            "ok": True,
+            "language": req.get("lang", "zh-Hans-CN"),
+            "width": pw,
+            "height": ph,
+            "ocr_ms": 30,
+            "lines": [],
+        }
+    print(json.dumps(resp, ensure_ascii=False), flush=True)
+"""
+        # Textured 1920x1080x3 checkerboard (std ~ 127.5 > 50, fast PNG encode)
+        yy, xx = np.indices((1080, 1920))
+        pattern = (((yy // 16) + (xx // 16)) % 2 * 255).astype(np.uint8)
+        rgb = np.stack([pattern, 255 - pattern, pattern], axis=-1)
+        self.assertGreater(float(rgb.std()), 50.0)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            script = tmp_path / "fake_ocr_dims.py"
+            script.write_text(worker_code, encoding="utf-8")
+            log_file = tmp_path / "seen_dims.jsonl"
+            mode_file = tmp_path / "mode.txt"
+            ocr_tmp = tmp_path / "ocr_frames"
+            ocr_tmp.mkdir(parents=True, exist_ok=True)
+
+            real_popen = subprocess.Popen
+
+            def _redirect_popen(cmd, **kwargs):
+                return real_popen([sys.executable, "-u", str(script), str(log_file), str(mode_file)], **kwargs)
+
+            with mock.patch("scarlet_gambit.vision.ocr_worker.subprocess.Popen", side_effect=_redirect_popen):
+                with PersistentWinRTOcr(temp_dir=ocr_tmp, timeout_s=5.0) as ocr:
+                    # 1. Primary 1920x1080 returns 0 lines -> fallback 1440x810 returns 1 line -> rescaled to 1920x1080
+                    mode_file.write_text("fallback_hit", encoding="utf-8")
+                    res = ocr.recognize_rgb(rgb)
+                    seen = [tuple(json.loads(ln)) for ln in log_file.read_text(encoding="utf-8").splitlines() if ln.strip()]
+                    self.assertEqual(seen, [(1920, 1080), (1440, 810)])
+                    self.assertEqual(res.width, 1920)
+                    self.assertEqual(res.height, 1080)
+                    self.assertEqual(res.ocr_ms, 275)
+                    self.assertEqual(len(res.lines), 1)
+                    self.assertEqual(res.lines[0]["text"], "挑战")
+                    self.assertEqual(
+                        res.lines[0]["words"],
+                        [{"text": "挑战", "x": 1600, "y": 936, "w": 80, "h": 32}],
+                    )
+                    self.assertEqual(list(ocr_tmp.glob("*.png")), [])
+
+                    # 2. Both primary and fallback return 0 lines -> still clean with 0 leaked PNGs
+                    log_file.write_text("", encoding="utf-8")
+                    mode_file.write_text("fallback_empty", encoding="utf-8")
+                    res_empty = ocr.recognize_rgb(rgb)
+                    seen_empty = [tuple(json.loads(ln)) for ln in log_file.read_text(encoding="utf-8").splitlines() if ln.strip()]
+                    self.assertEqual(seen_empty, [(1920, 1080), (1440, 810)])
+                    self.assertEqual(res_empty.width, 1920)
+                    self.assertEqual(res_empty.height, 1080)
+                    self.assertEqual(res_empty.ocr_ms, 275)
+                    self.assertEqual(res_empty.lines, [])
+                    self.assertEqual(list(ocr_tmp.glob("*.png")), [])
+
+    def test_ocr_rgb_skips_1440x810_fallback_for_blank_small_or_nonempty_frames(self) -> None:
+        """Blank, low-variance (std<=12), small (<1600x900), and non-empty primary frames skip the 1440x810 fallback."""
+        worker_code = r"""
+import json, struct, sys
+from pathlib import Path
+
+log_file = Path(sys.argv[1])
+mode_file = Path(sys.argv[2])
+print(json.dumps({"ready": True}, separators=(",", ":")), flush=True)
+for raw in sys.stdin:
+    raw = raw.strip()
+    if not raw:
+        continue
+    req = json.loads(raw)
+    if req.get("cmd") == "quit":
+        sys.exit(0)
+    data = Path(req["path"]).read_bytes()
+    assert data[:8] == b"\x89PNG\r\n\x1a\n" and data[12:16] == b"IHDR"
+    pw, ph = struct.unpack(">II", data[16:24])
+    with log_file.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps([pw, ph]) + "\n")
+    mode = mode_file.read_text(encoding="utf-8").strip() if mode_file.exists() else "empty"
+    lines = [{"text": "已有文本", "words": [{"text": "已有文本", "x": 100, "y": 200, "w": 80, "h": 24}]}] if mode == "nonempty" else []
+    print(json.dumps({
+        "ok": True,
+        "language": req.get("lang", "zh-Hans-CN"),
+        "width": pw,
+        "height": ph,
+        "ocr_ms": 40,
+        "lines": lines,
+    }, ensure_ascii=False), flush=True)
+"""
+        solid_black = np.zeros((1080, 1920, 3), dtype=np.uint8)
+        # Uniform dark gray with subtle variance std == 5.0 <= 12.0
+        dark_gray = np.full((1080, 1920, 3), 20, dtype=np.uint8)
+        dark_gray[:, ::2, :] = 30
+        self.assertLessEqual(float(dark_gray.std()), 12.0)
+
+        yy_s, xx_s = np.indices((600, 800))
+        pat_s = (((yy_s // 16) + (xx_s // 16)) % 2 * 255).astype(np.uint8)
+        small_textured = np.stack([pat_s, 255 - pat_s, pat_s], axis=-1)
+        self.assertGreater(float(small_textured.std()), 50.0)
+
+        yy_l, xx_l = np.indices((1080, 1920))
+        pat_l = (((yy_l // 16) + (xx_l // 16)) % 2 * 255).astype(np.uint8)
+        large_textured = np.stack([pat_l, 255 - pat_l, pat_l], axis=-1)
+        self.assertGreater(float(large_textured.std()), 50.0)
+
+        cases = [
+            ("solid_black_1080p", solid_black, "empty", [(1920, 1080)], 0),
+            ("dark_gray_low_std_1080p", dark_gray, "empty", [(1920, 1080)], 0),
+            ("small_textured_800x600", small_textured, "empty", [(800, 600)], 0),
+            ("large_textured_nonempty", large_textured, "nonempty", [(1920, 1080)], 1),
+        ]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            script = tmp_path / "fake_ocr_skip.py"
+            script.write_text(worker_code, encoding="utf-8")
+            log_file = tmp_path / "seen_dims.jsonl"
+            mode_file = tmp_path / "mode.txt"
+            ocr_tmp = tmp_path / "ocr_frames"
+            ocr_tmp.mkdir(parents=True, exist_ok=True)
+
+            real_popen = subprocess.Popen
+
+            def _redirect_popen(cmd, **kwargs):
+                return real_popen([sys.executable, "-u", str(script), str(log_file), str(mode_file)], **kwargs)
+
+            with mock.patch("scarlet_gambit.vision.ocr_worker.subprocess.Popen", side_effect=_redirect_popen):
+                with PersistentWinRTOcr(temp_dir=ocr_tmp, timeout_s=5.0) as ocr:
+                    for label, frame, mode, expected_dims, expected_lines in cases:
+                        with self.subTest(case=label):
+                            log_file.write_text("", encoding="utf-8")
+                            mode_file.write_text(mode, encoding="utf-8")
+                            res = ocr.recognize_rgb(frame)
+                            seen = [tuple(json.loads(ln)) for ln in log_file.read_text(encoding="utf-8").splitlines() if ln.strip()]
+                            self.assertEqual(seen, expected_dims)
+                            self.assertEqual(len(res.lines), expected_lines)
+                            self.assertEqual(list(ocr_tmp.glob("*.png")), [])
+
     def test_assistant_run_handles_stop_interrupted_focus_lost_and_transient_ocr_timeout(self) -> None:
         """Assistant handles InterruptedError without failsafe, FocusLost -> paused_unfocused, and 2 transient OCR timeouts before raising on 3rd."""
         from scarlet_gambit.runner.input_driver import FocusLost

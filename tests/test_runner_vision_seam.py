@@ -4835,6 +4835,44 @@ class TestRunnerVisionDataSeam(unittest.TestCase):
         )
         self.assertEqual(bot4.step_once(), "level_start")
 
+    def test_opponent_select_classifies_dropped_teng_secret_trade_and_challenge_progress(self) -> None:
+        """Robust opponent_select handles dropped '藤' ('红 漫 游'), '秘 密 交 易', headerless Challenge+Cleared progress, negative guards, and ui.use parity."""
+        # 1. Exact live 02 Alf lines where WinRT dropped '藤'
+        alf_live_lines = ["红 漫 游 17", "秘 密 交 易", "挑 战", "已 通 关 1 / 3", "125/300"]
+        self.assertEqual(classify_screen_state(alf_live_lines, self.locale_list), "opponent_select")
+
+        # 2. Standalone & headerless positive cases (ZH + EN)
+        for label, lines in (
+            ("dropped_teng_only", ["红 漫 游 17"]),
+            ("secret_trade_only", ["秘 密 交 易"]),
+            ("headerless_zh_challenge_progress", ["挑 战", "已 通 关 1 / 3"]),
+            ("headerless_en_challenge_progress", ["Challenge", "Cleared 1/3"]),
+        ):
+            with self.subTest(positive=label):
+                self.assertEqual(classify_screen_state(lines, self.locale_list), "opponent_select")
+
+        # 3. Negative guards: in_game, level_select, and Rechallenge+Exit must NOT classify as opponent_select
+        self.assertEqual(
+            classify_screen_state(["红 漫 游 17", "出牌（4）", "弃牌（3）"], self.locale_list),
+            "in_game",
+        )
+        self.assertEqual(
+            classify_screen_state(["红 漫 游 17", "开 始 竞 秘"], self.locale_list),
+            "level_select",
+        )
+        self.assertNotEqual(
+            classify_screen_state(["重新挑战", "退出"], self.locale_list),
+            "opponent_select",
+        )
+        self.assertNotEqual(
+            classify_screen_state(["Challenge Again", "Exit"], self.locale_list),
+            "opponent_select",
+        )
+
+        # 4. Locale UI 'use' key parity for Wax Seal activation
+        self.assertEqual(self.locales["zh_CN"].ui.get("use"), ["使用"])
+        self.assertEqual(self.locales["en_US"].ui.get("use"), ["Use"])
+
 
 if __name__ == "__main__":
     unittest.main()

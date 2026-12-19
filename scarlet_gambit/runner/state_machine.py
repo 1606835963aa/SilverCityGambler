@@ -177,8 +177,15 @@ def classify_screen_state(
     if has_bottom_confirm and not has_ui("cancel") and not has_shop_action and not has_ui("play") and not has_ui("start_game"):
         return "modal_confirm"
 
-    # 8. Opponent selection screen
-    if has_ui("opponent_markers") and not has_ui("play"):
+    # 8. Opponent selection screen (also handle dropped stylized '藤' / missing header when
+    # Challenge + '已通关 X/Y' / 'Cleared X/Y' progress coexist, guarding against Rechallenge/Exit)
+    has_opponent_progress = (
+        has_ui("challenge")
+        and parse_opponent_clear_progress(lines) is not None
+        and not has_ui("rechallenge")
+        and not has_ui("exit")
+    )
+    if (has_ui("opponent_markers") or has_opponent_progress) and not has_ui("play") and not has_ui("rechallenge"):
         return "opponent_select"
 
     # 9. In-game active hand screen

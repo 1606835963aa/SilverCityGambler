@@ -183,11 +183,9 @@ class PersistentWinRTOcr:
             lines=list(data.get("lines", [])),
         )
 
-    def recognize_rgb(self, rgb: np.ndarray, lang: str | None = None) -> OcrResult:
-        """Write frame to controlled temp file, OCR it via warm worker, and delete temp file immediately."""
+    def _recognize_bgr(self, bgr: np.ndarray, lang: str | None = None) -> OcrResult:
         self._shot_counter += 1
         tmp_png = self._temp_dir / f"frame_{os.getpid()}_{self._shot_counter}.png"
-        bgr = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
         ok, buf = cv2.imencode(".png", bgr)
         if not ok:
             raise RuntimeError("Failed to encode frame to PNG for OCR")
@@ -199,6 +197,56 @@ class PersistentWinRTOcr:
                 tmp_png.unlink(missing_ok=True)
             except OSError:
                 pass
+
+    @staticmethod
+    def _rescale_lines(lines: list[dict[str, Any]], sx: float, sy: float) -> list[dict[str, Any]]:
+        scaled_lines: list[dict[str, Any]] = []
+        for line in lines:
+            scaled_words: list[dict[str, Any]] = []
+            for word in line.get("words") or []:
+                nw = dict(word)
+                if "x" in nw:
+                    nw["x"] = int(round(float(nw["x"]) * sx))
+                if "y" in nw:
+                    nw["y"] = int(round(float(nw["y"]) * sy))
+                if "w" in nw:
+                    nw["w"] = int(round(float(nw["w"]) * sx))
+                if "h" in nw:
+                    nw["h"] = int(round(float(nw["h"]) * sy))
+                scaled_words.append(nw)
+            nl = dict(line)
+            nl["words"] = scaled_words
+            scaled_lines.append(nl)
+        return scaled_lines
+
+    _FALLBACK_SIZE: tuple[int, int] = (1440, 810)
+    _FALLBACK_MIN_W: int = 1600
+    _FALLBACK_MIN_H: int = 900
+    _FALLBACK_MIN_STD: float = 12.0
+
+    def recognize_rgb(self, rgb: np.ndarray, lang: str | None = None) -> OcrResult:
+        """Write frame to controlled temp file, OCR it via warm worker, and delete temp file immediately."""
+        h, w = int(rgb.shape[0]), int(rgb.shape[1])
+        bgr = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
+        res = self._recognize_bgr(bgr, lang=lang)
+        if (
+            len(res.lines) == 0
+            and h >= self._FALLBACK_MIN_H
+            and w >= self._FALLBACK_MIN_W
+            and float(rgb.std()) > self._FALLBACK_MIN_STD
+        ):
+            fb_w, fb_h = self._FALLBACK_SIZE
+            small_bgr = cv2.resize(bgr, (fb_w, fb_h), interpolation=cv2.INTER_AREA)
+            fb = self._recognize_bgr(small_bgr, lang=lang)
+            scaled_lines = self._rescale_lines(fb.lines, w / float(fb_w), h / float(fb_h))
+            return OcrResult(
+                language=fb.language,
+                width=w,
+                height=h,
+                ocr_ms=res.ocr_ms + fb.ocr_ms,
+                lines=scaled_lines,
+            )
+        return res
 
     def close(self) -> None:
         proc, self._proc = self._proc, None
