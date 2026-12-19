@@ -269,11 +269,12 @@ def detect_game_window() -> dict[str, Any]:
             return strong[0]
         focused = next((w for w in strong if w["focused"]), None)
         return focused if focused is not None else {**empty, "ambiguous": True}
-    if not rejected and len(fallback) == 1:
-        return fallback[0]
-    if len(fallback) > 1:
-        focused = next((w for w in fallback if w["focused"]), None)
-        return focused if focused is not None else {**empty, "ambiguous": True}
+    if not rejected:
+        if len(fallback) == 1:
+            return fallback[0]
+        if len(fallback) > 1:
+            focused = next((w for w in fallback if w["focused"]), None)
+            return focused if focused is not None else {**empty, "ambiguous": True}
     return empty
 
 

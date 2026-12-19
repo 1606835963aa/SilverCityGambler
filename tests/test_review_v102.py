@@ -72,28 +72,35 @@ def shop(clues, seals=None, offer=False, popup=None):
     return rows + (popup or [])
 
 
-def _make_fake_kernel32(pid_to_path: dict[int, str]):
+def _make_fake_kernel32(pid_to_path: dict[int, str], *, fail_query_pids: set[int] | None = None):
     """Fake kernel32 DLL implementing OpenProcess / QueryFullProcessImageNameW / CloseHandle."""
-    handles: dict[int, str] = {}
+    handles: dict[int, tuple[int, str]] = {}
+    fail_pids = set(fail_query_pids or ())
     next_handle = 100
 
     class _FakeKernel32:
         def __init__(self) -> None:
+            self.opened: list[int] = []
             self.closed: list[int] = []
 
         def OpenProcess(self, access: int, inherit: bool, pid: int):
             nonlocal next_handle
-            path = pid_to_path.get(int(pid))
-            if not path:
+            pid_int = int(pid)
+            path = pid_to_path.get(pid_int)
+            if not path and pid_int not in fail_pids:
                 return 0
             h = next_handle
             next_handle += 1
-            handles[h] = path
+            handles[h] = (pid_int, path or "")
+            self.opened.append(h)
             return h
 
         def QueryFullProcessImageNameW(self, handle, flags, buf, size_ptr):
-            path = handles.get(handle)
-            if not path:
+            entry = handles.get(handle)
+            if not entry:
+                return 0
+            pid_int, path = entry
+            if pid_int in fail_pids or not path:
                 return 0
             buf.value = path
             size_ptr._obj.value = len(path)
@@ -197,6 +204,19 @@ class TestReviewV102(unittest.TestCase):
                 titles[2] = "Unreal Editor"
                 det_blocked = detect_game_window()
                 self.assertFalse(det_blocked["found"], repr(fb_title))
+                self.assertFalse(det_blocked["ambiguous"], repr(fb_title))
+
+            # Rejected UE window + 2 fallback windows must NEVER match or report ambiguous=True
+            titles.clear()
+            titles.update({1: "シルバーパレス", 2: "실버 팰리스", 3: "Unreal Editor"})
+            fg[0] = 1
+            det_rej_multi = detect_game_window()
+            self.assertFalse(det_rej_multi["found"])
+            self.assertFalse(det_rej_multi["ambiguous"])
+            fg[0] = 99
+            det_rej_multi_unfocused = detect_game_window()
+            self.assertFalse(det_rej_multi_unfocused["found"])
+            self.assertFalse(det_rej_multi_unfocused["ambiguous"])
 
             # Two strong matches: focused wins; unfocused is ambiguous
             titles.clear()
@@ -228,6 +248,22 @@ class TestReviewV102(unittest.TestCase):
             self.assertFalse(focus_game_window(2))
             self.assertTrue(focus_game_window(1))
             self.assertTrue(fake_k32.closed)
+
+        # QueryFullProcessImageNameW failure (returns 0) MUST still CloseHandle and fall back to title match
+        titles.clear()
+        titles[1] = "白银之城"
+        fg[0] = 1
+        fake_k32_qfail = _make_fake_kernel32({}, fail_query_pids={1001})
+        with (
+            patch.dict(sys.modules, {"win32gui": windows, "win32process": fake_proc}),
+            patch("scarlet_gambit.runner.input_driver.ctypes.WinDLL", create=True, return_value=fake_k32_qfail),
+            patch.object(sys, "platform", "win32"),
+        ):
+            det_qfail = detect_game_window()
+            self.assertTrue(det_qfail["found"])
+            self.assertEqual(det_qfail["hwnd"], 1)
+            self.assertEqual(fake_k32_qfail.opened, fake_k32_qfail.closed)
+            self.assertTrue(fake_k32_qfail.closed)
 
         # GuiController.start_runner returns distinct messages for ambiguous vs not-found
         ctrl = self._controller(self._tempdir())
@@ -597,11 +633,18 @@ class TestReviewV102(unittest.TestCase):
         loaded = read_queue(qpath)
         self.assertEqual([r["id"] for r in loaded], ["bom-1", "bom-2"])
 
-        # 2. Read-only / lock failure fallback in read_queue never crashes get_pending_cards()
-        with patch("scarlet_gambit.pending_queue._locked", side_effect=PermissionError("read-only dir")):
+        # 2. Real OS lock failure (directory occupying .lock path) falls back cleanly across read_queue & GUI APIs
+        lock_path = qpath.with_name(qpath.name + ".lock")
+        lock_path.unlink(missing_ok=True)
+        lock_path.mkdir()
+        try:
             self.assertEqual([r["id"] for r in read_queue(qpath)], ["bom-1", "bom-2"])
             pending_resp = ctrl.get_pending_cards()
             self.assertEqual(pending_resp["pending_count"], 2)
+            snap = ctrl.get_state_snapshot()
+            self.assertEqual(snap["counts"]["pending_total"], 2)
+        finally:
+            lock_path.rmdir()
 
         # 3. Real multi-threaded concurrency via public seams (append + dismiss + ingest)
         qpath.unlink()
