@@ -85,7 +85,7 @@ from scarlet_gambit.vision.stage_vision import (
     inspect_level_select_stages,
     pick_next_uncleared_stage,
 )
-from .input_driver import FailsafeTriggered, InputSink, Win32InputDriver
+from .input_driver import FailsafeTriggered, FocusLost, InputSink, Win32InputDriver, _win32_error_types
 from .state_machine import (
     SessionClueLedger,
     classify_screen_state,
@@ -259,6 +259,7 @@ class ScarletGambitAssistant:
         self._expected_post_claim_ft: int | None = None
         self._pending_score_check: dict[str, Any] | None = None
         self._anomaly_error_logged: bool = False
+        self._consecutive_ocr_timeouts: int = 0
         self._rng = random.Random(config.mc_seed) if config.mc_seed is not None else random.Random()
 
     def _effective_difficulty_tier(self) -> str:
@@ -1524,6 +1525,14 @@ class ScarletGambitAssistant:
 
     def step_once(self) -> str:
         """Execute a single perceive -> decide -> act cycle. Ideal entry point for Seam 2 tests."""
+        try:
+            return self._step_once_inner()
+        except FocusLost:
+            self.log("[focus] game window lost focus during step; pausing gracefully (not stealing focus)")
+            self._emit_telemetry(screen_state="paused_unfocused")
+            return "paused_unfocused"
+
+    def _step_once_inner(self) -> str:
         self.input_sink.check_failsafe()
         if not self.input_sink.is_game_focused():
             self.log("[focus] game window is not focused; pausing gracefully (not stealing focus)")
@@ -1532,7 +1541,15 @@ class ScarletGambitAssistant:
             return "paused_unfocused"
 
         ocr_lang = self._active_locale().ocr_language
-        obs = self.frame_source.capture(ocr_lang)
+        try:
+            obs = self.frame_source.capture(ocr_lang)
+        except TimeoutError:
+            self._consecutive_ocr_timeouts += 1
+            if self._consecutive_ocr_timeouts <= 2:
+                self.log(f"[ocr] OCR 识别超时 ({self._consecutive_ocr_timeouts}/2)，已重启工作进程并重试")
+                return "ocr_timeout_retry"
+            raise
+        self._consecutive_ocr_timeouts = 0
 
         if self.cfg.locale == "auto" and obs.ocr_lines:
             self.active_locale_key = detect_locale_from_ocr(obs.ocr_lines, self.locales, current=self.active_locale_key)
@@ -2199,6 +2216,8 @@ class ScarletGambitAssistant:
                 else:
                     self._interruptible_sleep(self.cfg.poll_interval_s)
             return 0
+        except InterruptedError:
+            return 0
         except FailsafeTriggered as exc:
             self.log(f"[FAILSAFE] Stopped safely: {exc}")
             self._emit_telemetry(screen_state="failsafe", last_outcome="failsafe")
@@ -2210,19 +2229,34 @@ class ScarletGambitAssistant:
 class LiveWindowFrameSource:
     """Captures the live game client area and OCRs it via PersistentWinRTOcr."""
 
-    def __init__(self, hwnd: int, default_lang: str = "zh-Hans-CN"):
+    def __init__(
+        self,
+        hwnd: int,
+        default_lang: str = "zh-Hans-CN",
+        *,
+        stop_event: threading.Event | None = None,
+        timeout_s: float = 15.0,
+    ):
         self.hwnd = hwnd
-        self.ocr = PersistentWinRTOcr(default_lang=default_lang)
+        self.ocr = PersistentWinRTOcr(default_lang=default_lang, stop_event=stop_event, timeout_s=timeout_s)
 
     def capture_rgb(self) -> np.ndarray:
         """Fast raw RGB client-area capture normalized to 1920x1080 (no OCR latency)."""
         import win32gui
         from PIL import ImageGrab
 
-        cl, ct, cr, cb = win32gui.GetClientRect(self.hwnd)
-        left, top = win32gui.ClientToScreen(self.hwnd, (cl, ct))
-        bbox = (left, top, left + (cr - cl), top + (cb - ct))
-        img = ImageGrab.grab(bbox=bbox)
+        win32_errors = _win32_error_types()
+        try:
+            cl, ct, cr, cb = win32gui.GetClientRect(self.hwnd)
+            left, top = win32gui.ClientToScreen(self.hwnd, (cl, ct))
+            width = int(cr - cl)
+            height = int(cb - ct)
+            if width <= 0 or height <= 0:
+                raise FocusLost("Game window minimized or empty client rect")
+            bbox = (left, top, left + width, top + height)
+            img = ImageGrab.grab(bbox=bbox)
+        except win32_errors as exc:
+            raise FocusLost(f"Window capture unavailable: {exc}") from exc
         rgb = np.array(img, dtype=np.uint8)
         return normalize_to_logical_1080p(rgb)
 
@@ -2248,25 +2282,31 @@ def _enable_dpi_awareness() -> None:
 def _find_game_window() -> int:
     import win32gui
 
-    found: list[tuple[int, int, str]] = []
+    win32_errors = _win32_error_types()
+    found: list[tuple[int, int, str, int]] = []
 
     def _cb(hwnd: int, _: Any) -> bool:
-        if not win32gui.IsWindowVisible(hwnd):
+        try:
+            if not win32gui.IsWindowVisible(hwnd):
+                return True
+            if win32gui.GetClassName(hwnd) != "UnrealWindow":
+                return True
+            title = win32gui.GetWindowText(hwnd)
+            l, t, r, b = win32gui.GetWindowRect(hwnd)
+        except win32_errors:
             return True
-        if win32gui.GetClassName(hwnd) != "UnrealWindow":
-            return True
-        title = win32gui.GetWindowText(hwnd)
-        l, t, r, b = win32gui.GetWindowRect(hwnd)
         area = max(0, (r - l) * (b - t))
+        if area <= 0:
+            return True
         pri = 0 if "silverpalace" in title.lower() else 1
-        found.append((pri, -area, title, hwnd))  # type: ignore[arg-type]
+        found.append((pri, -area, title, int(hwnd)))
         return True
 
     win32gui.EnumWindows(_cb, None)
     if not found:
         raise RuntimeError("No visible Silver Palace (UnrealWindow) game window found.")
     found.sort()
-    return int(found[0][3])  # type: ignore[index]
+    return int(found[0][3])
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ctypes
 import random
+import threading
 import time
 from dataclasses import dataclass, field
 from typing import Protocol
@@ -13,6 +14,19 @@ from scarlet_gambit.vision.coordinates import ViewportTransform
 
 class FailsafeTriggered(RuntimeError):
     """Raised immediately when the user triggers top-left corner or hotkey failsafe."""
+
+
+class FocusLost(RuntimeError):
+    """Discard the current observation when the target window loses focus or disappears."""
+
+
+def _win32_error_types() -> tuple[type[BaseException], ...]:
+    try:
+        import pywintypes
+
+        return (OSError, pywintypes.error)
+    except ImportError:
+        return (OSError,)
 
 
 class InputSink(Protocol):
@@ -111,8 +125,18 @@ class Win32InputDriver:
         jitter_px: int = 3,
         corner_failsafe_px: int = 12,
         dry_run: bool = False,
+        stop_event: threading.Event | None = None,
     ):
-        self.hwnd = hwnd
+        self.hwnd = int(hwnd)
+        self.stop_event = stop_event
+        self.pid: int = 0
+        try:
+            import win32process
+
+            _, pid = win32process.GetWindowThreadProcessId(self.hwnd)
+            self.pid = int(pid)
+        except _win32_error_types() + (ImportError,):
+            self.pid = 0
         self.jitter_px = jitter_px
         self.corner_failsafe_px = corner_failsafe_px
         self.dry_run = dry_run
@@ -123,13 +147,23 @@ class Win32InputDriver:
         self.blocked_inputs: int = 0
 
     def get_viewport(self) -> ViewportTransform:
-        import win32gui
+        win32_errors = _win32_error_types()
+        try:
+            import win32gui
 
-        cl, ct, cr, cb = win32gui.GetClientRect(self.hwnd)
-        left, top = win32gui.ClientToScreen(self.hwnd, (cl, ct))
-        return ViewportTransform(left, top, cr - cl, cb - ct)
+            cl, ct, cr, cb = win32gui.GetClientRect(self.hwnd)
+            left, top = win32gui.ClientToScreen(self.hwnd, (cl, ct))
+        except win32_errors as exc:
+            raise FocusLost(f"Target window unavailable: {exc}") from exc
+        width = int(cr - cl)
+        height = int(cb - ct)
+        if width <= 0 or height <= 0:
+            raise FocusLost("Target window client rect is empty")
+        return ViewportTransform(left, top, width, height)
 
     def check_failsafe(self) -> None:
+        if self.stop_event is not None and self.stop_event.is_set():
+            raise InterruptedError("Stop requested")
         pt = _POINT()
         if self._user32.GetCursorPos(ctypes.byref(pt)):
             if pt.x <= self.corner_failsafe_px and pt.y <= self.corner_failsafe_px:
@@ -138,9 +172,43 @@ class Win32InputDriver:
             raise FailsafeTriggered("Emergency hotkey (F12 / Pause) pressed")
 
     def is_game_focused(self) -> bool:
-        import win32gui
+        win32_errors = _win32_error_types()
+        try:
+            import win32gui
+            import win32process
 
-        return int(win32gui.GetForegroundWindow()) == int(self.hwnd)
+            if int(win32gui.GetForegroundWindow()) != int(self.hwnd):
+                return False
+            if not win32gui.IsWindowVisible(self.hwnd):
+                return False
+            if win32gui.GetClassName(self.hwnd) != "UnrealWindow":
+                return False
+            _, cur_pid = win32process.GetWindowThreadProcessId(self.hwnd)
+            if self.pid <= 0 or int(cur_pid) != self.pid:
+                return False
+            return True
+        except win32_errors:
+            return False
+
+    def _guard(self) -> None:
+        self.check_failsafe()
+        if not self.is_game_focused():
+            raise FocusLost("Game window lost focus")
+
+    def _move(self, x: int, y: int) -> None:
+        self._guard()
+        if not self._user32.SetCursorPos(x, y):
+            raise FailsafeTriggered("SetCursorPos blocked (UIPI — 请尝试点击「以管理员重启」)")
+
+    def _press(self) -> None:
+        self._guard()
+        if not self._send_mouse_flag(MOUSEEVENTF_LEFTDOWN):
+            raise FailsafeTriggered("SendInput blocked mouse down (UIPI — 请尝试点击「以管理员重启」)")
+
+    def _release(self) -> None:
+        # A stop request or focus change must never suppress LEFTUP.
+        if not self._send_mouse_flag(MOUSEEVENTF_LEFTUP) and not self._send_mouse_flag(MOUSEEVENTF_LEFTUP):
+            raise FailsafeTriggered("SendInput blocked mouse up (UIPI — 请尝试点击「以管理员重启」)")
 
     def _send_mouse_flag(self, flag: int) -> bool:
         inp = _INPUT(type=0, u=_INPUTUNION(mi=_MOUSEINPUT(0, 0, 0, flag, 0, None)))
@@ -152,19 +220,22 @@ class Win32InputDriver:
 
     def click(self, lx: float, ly: float, reason: str = "") -> None:
         self.check_failsafe()
+        if self.dry_run:
+            return
+        self._guard()
         vp = self.get_viewport()
         jx = self._rng.randint(-self.jitter_px, self.jitter_px) if self.jitter_px > 0 else 0
         jy = self._rng.randint(-self.jitter_px, self.jitter_px) if self.jitter_px > 0 else 0
         px, py = vp.to_physical(lx, ly)
         px += jx
         py += jy
-        if self.dry_run:
-            return
-        self._user32.SetCursorPos(px, py)
+        self._move(px, py)
         time.sleep(self._rng.uniform(0.035, 0.07))
-        self._send_mouse_flag(MOUSEEVENTF_LEFTDOWN)
-        time.sleep(self._rng.uniform(0.03, 0.06))
-        self._send_mouse_flag(MOUSEEVENTF_LEFTUP)
+        self._press()
+        try:
+            time.sleep(self._rng.uniform(0.03, 0.06))
+        finally:
+            self._release()
         time.sleep(self._rng.uniform(0.04, 0.08))
 
     def move_to(self, lx: float, ly: float, reason: str = "") -> None:
@@ -172,30 +243,33 @@ class Win32InputDriver:
         self.check_failsafe()
         if self.dry_run:
             return
+        self._guard()
         vp = self.get_viewport()
         px, py = vp.to_physical(lx, ly)
-        self._user32.SetCursorPos(px, py)
+        self._move(px, py)
 
     def drag(self, lx0: float, ly0: float, lx1: float, ly1: float, reason: str = "") -> None:
         """Smoothly drag an Informant slot vertically to reorder top-to-bottom resolution."""
         self.check_failsafe()
+        if self.dry_run:
+            return
+        self._guard()
         vp = self.get_viewport()
         px0, py0 = vp.to_physical(lx0, ly0)
         px1, py1 = vp.to_physical(lx1, ly1)
-        if self.dry_run:
-            return
-        self._user32.SetCursorPos(px0, py0)
+        self._move(px0, py0)
         time.sleep(0.06)
-        self._send_mouse_flag(MOUSEEVENTF_LEFTDOWN)
-        time.sleep(0.06)
-        steps = 10
-        for s in range(1, steps + 1):
-            self.check_failsafe()
-            ix = int(round(px0 + (px1 - px0) * s / steps))
-            iy = int(round(py0 + (py1 - py0) * s / steps))
-            self._user32.SetCursorPos(ix, iy)
-            time.sleep(0.025)
-        self._send_mouse_flag(MOUSEEVENTF_LEFTUP)
+        self._press()
+        try:
+            time.sleep(0.06)
+            steps = 10
+            for s in range(1, steps + 1):
+                ix = int(round(px0 + (px1 - px0) * s / steps))
+                iy = int(round(py0 + (py1 - py0) * s / steps))
+                self._move(ix, iy)
+                time.sleep(0.025)
+        finally:
+            self._release()
         time.sleep(0.08)
 
     def sleep(self, seconds: float) -> None:

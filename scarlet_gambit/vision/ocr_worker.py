@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import json
 import os
+import queue
 import subprocess
 import tempfile
+import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -51,17 +54,62 @@ class OcrResult:
 class PersistentWinRTOcr:
     """Maintains a single warm PowerShell WinRT OCR process (~50-90ms/frame vs ~800ms cold start)."""
 
-    def __init__(self, default_lang: str = "zh-Hans-CN", temp_dir: Path | None = None):
+    def __init__(
+        self,
+        default_lang: str = "zh-Hans-CN",
+        temp_dir: Path | None = None,
+        *,
+        stop_event: threading.Event | None = None,
+        timeout_s: float = 15.0,
+    ):
         self.default_lang = default_lang
+        self._stop_event = stop_event
+        self._timeout_s = float(timeout_s)
+        self._responses: queue.Queue[str] = queue.Queue()
         self._proc: subprocess.Popen[str] | None = None
         self._owns_temp_dir = temp_dir is None
         self._temp_dir = temp_dir or Path(tempfile.mkdtemp(prefix="scarlet_gambit_ocr_"))
         self._temp_dir.mkdir(parents=True, exist_ok=True)
         self._shot_counter = 0
 
+    def _read_response(self) -> str:
+        deadline = time.monotonic() + self._timeout_s
+        while True:
+            if self._stop_event is not None and self._stop_event.is_set():
+                self._terminate()
+                raise InterruptedError("OCR cancelled")
+            left = deadline - time.monotonic()
+            if left <= 0:
+                self._terminate()
+                raise TimeoutError("WinRT OCR worker timed out")
+            try:
+                return self._responses.get(timeout=min(left, 0.05))
+            except queue.Empty:
+                continue
+
+    def _terminate(self) -> None:
+        proc, self._proc = self._proc, None
+        if proc is None:
+            return
+        try:
+            if proc.poll() is None:
+                proc.kill()
+        except (OSError, PermissionError):
+            pass
+        try:
+            proc.wait(timeout=2.0)
+        except (OSError, PermissionError, subprocess.TimeoutExpired):
+            pass
+        if proc.stdin is not None:
+            try:
+                proc.stdin.close()
+            except OSError:
+                pass
+
     def start(self) -> None:
         if self._proc is not None and self._proc.poll() is None:
             return
+        self._terminate()
         self._proc = subprocess.Popen(
             [
                 "powershell.exe",
@@ -73,7 +121,7 @@ class PersistentWinRTOcr:
             ],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
             text=True,
             encoding="utf-8",
             errors="replace",
@@ -81,11 +129,23 @@ class PersistentWinRTOcr:
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         assert self._proc.stdout is not None
-        ready = self._proc.stdout.readline()
+        stream = self._proc.stdout
+        responses: queue.Queue[str] = queue.Queue()
+        self._responses = responses
+
+        def _read_lines() -> None:
+            try:
+                with stream:
+                    for line in stream:
+                        responses.put(line)
+            finally:
+                responses.put("")
+
+        threading.Thread(target=_read_lines, name="sg-ocr-reader", daemon=True).start()
+        ready = self._read_response()
         if not ready or '"ready":true' not in ready:
-            stderr = self._proc.stderr.read() if self._proc.stderr else ""
-            self.close()
-            raise RuntimeError(f"OCR worker failed to initialize: {stderr.strip()}")
+            self._terminate()
+            raise RuntimeError("OCR worker failed to initialize")
 
     def recognize_file(self, image_path: Path | str, lang: str | None = None) -> OcrResult:
         self.start()
@@ -94,17 +154,17 @@ class PersistentWinRTOcr:
         try:
             self._proc.stdin.write(req + "\n")
             self._proc.stdin.flush()
-            resp_raw = self._proc.stdout.readline()
         except OSError:
             # Restart once on broken pipe
-            self.close()
+            self._terminate()
             self.start()
             assert self._proc is not None and self._proc.stdin is not None and self._proc.stdout is not None
             self._proc.stdin.write(req + "\n")
             self._proc.stdin.flush()
-            resp_raw = self._proc.stdout.readline()
+        resp_raw = self._read_response()
 
         if not resp_raw:
+            self._terminate()
             raise RuntimeError("OCR worker returned empty response")
         data = json.loads(resp_raw)
         if not data.get("ok"):
@@ -135,19 +195,25 @@ class PersistentWinRTOcr:
                 pass
 
     def close(self) -> None:
-        if self._proc is not None:
+        proc, self._proc = self._proc, None
+        if proc is not None:
+            graceful = False
             try:
-                if self._proc.poll() is None and self._proc.stdin:
-                    self._proc.stdin.write('{"cmd":"quit"}\n')
-                    self._proc.stdin.flush()
-                self._proc.wait(timeout=2.0)
-            except Exception:
+                if proc.poll() is None and proc.stdin is not None:
+                    proc.stdin.write('{"cmd":"quit"}\n')
+                    proc.stdin.flush()
+                proc.wait(timeout=0.5)
+                graceful = True
+            except (OSError, ValueError, subprocess.TimeoutExpired):
+                graceful = False
+            if not graceful:
+                self._proc = proc
+                self._terminate()
+            elif proc.stdin is not None:
                 try:
-                    self._proc.kill()
-                except Exception:
+                    proc.stdin.close()
+                except OSError:
                     pass
-            finally:
-                self._proc = None
         if self._owns_temp_dir and self._temp_dir.exists():
             for child in self._temp_dir.glob("*"):
                 try:

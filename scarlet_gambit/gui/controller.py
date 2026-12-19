@@ -406,6 +406,9 @@ class GuiController:
         elif "[unknown]" in msg:
             level = "warning"
             tag = "unknown"
+        elif "[ocr]" in msg:
+            level = "warning"
+            tag = "ocr"
         elif "[nav]" in msg:
             tag = "nav"
             if "安全停机" in msg:
@@ -662,8 +665,8 @@ class GuiController:
                     assistant = self._runner_factory(rcfg, hwnd, self._runner_logger, self._on_telemetry, stop_ev)
                 else:
                     _enable_dpi_awareness()
-                    source = LiveWindowFrameSource(hwnd)
-                    driver = Win32InputDriver(hwnd, dry_run=rcfg.dry_run)
+                    driver = Win32InputDriver(hwnd, dry_run=rcfg.dry_run, stop_event=stop_ev)
+                    source = LiveWindowFrameSource(hwnd, stop_event=stop_ev)
                     assistant = ScarletGambitAssistant(
                         rcfg,
                         source,

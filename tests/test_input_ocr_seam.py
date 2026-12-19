@@ -1,0 +1,481 @@
+"""Seam tests for Windows Win32InputDriver focus/PID/stop/UIPI guards, PersistentWinRTOcr, and Assistant error handling."""
+
+from __future__ import annotations
+
+import ctypes
+import json
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import numpy as np
+
+from scarlet_gambit.data_loader import CardDatabase, load_all_locales, load_rules
+from scarlet_gambit.gui.controller import GuiController
+from scarlet_gambit.runner.assistant import FrameObservation, RunnerConfig, ScarletGambitAssistant
+from scarlet_gambit.runner.input_driver import (
+    MOUSEEVENTF_LEFTDOWN,
+    MOUSEEVENTF_LEFTUP,
+    FailsafeTriggered,
+    FakeInputSink,
+    Win32InputDriver,
+    _INPUT,
+    _POINT,
+)
+from scarlet_gambit.vision.ocr_worker import PersistentWinRTOcr
+
+
+class _FakeSendInput:
+    def __init__(self, on_send):
+        self.argtypes = None
+        self.restype = None
+        self._on_send = on_send
+
+    def __call__(self, count, ptr, size):
+        inp = ctypes.cast(ptr, ctypes.POINTER(_INPUT)).contents
+        return self._on_send(int(inp.u.mi.dwFlags))
+
+
+class _FakeWin32Env:
+    """OS-boundary fake for user32, win32gui, and win32process used to test real Win32InputDriver."""
+
+    def __init__(
+        self,
+        *,
+        hwnd: int = 100,
+        pid: int = 4242,
+        title: str = "SilverPalace",
+        cls_name: str = "UnrealWindow",
+        visible: bool = True,
+    ):
+        self.hwnd = hwnd
+        self.fg_hwnd = hwnd
+        self.pid = pid
+        self.title = title
+        self.cls_name = cls_name
+        self.visible = visible
+        self.cursor_pos = (500, 500)
+        self.send_flags: list[int] = []
+        self.set_cursor_calls: list[tuple[int, int]] = []
+        self.send_return = 1
+        self.set_cursor_return = 1
+        self.on_set_cursor = None
+        self.raise_in_fg = False
+        self.raise_in_class = False
+        self.raise_in_client_rect = False
+
+        env = self
+
+        class _User32:
+            def __init__(self_u):
+                self_u.SendInput = _FakeSendInput(self_u._handle_send)
+
+            def _handle_send(self_u, flag: int) -> int:
+                env.send_flags.append(flag)
+                return env.send_return
+
+            def GetCursorPos(self_u, ptr) -> int:
+                pt = ctypes.cast(ptr, ctypes.POINTER(_POINT)).contents
+                pt.x, pt.y = env.cursor_pos
+                return 1
+
+            def GetAsyncKeyState(self_u, vk: int) -> int:
+                return 0
+
+            def SetCursorPos(self_u, x: int, y: int) -> int:
+                env.set_cursor_calls.append((x, y))
+                if env.on_set_cursor is not None:
+                    env.on_set_cursor(len(env.set_cursor_calls), x, y)
+                return env.set_cursor_return
+
+        class _Win32Gui:
+            def GetForegroundWindow(self_g) -> int:
+                if env.raise_in_fg:
+                    raise OSError("GetForegroundWindow failed")
+                return env.fg_hwnd
+
+            def IsWindowVisible(self_g, hwnd: int) -> bool:
+                return env.visible and hwnd == env.hwnd
+
+            def GetClassName(self_g, hwnd: int) -> str:
+                if env.raise_in_class:
+                    raise OSError("GetClassName failed")
+                return env.cls_name
+
+            def GetWindowText(self_g, hwnd: int) -> str:
+                return env.title
+
+            def GetClientRect(self_g, hwnd: int):
+                if env.raise_in_client_rect:
+                    raise OSError("GetClientRect failed")
+                return (0, 0, 1920, 1080)
+
+            def ClientToScreen(self_g, hwnd: int, pt):
+                return (0, 0)
+
+        class _Win32Process:
+            def GetWindowThreadProcessId(self_p, hwnd: int):
+                return (1, env.pid)
+
+        self.user32 = _User32()
+        self.win32gui = _Win32Gui()
+        self.win32process = _Win32Process()
+
+
+class TestInputAndOcrHardening(unittest.TestCase):
+    def _patch_os(self, env: _FakeWin32Env):
+        return (
+            mock.patch("scarlet_gambit.runner.input_driver.ctypes.WinDLL", return_value=env.user32),
+            mock.patch.dict(sys.modules, {"win32gui": env.win32gui, "win32process": env.win32process}),
+            mock.patch("scarlet_gambit.runner.input_driver.time.sleep", return_value=None),
+        )
+
+    def test_stop_event_raises_interrupted_error_not_failsafe_and_releases_drag(self) -> None:
+        """Real Win32InputDriver raises InterruptedError (not FailsafeTriggered) on stop_event and always releases drag."""
+        env = _FakeWin32Env()
+        stop_ev = threading.Event()
+        p_dll, p_mods, p_sleep = self._patch_os(env)
+        with p_dll, p_mods, p_sleep:
+            driver = Win32InputDriver(hwnd=100, jitter_px=0, stop_event=stop_ev)
+
+            # 1. stop_event before click -> InterruptedError (NOT FailsafeTriggered) with 0 clicks
+            stop_ev.set()
+            with self.assertRaises(InterruptedError) as ctx:
+                driver.click(960, 540, reason="should_abort")
+            self.assertNotIsInstance(ctx.exception, FailsafeTriggered)
+            self.assertEqual(env.send_flags, [])
+
+            # 2. Mid-drag stop_event -> InterruptedError AND releases LEFTUP
+            stop_ev.clear()
+            env.send_flags.clear()
+            env.set_cursor_calls.clear()
+
+            def _trigger_stop_on_step3(call_idx, x, y):
+                if call_idx == 3:
+                    stop_ev.set()
+
+            env.on_set_cursor = _trigger_stop_on_step3
+            with self.assertRaises(InterruptedError) as ctx2:
+                driver.drag(100, 200, 100, 400, reason="reorder")
+            self.assertNotIsInstance(ctx2.exception, FailsafeTriggered)
+            self.assertEqual(env.send_flags, [MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP])
+
+            # 3. Mid-drag corner failsafe -> FailsafeTriggered AND releases LEFTUP
+            stop_ev.clear()
+            env.send_flags.clear()
+            env.set_cursor_calls.clear()
+            env.cursor_pos = (500, 500)
+
+            def _trigger_corner_on_step3(call_idx, x, y):
+                if call_idx == 3:
+                    env.cursor_pos = (4, 4)
+
+            env.on_set_cursor = _trigger_corner_on_step3
+            with self.assertRaises(FailsafeTriggered):
+                driver.drag(100, 200, 100, 400, reason="reorder_corner")
+            self.assertEqual(env.send_flags, [MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP])
+
+    def test_focus_loss_pid_reuse_and_win32_errors_never_click_and_release_drag(self) -> None:
+        """Focus loss, PID reuse, and Win32 errors abort with FocusLost (0 clicks), keep relaxed title, and release drag."""
+        from scarlet_gambit.runner.input_driver import FocusLost
+
+        env = _FakeWin32Env(hwnd=100, pid=4242, title="SomeLocalizedTitle", cls_name="UnrealWindow")
+        p_dll, p_mods, p_sleep = self._patch_os(env)
+        with p_dll, p_mods, p_sleep:
+            driver = Win32InputDriver(hwnd=100, jitter_px=0)
+
+            # Relaxed non-standard title with class UnrealWindow and matching PID is focused
+            self.assertTrue(driver.is_game_focused())
+
+            # Mid-click focus loss right after SetCursorPos -> FocusLost with 0 mouse clicks
+            env.on_set_cursor = lambda idx, x, y: setattr(env, "fg_hwnd", 999)
+            with self.assertRaises(FocusLost):
+                driver.click(500, 500, reason="mid_click_unfocus")
+            self.assertEqual(env.send_flags, [])
+
+            # Restore focus, simulate PID handle reuse -> is_game_focused() is False & click raises FocusLost
+            env.on_set_cursor = None
+            env.fg_hwnd = 100
+            env.pid = 9999
+            self.assertFalse(driver.is_game_focused())
+            with self.assertRaises(FocusLost):
+                driver.click(500, 500, reason="pid_reused")
+            self.assertEqual(env.send_flags, [])
+
+            # Win32 OSError in GetForegroundWindow / GetClientRect -> safe False / FocusLost
+            env.pid = 4242
+            env.raise_in_fg = True
+            self.assertFalse(driver.is_game_focused())
+            with self.assertRaises(FocusLost):
+                driver.click(500, 500, reason="win32_fg_err")
+            env.raise_in_fg = False
+
+            env.raise_in_client_rect = True
+            with self.assertRaises(FocusLost):
+                driver.click(500, 500, reason="win32_rect_err")
+            env.raise_in_client_rect = False
+
+            # Mid-drag focus loss -> FocusLost AND releases LEFTUP
+            env.send_flags.clear()
+            env.set_cursor_calls.clear()
+            env.on_set_cursor = lambda idx, x, y: setattr(env, "fg_hwnd", 777) if idx == 3 else None
+            with self.assertRaises(FocusLost):
+                driver.drag(100, 200, 100, 400, reason="drag_focus_lost")
+            self.assertEqual(env.send_flags, [MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP])
+
+    def test_uipi_blocked_sendinput_raises_failsafe_with_admin_relaunch_hint(self) -> None:
+        """SendInput==0 or SetCursorPos==0 raises FailsafeTriggered mentioning UIPI and 以管理员重启."""
+        env = _FakeWin32Env()
+        p_dll, p_mods, p_sleep = self._patch_os(env)
+        with p_dll, p_mods, p_sleep:
+            driver = Win32InputDriver(hwnd=100, jitter_px=0)
+
+            env.send_return = 0
+            with self.assertRaises(FailsafeTriggered) as ctx_send:
+                driver.click(500, 500, reason="blocked_send")
+            msg_send = str(ctx_send.exception)
+            self.assertIn("UIPI", msg_send)
+            self.assertIn("以管理员重启", msg_send)
+
+            env.send_return = 1
+            env.set_cursor_return = 0
+            with self.assertRaises(FailsafeTriggered) as ctx_pos:
+                driver.click(500, 500, reason="blocked_pos")
+            msg_pos = str(ctx_pos.exception)
+            self.assertIn("UIPI", msg_pos)
+            self.assertIn("以管理员重启", msg_pos)
+
+    def test_ocr_worker_timeout_cancel_graceful_close_and_terminate_errors(self) -> None:
+        """Real child Python process verifies OCR timeout/recovery, stop_event cancel, graceful quit, DEVNULL stderr, and _terminate errors."""
+        worker_code = r"""
+import json, sys, time
+from pathlib import Path
+
+mode_file = Path(sys.argv[1])
+quit_marker = Path(sys.argv[2])
+print(json.dumps({"ready": True}, separators=(",", ":")), flush=True)
+for raw in sys.stdin:
+    raw = raw.strip()
+    if not raw:
+        continue
+    req = json.loads(raw)
+    if req.get("cmd") == "quit":
+        quit_marker.write_text("quit_ok", encoding="utf-8")
+        sys.exit(0)
+    mode = mode_file.read_text(encoding="utf-8").strip() if mode_file.exists() else "ok"
+    if mode == "hang":
+        time.sleep(10.0)
+    elif mode == "slow":
+        time.sleep(5.0)
+    print(json.dumps({
+        "ok": True,
+        "language": req.get("lang", "zh-Hans-CN"),
+        "width": 16,
+        "height": 16,
+        "ocr_ms": 5,
+        "lines": [{"text": "OK_OCR", "words": []}],
+    }), flush=True)
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            script = tmp_path / "fake_ocr_child.py"
+            script.write_text(worker_code, encoding="utf-8")
+            mode_file = tmp_path / "mode.txt"
+            quit_marker = tmp_path / "quit_marker.txt"
+            ocr_tmp = tmp_path / "ocr_frames"
+            ocr_tmp.mkdir(parents=True, exist_ok=True)
+            rgb = np.zeros((16, 16, 3), dtype=np.uint8)
+
+            real_popen = subprocess.Popen
+            recorded_kwargs: list[dict] = []
+            spawned_procs: list[subprocess.Popen] = []
+
+            def _redirect_popen(cmd, **kwargs):
+                recorded_kwargs.append(dict(kwargs))
+                proc = real_popen([sys.executable, "-u", str(script), str(mode_file), str(quit_marker)], **kwargs)
+                spawned_procs.append(proc)
+                return proc
+
+            stop_ev = threading.Event()
+            with mock.patch("scarlet_gambit.vision.ocr_worker.subprocess.Popen", side_effect=_redirect_popen):
+                ocr = PersistentWinRTOcr(temp_dir=ocr_tmp, stop_event=stop_ev, timeout_s=0.35)
+                try:
+                    # 1. Hung worker times out with TimeoutError, kills child, cleans temp PNG, next call recovers
+                    mode_file.write_text("hang", encoding="utf-8")
+                    with self.assertRaises(TimeoutError):
+                        ocr.recognize_rgb(rgb)
+                    self.assertEqual(list(ocr_tmp.glob("*.png")), [])
+                    self.assertIsNotNone(spawned_procs[-1].poll())
+                    self.assertEqual(recorded_kwargs[-1].get("stderr"), subprocess.DEVNULL)
+
+                    mode_file.write_text("ok", encoding="utf-8")
+                    res = ocr.recognize_rgb(rgb)
+                    self.assertEqual(res.lines[0]["text"], "OK_OCR")
+                    self.assertEqual(list(ocr_tmp.glob("*.png")), [])
+
+                    # 2. stop_event cancellation raises InterruptedError and cleans temp PNG
+                    mode_file.write_text("slow", encoding="utf-8")
+                    timer = threading.Timer(0.08, stop_ev.set)
+                    timer.start()
+                    try:
+                        with self.assertRaises(InterruptedError):
+                            ocr.recognize_rgb(rgb)
+                    finally:
+                        timer.cancel()
+                    self.assertEqual(list(ocr_tmp.glob("*.png")), [])
+
+                    # 3. Responsive worker receives {"cmd":"quit"} on close() and exits 0 cleanly
+                    stop_ev.clear()
+                    mode_file.write_text("ok", encoding="utf-8")
+                    res2 = ocr.recognize_rgb(rgb)
+                    self.assertEqual(res2.lines[0]["text"], "OK_OCR")
+                    responsive_proc = spawned_procs[-1]
+                    ocr.close()
+                    self.assertEqual(quit_marker.read_text(encoding="utf-8"), "quit_ok")
+                    self.assertEqual(responsive_proc.returncode, 0)
+                finally:
+                    ocr.close()
+
+                # 4. _terminate() handles PermissionError + TimeoutExpired without raising
+                class _StubbornProc:
+                    stdin = mock.MagicMock()
+
+                    def poll(self):
+                        return None
+
+                    def kill(self):
+                        raise PermissionError("access denied")
+
+                    def wait(self, timeout=None):
+                        raise subprocess.TimeoutExpired(cmd="fake", timeout=timeout or 2)
+
+                ocr._proc = _StubbornProc()
+                ocr._terminate()
+                self.assertIsNone(ocr._proc)
+
+    def test_assistant_run_handles_stop_interrupted_focus_lost_and_transient_ocr_timeout(self) -> None:
+        """Assistant handles InterruptedError without failsafe, FocusLost -> paused_unfocused, and 2 transient OCR timeouts before raising on 3rd."""
+        from scarlet_gambit.runner.input_driver import FocusLost
+
+        db = CardDatabase.load()
+        rules = load_rules()
+        locales = load_all_locales()
+
+        # 1. InterruptedError during run() -> returns 0 with NO failsafe telemetry and NO [FAILSAFE] log
+        logs: list[str] = []
+        telemetry_events: list[dict] = []
+
+        class _InterruptingSource:
+            def capture(self, lang: str) -> FrameObservation:
+                raise InterruptedError("Stop requested")
+
+            def close(self) -> None:
+                pass
+
+        cfg = RunnerConfig(poll_interval_s=0.01, max_steps=5)
+        asst1 = ScarletGambitAssistant(
+            cfg,
+            _InterruptingSource(),
+            FakeInputSink(),
+            card_db=db,
+            rules=rules,
+            locales=locales,
+            logger=logs.append,
+            on_telemetry=telemetry_events.append,
+        )
+        rc = asst1.run()
+        self.assertEqual(rc, 0)
+        self.assertFalse(any("[FAILSAFE]" in m for m in logs))
+        self.assertFalse(any(t.get("screen_state") == "failsafe" or t.get("last_outcome") == "failsafe" for t in telemetry_events))
+
+        # 2. FocusLost -> paused_unfocused
+        class _FocusLostSource:
+            def capture(self, lang: str) -> FrameObservation:
+                raise FocusLost("window closed")
+
+            def close(self) -> None:
+                pass
+
+        tel2: list[dict] = []
+        asst2 = ScarletGambitAssistant(
+            cfg,
+            _FocusLostSource(),
+            FakeInputSink(),
+            card_db=db,
+            rules=rules,
+            locales=locales,
+            logger=lambda _: None,
+            on_telemetry=tel2.append,
+        )
+        self.assertEqual(asst2.step_once(), "paused_unfocused")
+        self.assertTrue(any(t.get("screen_state") == "paused_unfocused" for t in tel2))
+
+        # 3. 1-2 transient OCR TimeoutErrors retry with [ocr] warning, reset on recovery, 3rd consecutive raises
+        seq = [
+            TimeoutError("t1"),
+            TimeoutError("t2"),
+            FrameObservation(frame_rgb=None, ocr_lines=[]),
+            TimeoutError("t3"),
+            TimeoutError("t4"),
+            TimeoutError("t5"),
+        ]
+
+        class _SeqSource:
+            def __init__(self, items):
+                self._items = list(items)
+
+            def capture(self, lang: str) -> FrameObservation:
+                nxt = self._items.pop(0)
+                if isinstance(nxt, BaseException):
+                    raise nxt
+                return nxt
+
+            def close(self) -> None:
+                pass
+
+        logs3: list[str] = []
+        asst3 = ScarletGambitAssistant(
+            cfg,
+            _SeqSource(seq),
+            FakeInputSink(),
+            card_db=db,
+            rules=rules,
+            locales=locales,
+            logger=logs3.append,
+        )
+        self.assertEqual(asst3.step_once(), "ocr_timeout_retry")
+        self.assertEqual(asst3.step_once(), "ocr_timeout_retry")
+        self.assertTrue(any("[ocr]" in m for m in logs3))
+        # Recovery frame resets streak
+        self.assertEqual(asst3.step_once(), "unknown")
+        # Next 2 consecutive timeouts still retry, 3rd propagates TimeoutError
+        self.assertEqual(asst3.step_once(), "ocr_timeout_retry")
+        self.assertEqual(asst3.step_once(), "ocr_timeout_retry")
+        with self.assertRaises(TimeoutError):
+            asst3.step_once()
+
+        # 4. Verify GuiController classifies [ocr] log entries as warning/ocr
+        with tempfile.TemporaryDirectory() as tmp:
+            ctrl = GuiController(
+                enable_hotkeys=False,
+                enable_env_monitor=False,
+                enable_auto_update_check=False,
+                settings_path=Path(tmp) / "settings.json",
+                feedback_queue_dir=Path(tmp) / "fb",
+            )
+            try:
+                ctrl._runner_logger("[ocr] OCR 识别超时 (1/2)，已重启工作进程并重试")
+                ocr_logs = [e for e in ctrl.get_state_snapshot()["logs"] if e["tag"] == "ocr"]
+                self.assertEqual(len(ocr_logs), 1)
+                self.assertEqual(ocr_logs[0]["level"], "warning")
+            finally:
+                ctrl.shutdown()
+
+
+if __name__ == "__main__":
+    unittest.main()
