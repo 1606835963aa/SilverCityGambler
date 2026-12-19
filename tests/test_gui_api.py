@@ -692,6 +692,428 @@ console.log(JSON.stringify(results));
             ctrl.shutdown()
             srv.stop()
 
+    def test_detect_game_window_keeps_relaxed_unreal_match_filters_zero_area_and_survives_win32_errors(self) -> None:
+        """detect_game_window keeps relaxed UnrealWindow match, filters 0-area windows, prioritizes SilverPalace, and survives Win32 errors."""
+        import sys
+        import types
+        from unittest import mock
+        from scarlet_gambit.gui.controller import detect_game_window
+
+        class _FakeWin32Gui:
+            def __init__(self, windows, fg_hwnd=0, bad_client_hwnds=None):
+                self._windows = windows
+                self._fg_hwnd = fg_hwnd
+                self._bad_client = set(bad_client_hwnds or ())
+
+            def EnumWindows(self, cb, param):
+                for w in self._windows:
+                    if cb(w["hwnd"], param) is False:
+                        break
+
+            def _get(self, hwnd):
+                for w in self._windows:
+                    if w["hwnd"] == hwnd:
+                        return w
+                raise OSError("invalid hwnd")
+
+            def IsWindowVisible(self, hwnd):
+                w = self._get(hwnd)
+                if w.get("raise_visible"):
+                    raise OSError("window destroyed")
+                return bool(w.get("visible", True))
+
+            def GetClassName(self, hwnd):
+                w = self._get(hwnd)
+                if w.get("raise_class"):
+                    raise OSError("access denied")
+                return w["cls"]
+
+            def GetWindowText(self, hwnd):
+                return self._get(hwnd)["title"]
+
+            def GetWindowRect(self, hwnd):
+                w = self._get(hwnd)
+                if w.get("raise_rect"):
+                    raise OSError("rect failed")
+                return w["rect"]
+
+            def GetClientRect(self, hwnd):
+                if hwnd in self._bad_client:
+                    raise OSError("client rect failed")
+                l, t, r, b = self._get(hwnd)["rect"]
+                return (0, 0, r - l, b - t)
+
+            def GetForegroundWindow(self):
+                return self._fg_hwnd
+
+        # 1. Zero-area window filtered; transient Win32 error in enum callback does not abort discovery;
+        #    relaxed non-English UnrealWindow title is still matched!
+        fake1 = _FakeWin32Gui(
+            [
+                {"hwnd": 10, "cls": "UnrealWindow", "title": "Broken", "rect": (0, 0, 1920, 1080), "raise_class": True},
+                {"hwnd": 11, "cls": "UnrealWindow", "title": "SilverPalace", "rect": (100, 100, 100, 100)},  # 0-area!
+                {"hwnd": 12, "cls": "UnrealWindow", "title": "白银之城客户端", "rect": (0, 0, 1920, 1080)},
+            ],
+            fg_hwnd=12,
+        )
+        with mock.patch.dict(sys.modules, {"win32gui": fake1}), mock.patch("scarlet_gambit.gui.controller.sys.platform", "win32"):
+            res1 = detect_game_window()
+        self.assertTrue(res1["found"])
+        self.assertEqual(res1["hwnd"], 12)
+        self.assertEqual(res1["width"], 1920)
+        self.assertTrue(res1["focused"])
+
+        # 2. SilverPalace title is prioritized over another larger UnrealWindow
+        fake2 = _FakeWin32Gui(
+            [
+                {"hwnd": 20, "cls": "UnrealWindow", "title": "OtherUnrealApp", "rect": (0, 0, 2560, 1440)},
+                {"hwnd": 21, "cls": "UnrealWindow", "title": "SilverPalace  ", "rect": (0, 0, 1920, 1080)},
+            ],
+            fg_hwnd=0,
+        )
+        with mock.patch.dict(sys.modules, {"win32gui": fake2}), mock.patch("scarlet_gambit.gui.controller.sys.platform", "win32"):
+            res2 = detect_game_window()
+        self.assertTrue(res2["found"])
+        self.assertEqual(res2["hwnd"], 21)
+
+        # 3. GetClientRect OSError / pywintypes.error on matched window survives cleanly without raising
+        fake3 = _FakeWin32Gui(
+            [{"hwnd": 30, "cls": "UnrealWindow", "title": "SilverPalace", "rect": (0, 0, 1920, 1080)}],
+            bad_client_hwnds={30},
+        )
+        with mock.patch.dict(sys.modules, {"win32gui": fake3}), mock.patch("scarlet_gambit.gui.controller.sys.platform", "win32"):
+            res3 = detect_game_window()
+        self.assertFalse(res3["found"])
+
+        try:
+            import pywintypes
+        except ImportError:
+            pywintypes = None
+        if pywintypes is not None:
+            class _PyWinErrGui(_FakeWin32Gui):
+                def GetClassName(self, hwnd):
+                    if hwnd == 40:
+                        raise pywintypes.error(5, "GetClassName", "Access is denied")
+                    return super().GetClassName(hwnd)
+
+                def GetClientRect(self, hwnd):
+                    if hwnd == 41:
+                        raise pywintypes.error(1400, "GetClientRect", "Invalid window handle")
+                    return super().GetClientRect(hwnd)
+
+            fake4 = _PyWinErrGui(
+                [
+                    {"hwnd": 40, "cls": "UnrealWindow", "title": "Denied", "rect": (0, 0, 1920, 1080)},
+                    {"hwnd": 41, "cls": "UnrealWindow", "title": "SilverPalace", "rect": (0, 0, 1920, 1080)},
+                    {"hwnd": 42, "cls": "UnrealWindow", "title": "白银之城", "rect": (0, 0, 1280, 720)},
+                ],
+                fg_hwnd=42,
+            )
+            with mock.patch.dict(sys.modules, {"win32gui": fake4}), mock.patch("scarlet_gambit.gui.controller.sys.platform", "win32"):
+                res4 = detect_game_window()
+            self.assertTrue(res4["found"])
+            self.assertEqual(res4["hwnd"], 42)
+
+    def test_start_runner_blocks_overlapping_start_and_honors_stop_during_window_detection(self) -> None:
+        """Concurrent start_runner returns standby without double-spawning; stop_runner during detection aborts launch cleanly."""
+        from unittest import mock
+
+        in_detect = threading.Event()
+        release_detect = threading.Event()
+        factory_calls: list = []
+
+        def _counting_factory(cfg, hwnd, logger, on_telemetry, stop_event):
+            factory_calls.append(cfg)
+
+            class _A:
+                def run(self_inner):
+                    stop_event.wait(timeout=2.0)
+                    return 0
+
+            return _A()
+
+        ctrl = GuiController(
+            cards_path=self.cards_copy,
+            pending_dir=self.pending_dir,
+            enable_hotkeys=False,
+            enable_env_monitor=False,
+            enable_auto_update_check=False,
+            runner_factory=_counting_factory,
+            settings_path=self._tmpdir / "settings_conc.json",
+            feedback_queue_dir=self._tmpdir / "fb_conc",
+        )
+        try:
+            def _slow_detect():
+                in_detect.set()
+                release_detect.wait(timeout=3.0)
+                return {"found": True, "title": "SilverPalace", "hwnd": 100, "width": 1920, "height": 1080, "focused": True}
+
+            # Case 1: overlapping start_runner during window detection -> returns standby, spawns only ONCE
+            with mock.patch("scarlet_gambit.gui.controller.detect_game_window", side_effect=_slow_detect):
+                res1_holder: list[dict] = []
+                t1 = threading.Thread(target=lambda: res1_holder.append(ctrl.start_runner()))
+                t1.start()
+                self.assertTrue(in_detect.wait(timeout=2.0))
+                res2 = ctrl.start_runner()
+                self.assertTrue(res2["ok"])
+                self.assertEqual(res2["status"], "standby")
+                release_detect.set()
+                t1.join(timeout=3.0)
+            self.assertEqual(len(factory_calls), 1)
+            self.assertTrue(res1_holder and res1_holder[0]["ok"])
+            ctrl.stop_runner()
+            deadline = time.monotonic() + 2.0
+            while ctrl.is_runner_active() and time.monotonic() < deadline:
+                time.sleep(0.02)
+
+            # Case 2: stop_runner called DURING window detection -> aborts launch with 0 factory calls
+            factory_calls.clear()
+            in_detect.clear()
+            release_detect.clear()
+            with mock.patch("scarlet_gambit.gui.controller.detect_game_window", side_effect=_slow_detect):
+                res_abort_holder: list[dict] = []
+                t2 = threading.Thread(target=lambda: res_abort_holder.append(ctrl.start_runner()))
+                t2.start()
+                self.assertTrue(in_detect.wait(timeout=2.0))
+                ctrl.stop_runner()
+                release_detect.set()
+                t2.join(timeout=3.0)
+            self.assertEqual(len(factory_calls), 0)
+            self.assertFalse(res_abort_holder[0]["ok"])
+            self.assertEqual(res_abort_holder[0].get("error"), "cancelled")
+            self.assertFalse(ctrl.is_runner_active())
+        finally:
+            ctrl.shutdown()
+
+    def test_start_runner_uses_fresh_config_after_detection_and_locks_session_fields_while_active(self) -> None:
+        """Edits during detection apply to fresh RunnerConfig (unknown keys ignored); session fields lock while active."""
+        from unittest import mock
+
+        in_detect = threading.Event()
+        release_detect = threading.Event()
+        started = threading.Event()
+        captured_rcfgs: list = []
+
+        def _cap_factory(cfg, hwnd, logger, on_telemetry, stop_event):
+            captured_rcfgs.append(cfg)
+
+            class _A:
+                def run(self_inner):
+                    started.set()
+                    stop_event.wait(timeout=3.0)
+                    return 0
+
+            return _A()
+
+        ctrl = GuiController(
+            cards_path=self.cards_copy,
+            pending_dir=self.pending_dir,
+            enable_hotkeys=False,
+            enable_env_monitor=False,
+            enable_auto_update_check=False,
+            runner_factory=_cap_factory,
+            settings_path=self._tmpdir / "settings_fresh.json",
+            feedback_queue_dir=self._tmpdir / "fb_fresh",
+        )
+        try:
+            # Inject an unknown extra key into _config to ensure explicit allowlist construction never crashes
+            ctrl._config["unexpected_future_key"] = "ignored"
+            ctrl.update_config({"opponent_id": "red_rose", "mc_samples": 60, "dry_run": True, "click_delay_ms": 120})
+
+            def _slow_detect():
+                in_detect.set()
+                release_detect.wait(timeout=3.0)
+                return {"found": True, "title": "SilverPalace", "hwnd": 100, "width": 1920, "height": 1080, "focused": True}
+
+            with mock.patch("scarlet_gambit.gui.controller.detect_game_window", side_effect=_slow_detect):
+                res_holder: list[dict] = []
+                t = threading.Thread(target=lambda: res_holder.append(ctrl.start_runner()))
+                t.start()
+                self.assertTrue(in_detect.wait(timeout=2.0))
+                # Edit session config while detection is still running
+                ctrl.update_config({"opponent_id": "alf", "mc_samples": 140, "dry_run": False, "click_delay_ms": 200})
+                release_detect.set()
+                t.join(timeout=3.0)
+
+            self.assertTrue(res_holder and res_holder[0]["ok"])
+            self.assertTrue(started.wait(timeout=2.0))
+            rcfg = captured_rcfgs[0]
+            self.assertEqual(rcfg.opponent_id, "alf")
+            self.assertEqual(rcfg.mc_samples, 140)
+            self.assertFalse(rcfg.dry_run)
+            self.assertEqual(rcfg.click_delay_ms, 200)
+
+            # While active, dry_run / opponent_id / mc_samples must remain locked, while click_delay_ms hot-updates
+            after = ctrl.update_config(
+                {"dry_run": True, "opponent_id": "lorin", "mc_samples": 30, "click_delay_ms": 260}
+            )
+            self.assertFalse(after["dry_run"])
+            self.assertEqual(after["opponent_id"], "alf")
+            self.assertEqual(after["mc_samples"], 140)
+            self.assertEqual(after["click_delay_ms"], 260)
+            self.assertEqual(rcfg.click_delay_ms, 260)
+            self.assertEqual(rcfg.opponent_id, "alf")
+            self.assertEqual(rcfg.mc_samples, 140)
+        finally:
+            ctrl.shutdown()
+
+    def test_hotkey_loop_triggers_emergency_stop_on_vk_pause(self) -> None:
+        """Pressing VK_PAUSE (0x13) triggers emergency stop and logs Pause with danger/hotkey."""
+        from unittest import mock
+        from scarlet_gambit.gui.controller import VK_PAUSE
+
+        self.assertEqual(VK_PAUSE, 0x13)
+        started = threading.Event()
+        stopped = threading.Event()
+
+        def _wait_factory(cfg, hwnd, logger, on_telemetry, stop_event):
+            class _A:
+                def run(self_inner):
+                    started.set()
+                    stop_event.wait(timeout=3.0)
+                    stopped.set()
+                    return 0
+
+            return _A()
+
+        ctrl = GuiController(
+            cards_path=self.cards_copy,
+            pending_dir=self.pending_dir,
+            enable_hotkeys=False,
+            enable_env_monitor=False,
+            enable_auto_update_check=False,
+            runner_factory=_wait_factory,
+            settings_path=self._tmpdir / "settings_hk.json",
+            feedback_queue_dir=self._tmpdir / "fb_hk",
+        )
+        try:
+            ctrl.start_runner()
+            self.assertTrue(started.wait(timeout=2.0))
+
+            polls = {"n": 0}
+
+            class _FakeUser32:
+                def GetAsyncKeyState(self_u, vk):
+                    if vk == VK_PAUSE:
+                        polls["n"] += 1
+                        if polls["n"] == 1:
+                            return 0x8000
+                        ctrl._shutdown_event.set()
+                    return 0
+
+            with mock.patch("scarlet_gambit.gui.controller.ctypes.WinDLL", return_value=_FakeUser32()):
+                t = threading.Thread(target=ctrl._hotkey_loop, daemon=True)
+                t.start()
+                self.assertTrue(stopped.wait(timeout=2.0))
+                t.join(timeout=2.0)
+
+            snap = ctrl.get_state_snapshot()
+            hk_logs = [
+                e for e in snap["logs"]
+                if e["level"] == "danger" and e["tag"] == "hotkey" and "Pause" in e["message"]
+            ]
+            self.assertTrue(hk_logs, f"Expected Pause emergency stop log, got: {snap['logs']}")
+        finally:
+            ctrl.shutdown()
+
+    def test_ingest_existing_card_preserves_category_and_rarity_when_omitted(self) -> None:
+        """Updating an existing card with omitted or blank category/rarity preserves its original category & rarity."""
+        before = self.controller.card_db.get("lager_solo")
+        self.assertIsNotNone(before)
+        assert before is not None
+        self.assertEqual(before.category, "lager")
+
+        code1, res1 = _http_json(
+            f"{self.base_url}/api/pending/ingest",
+            method="POST",
+            payload={"id": "lager_solo", "name_zh": "独酌", "aliases_zh": "独酌别名"},
+            headers=self.auth_headers,
+        )
+        self.assertEqual(code1, 200)
+        self.assertTrue(res1["ok"])
+        after1 = self.controller.card_db.get("lager_solo")
+        self.assertIsNotNone(after1)
+        assert after1 is not None
+        self.assertEqual(after1.category, "lager")
+        self.assertEqual(after1.rarity, before.rarity)
+
+        # Also test existing rare informant with blank whitespace category & rarity
+        rare_before = self.controller.card_db.get("inf_asceticism")
+        self.assertIsNotNone(rare_before)
+        assert rare_before is not None
+        orig_rarity = rare_before.rarity
+        self.assertNotEqual(orig_rarity, "common")
+
+        code2, res2 = _http_json(
+            f"{self.base_url}/api/pending/ingest",
+            method="POST",
+            payload={"id": "inf_asceticism", "category": "   ", "rarity": "", "name_zh": "苦修"},
+            headers=self.auth_headers,
+        )
+        self.assertEqual(code2, 200)
+        self.assertTrue(res2["ok"])
+        rare_after = self.controller.card_db.get("inf_asceticism")
+        self.assertIsNotNone(rare_after)
+        assert rare_after is not None
+        self.assertEqual(rare_after.category, rare_before.category)
+        self.assertEqual(rare_after.rarity, orig_rarity)
+
+    def test_app_js_update_config_field_hints_locks_mc_samples_while_active(self) -> None:
+        """app.js updateConfigFieldHints disables #cfg-mc when runner is active and re-enables when idle."""
+        import subprocess
+
+        with urllib.request.urlopen(f"{self.base_url}/app.js", timeout=5) as resp:
+            self.assertEqual(resp.status, 200)
+            js_src = resp.read().decode("utf-8")
+
+        node_bin = shutil.which("node")
+        self.assertIsNotNone(node_bin, "node is required for JS verification")
+        driver = r"""
+const vm = require("vm");
+const fs = require("fs");
+const jsSrc = fs.readFileSync(0, "utf8").replace(/\bbootstrap\(\);\s*$/, "");
+function makeEl() {
+  return { disabled: false, textContent: "", classList: { toggle() {} } };
+}
+const elements = {
+  "#cfg-opponent": makeEl(),
+  "#cfg-mc": makeEl(),
+  "#cfg-difficulty": makeEl(),
+  "#cfg-opponent-hint": makeEl(),
+  "#cfg-difficulty-hint": makeEl(),
+};
+const sandbox = {
+  document: {
+    querySelector(sel) { return elements[sel] || null; },
+    querySelectorAll() { return []; },
+    documentElement: { setAttribute() {}, lang: "zh-CN" },
+  },
+  localStorage: { getItem() { return null; }, setItem() {} },
+  window: {},
+  console,
+  setTimeout,
+  clearTimeout,
+};
+vm.runInNewContext(jsSrc + "\nthis.__exports = { updateConfigFieldHints };", sandbox);
+const { updateConfigFieldHints } = sandbox.__exports;
+updateConfigFieldHints({ auto_progress: false }, true);
+const whenActive = elements["#cfg-mc"].disabled;
+updateConfigFieldHints({ auto_progress: false }, false);
+const whenIdle = elements["#cfg-mc"].disabled;
+console.log(JSON.stringify({ whenActive, whenIdle }));
+"""
+        proc = subprocess.run(
+            [str(node_bin), "-e", driver],
+            input=js_src,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=True,
+        )
+        out = json.loads(proc.stdout)
+        self.assertTrue(out["whenActive"])
+        self.assertFalse(out["whenIdle"])
+
 
 if __name__ == "__main__":
     unittest.main()

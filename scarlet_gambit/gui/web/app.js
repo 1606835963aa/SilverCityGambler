@@ -582,6 +582,8 @@ function updateConfigFieldHints(cfg, active) {
   const autoProg = Boolean(cfg?.auto_progress);
   const oppSel = $("#cfg-opponent");
   if (oppSel) oppSel.disabled = isActive;
+  const mcInput = $("#cfg-mc");
+  if (mcInput) mcInput.disabled = isActive;
   const diffSel = $("#cfg-difficulty");
   if (diffSel) diffSel.disabled = autoProg;
 

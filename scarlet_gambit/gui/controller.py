@@ -93,6 +93,16 @@ def is_allowed_external_url(url: Any) -> bool:
 
 VK_F9 = 0x78
 VK_F12 = 0x7B
+VK_PAUSE = 0x13
+
+
+def _win32_error_types() -> tuple[type[BaseException], ...]:
+    try:
+        import pywintypes
+
+        return (OSError, pywintypes.error)
+    except ImportError:
+        return (OSError,)
 
 
 def is_process_admin() -> bool:
@@ -106,42 +116,53 @@ def is_process_admin() -> bool:
 
 def detect_game_window() -> dict[str, Any]:
     """Read-only probe for a visible Silver Palace (UnrealWindow) game window. Never steals focus."""
+    empty = {"found": False, "title": "", "hwnd": None, "width": 0, "height": 0, "focused": False}
     if sys.platform != "win32":
-        return {"found": False, "title": "", "hwnd": None, "width": 0, "height": 0, "focused": False}
+        return empty
+    win32_errors = _win32_error_types()
     try:
         import win32gui
 
         found: list[tuple[int, int, str, int]] = []
 
         def _cb(hwnd: int, _: Any) -> bool:
-            if not win32gui.IsWindowVisible(hwnd):
+            try:
+                if not win32gui.IsWindowVisible(hwnd):
+                    return True
+                if win32gui.GetClassName(hwnd) != "UnrealWindow":
+                    return True
+                title = win32gui.GetWindowText(hwnd)
+                l, t, r, b = win32gui.GetWindowRect(hwnd)
+            except win32_errors:
                 return True
-            if win32gui.GetClassName(hwnd) != "UnrealWindow":
-                return True
-            title = win32gui.GetWindowText(hwnd)
-            l, t, r, b = win32gui.GetWindowRect(hwnd)
             area = max(0, (r - l) * (b - t))
+            if area <= 0:
+                return True
             pri = 0 if "silverpalace" in title.lower() else 1
             found.append((pri, -area, title, int(hwnd)))
             return True
 
         win32gui.EnumWindows(_cb, None)
         if not found:
-            return {"found": False, "title": "", "hwnd": None, "width": 0, "height": 0, "focused": False}
+            return empty
         found.sort()
-        _, _, title, hwnd = found[0]
-        cl, ct, cr, cb = win32gui.GetClientRect(hwnd)
-        fg = int(win32gui.GetForegroundWindow())
-        return {
-            "found": True,
-            "title": title or "SilverPalace",
-            "hwnd": hwnd,
-            "width": max(0, int(cr - cl)),
-            "height": max(0, int(cb - ct)),
-            "focused": fg == hwnd,
-        }
+        for _, _, title, hwnd in found:
+            try:
+                cl, ct, cr, cb = win32gui.GetClientRect(hwnd)
+                fg = int(win32gui.GetForegroundWindow())
+            except win32_errors:
+                continue
+            return {
+                "found": True,
+                "title": title or "SilverPalace",
+                "hwnd": hwnd,
+                "width": max(0, int(cr - cl)),
+                "height": max(0, int(cb - ct)),
+                "focused": fg == hwnd,
+            }
+        return empty
     except Exception:
-        return {"found": False, "title": "", "hwnd": None, "width": 0, "height": 0, "focused": False}
+        return empty
 
 
 def _build_elevation_params(args: list[str] | None = None, *, frozen: bool | None = None) -> tuple[str, str]:
@@ -458,12 +479,12 @@ class GuiController:
         while not self._shutdown_event.wait(0.07):
             try:
                 f9 = bool(user32.GetAsyncKeyState(VK_F9) & 0x8000)
-                f12 = bool(user32.GetAsyncKeyState(VK_F12) & 0x8000)
+                f12 = bool((user32.GetAsyncKeyState(VK_F12) | user32.GetAsyncKeyState(VK_PAUSE)) & 0x8000)
                 if f9 and not prev_f9:
                     self.toggle_runner()
                 if f12 and not prev_f12:
                     if self.is_runner_active():
-                        self._append_log("danger", "hotkey", "检测到全局热键 F12，立即安全急停")
+                        self._append_log("danger", "hotkey", "检测到全局热键 F12 / Pause，立即安全急停")
                         self.stop_runner()
                 prev_f9 = f9
                 prev_f12 = f12
@@ -476,12 +497,15 @@ class GuiController:
 
     def is_runner_active(self) -> bool:
         with self._lock:
-            return self._runner_status in ("running", "standby", "stopping")
+            return self._runner_stop is not None
 
     def update_config(self, patch: dict[str, Any]) -> dict[str, Any]:
         valid_opponents = set(self.rules.get("opponents", {}).keys())
         valid_diffs = set(self.rules.get("difficulties", {}).keys())
         with self._lock:
+            if self._active_rcfg is not None:
+                # Driver, opponent and planner are constructed once per session.
+                patch = {k: v for k, v in patch.items() if k not in ("dry_run", "opponent_id", "mc_samples")}
             if "opponent_id" in patch and patch["opponent_id"] in valid_opponents:
                 opp_id = str(patch["opponent_id"])
                 self._config["opponent_id"] = opp_id
@@ -552,45 +576,55 @@ class GuiController:
 
     def start_runner(self) -> dict[str, Any]:
         with self._lock:
-            if self._runner_thread is not None and self._runner_thread.is_alive():
+            if self._runner_stop is not None:
                 return {"ok": True, "status": self._runner_status}
-            cfg_dict = dict(self._config)
+            if self._shutdown_event.is_set():
+                return {"ok": False, "error": "shutdown"}
+            stop_ev = threading.Event()
+            self._runner_stop = stop_ev
+            self._runner_status = "standby"
+            self._bump()
+        try:
+            return self._launch_runner(stop_ev)
+        finally:
+            with self._lock:
+                if self._runner_stop is stop_ev and self._runner_thread is None:
+                    self._runner_stop = None
+                    self._active_rcfg = None
+                    self._runner_status = "idle"
+                    self._bump()
 
+    def _launch_runner(self, stop_ev: threading.Event) -> dict[str, Any]:
         env = self.refresh_environment()
         gw = env["game_window"]
         if not gw["found"] and self._runner_factory is None:
             self._append_log("warning", "system", "未检测到《白银之城》游戏窗口，请先启动游戏后再开始")
             return {"ok": False, "error": "no_game_window", "message": "未检测到《白银之城》游戏窗口"}
 
-        if not cfg_dict["dry_run"] and not env["is_admin"] and self._runner_factory is None:
-            self._append_log(
-                "warning",
-                "uipi",
-                "当前为普通权限：若游戏以管理员权限运行，模拟点击可能被系统拦截；可点击顶部「以管理员重启」",
-            )
-
-        stop_ev = threading.Event()
-        rcfg = RunnerConfig(
-            locale=cfg_dict["locale"],
-            opponent_id=cfg_dict["opponent_id"],
-            difficulty=cfg_dict["difficulty"],
-            auto_shop=cfg_dict["auto_shop"],
-            auto_continue=cfg_dict["auto_continue"],
-            auto_progress=cfg_dict["auto_progress"],
-            enter_finale=cfg_dict["enter_finale"],
-            click_delay_ms=cfg_dict["click_delay_ms"],
-            verify_card_selection=cfg_dict["verify_card_selection"],
-            claim_rewards_mode=cfg_dict["claim_rewards_mode"],
-            claim_rewards_limit=cfg_dict["claim_rewards_limit"],
-            post_play_timeout_s=cfg_dict["post_play_timeout_s"],
-            mc_samples=cfg_dict["mc_samples"],
-            pending_dir=self.pending_dir,
-            save_unknown_cards=cfg_dict["save_unknown_cards"],
-            dry_run=cfg_dict["dry_run"],
-        )
-
         with self._lock:
-            self._runner_stop = stop_ev
+            if stop_ev.is_set():
+                return {"ok": False, "error": "cancelled"}
+            # Snapshot and register under one lock so settings changed during
+            # window detection are honored and subsequent updates reach rcfg.
+            cfg_dict = self._config
+            rcfg = RunnerConfig(
+                locale=cfg_dict["locale"],
+                opponent_id=cfg_dict["opponent_id"],
+                difficulty=cfg_dict["difficulty"],
+                auto_shop=cfg_dict["auto_shop"],
+                auto_continue=cfg_dict["auto_continue"],
+                auto_progress=cfg_dict["auto_progress"],
+                enter_finale=cfg_dict["enter_finale"],
+                click_delay_ms=cfg_dict["click_delay_ms"],
+                verify_card_selection=cfg_dict["verify_card_selection"],
+                claim_rewards_mode=cfg_dict["claim_rewards_mode"],
+                claim_rewards_limit=cfg_dict["claim_rewards_limit"],
+                post_play_timeout_s=cfg_dict["post_play_timeout_s"],
+                mc_samples=cfg_dict["mc_samples"],
+                pending_dir=self.pending_dir,
+                save_unknown_cards=cfg_dict["save_unknown_cards"],
+                dry_run=cfg_dict["dry_run"],
+            )
             self._active_rcfg = rcfg
             self._runner_error = ""
             self._runner_started_at = time.time()
@@ -602,6 +636,13 @@ class GuiController:
             )
             self._runner_status = "running" if gw.get("focused") else "standby"
             self._bump()
+
+        if not rcfg.dry_run and not env["is_admin"] and self._runner_factory is None:
+            self._append_log(
+                "warning",
+                "uipi",
+                "当前为普通权限：若游戏以管理员权限运行，模拟点击可能被系统拦截；可点击顶部「以管理员重启」",
+            )
 
         mode_label = "只读演练 (Dry-Run)" if rcfg.dry_run else "自动实战"
         avail_stages = self.rules.get("opponents", {}).get(rcfg.opponent_id, {}).get("available_difficulties") or ["I", "VIII"]
@@ -654,8 +695,14 @@ class GuiController:
 
         th = threading.Thread(target=_worker, name="sg-runner", daemon=True)
         with self._lock:
+            if stop_ev.is_set():
+                return {"ok": False, "error": "cancelled"}
             self._runner_thread = th
-        th.start()
+            try:
+                th.start()
+            except Exception:
+                self._runner_thread = None
+                raise
         return {"ok": True, "status": self._runner_status}
 
     def stop_runner(self) -> dict[str, Any]:
@@ -840,10 +887,12 @@ class GuiController:
         cid = str(payload.get("id") or "").strip()
         if not cid:
             return {"ok": False, "error": "card_id 不能为空"}
-        category = str(payload.get("category") or "informant").strip()
+        raw_category = str(payload.get("category") or "").strip()
+        category = raw_category or "informant"
         if category not in ("informant", "lager", "seal"):
             return {"ok": False, "error": "无效的卡牌分类"}
-        rarity = str(payload.get("rarity") or ("none" if category != "informant" else "common")).strip()
+        raw_rarity = str(payload.get("rarity") or "").strip()
+        rarity = raw_rarity or ("none" if category != "informant" else "common")
         raw_price = payload.get("base_price")
         base_price = None
         if raw_price not in (None, ""):
@@ -871,8 +920,8 @@ class GuiController:
                 merged_aliases_en = list(dict.fromkeys([*(existing.ocr_aliases.get("en") or []), *aliases_en]))
                 card = CardDef(
                     id=cid,
-                    category=category or existing.category,
-                    rarity=rarity or existing.rarity,
+                    category=category if raw_category else existing.category,
+                    rarity=rarity if raw_rarity else existing.rarity,
                     base_price=base_price if base_price is not None else existing.base_price,
                     name={
                         "en": name_en or existing.name.get("en", ""),
