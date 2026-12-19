@@ -85,6 +85,12 @@ from scarlet_gambit.vision.stage_vision import (
     pick_next_uncleared_stage,
 )
 from .input_driver import FailsafeTriggered, FocusLost, InputSink, Win32InputDriver, _win32_error_types
+from .replay_recorder import (
+    RecordingInputSink,
+    ReplayConfig,
+    ReplayRecorder,
+    resolve_cli_replay_config,
+)
 from .state_machine import (
     SessionClueLedger,
     classify_screen_state,
@@ -160,10 +166,20 @@ class ScarletGambitAssistant:
         on_telemetry: Callable[[dict[str, Any]], None] | None = None,
         stop_event: threading.Event | None = None,
         anomaly_collector: Any | None = None,
+        replay_recorder: Any | None = None,
     ):
         self.cfg = config
         self.frame_source = frame_source
-        self.input_sink = input_sink
+        self.replay_recorder = replay_recorder
+        self._recording_sink: RecordingInputSink | None = None
+        if isinstance(input_sink, RecordingInputSink):
+            self._recording_sink = input_sink
+            self.input_sink = input_sink
+        elif replay_recorder is not None and bool(getattr(replay_recorder, "enabled", False)):
+            self._recording_sink = RecordingInputSink(input_sink)
+            self.input_sink = self._recording_sink
+        else:
+            self.input_sink = input_sink
         self.card_db = card_db or CardDatabase.load()
         self.rules = rules or load_rules()
         self.locales = locales or load_all_locales()
@@ -262,6 +278,10 @@ class ScarletGambitAssistant:
         self._expected_post_claim_ft: int | None = None
         self._pending_score_check: dict[str, Any] | None = None
         self._anomaly_error_logged: bool = False
+        self._replay_error_logged: bool = False
+        self._replay_failure_dumped: bool = False
+        self._tick_obs: FrameObservation | None = None
+        self._tick_state: str | None = None
         self._consecutive_ocr_timeouts: int = 0
         self._rng = random.Random(config.mc_seed) if config.mc_seed is not None else random.Random()
 
@@ -1596,14 +1616,99 @@ class ScarletGambitAssistant:
                 }
         return "in_game_play"
 
+    def _replay_enabled(self) -> bool:
+        return self.replay_recorder is not None and bool(getattr(self.replay_recorder, "enabled", False))
+
+    def _replay_always_dump(self) -> bool:
+        if not self._replay_enabled():
+            return False
+        cfg = getattr(self.replay_recorder, "config", None)
+        return bool(getattr(cfg, "always_dump", False))
+
+    def _safe_replay_dump(self, reason: str, **meta: Any) -> Path | None:
+        if not self._replay_enabled():
+            return None
+        try:
+            dump_meta = {
+                "opponent_id": self.opponent.id,
+                "difficulty": self.cfg.difficulty,
+                "round_num": self.current_round,
+                "total_rounds": self.total_rounds,
+                "last_state": self._last_telemetry.get("screen_state", ""),
+                "last_outcome": self._last_telemetry.get("last_outcome", ""),
+                **meta,
+            }
+            out_path = self.replay_recorder.dump(reason, meta=dump_meta)
+            if out_path is not None:
+                self.log(f"[replay] 已保存回放录像 ({reason}): {out_path}")
+            return out_path
+        except Exception as exc:
+            if not self._replay_error_logged:
+                self._replay_error_logged = True
+                self.log(f"[replay] 回放录像写入跳过: {exc}")
+            return None
+
+    def _record_replay_tick_after_step(self, outcome: str) -> None:
+        actions = self._recording_sink.consume_tick_actions() if self._recording_sink is not None else []
+        obs = self._tick_obs
+        state = self._tick_state
+        self._tick_obs = None
+        self._tick_state = None
+        if not self._replay_enabled() or obs is None or state is None:
+            return
+        try:
+            tel = self._last_telemetry
+            self.replay_recorder.record_tick(
+                frame_rgb=obs.frame_rgb,
+                ocr_lines=obs.ocr_lines,
+                screen_state=state,
+                outcome=outcome,
+                round_num=self.current_round,
+                total_rounds=self.total_rounds,
+                opponent_id=self.opponent.id,
+                difficulty=self.cfg.difficulty,
+                locale=self.active_locale_key,
+                score_current=tel.get("score_current"),
+                score_target=tel.get("score_target"),
+                plays_left=tel.get("plays_left"),
+                discards_left=tel.get("discards_left"),
+                clues=tel.get("clues"),
+                actions=actions,
+                decision=tel.get("last_decision"),
+            )
+        except Exception as exc:
+            if not self._replay_error_logged:
+                self._replay_error_logged = True
+                self.log(f"[replay] 回放帧记录跳过: {exc}")
+
+        if state in ("round_banner", "in_game", "level_select"):
+            self._replay_failure_dumped = False
+        if state == "failure" or outcome == "stopped_failure":
+            if not self._replay_failure_dumped:
+                self._replay_failure_dumped = True
+                dump_reason = "stopped_failure" if outcome == "stopped_failure" else "failure"
+                self._safe_replay_dump(dump_reason)
+        elif outcome == "stopped_unconfirmed":
+            self._safe_replay_dump("stopped_unconfirmed")
+
     def step_once(self) -> str:
         """Execute a single perceive -> decide -> act cycle. Ideal entry point for Seam 2 tests."""
+        if self._recording_sink is not None:
+            self._recording_sink.begin_tick()
+        self._tick_obs = None
+        self._tick_state = None
         try:
-            return self._step_once_inner()
+            outcome = self._step_once_inner()
         except FocusLost:
             self.log("[focus] game window lost focus during step; pausing gracefully (not stealing focus)")
             self._emit_telemetry(screen_state="paused_unfocused")
+            if self._recording_sink is not None:
+                self._recording_sink.consume_tick_actions()
+            self._tick_obs = None
+            self._tick_state = None
             return "paused_unfocused"
+        self._record_replay_tick_after_step(outcome)
+        return outcome
 
     def _step_once_inner(self) -> str:
         self.input_sink.check_failsafe()
@@ -1649,6 +1754,8 @@ class ScarletGambitAssistant:
             )
             if not has_first_clear_kw:
                 state = "failure"
+        self._tick_obs = obs
+        self._tick_state = state
         if not self.cfg.dry_run and state in (
             "round_banner",
             "in_game",
@@ -2256,13 +2363,25 @@ class ScarletGambitAssistant:
                     self._interruptible_sleep(min(anim_wait, self.cfg.post_play_timeout_s))
                 else:
                     self._interruptible_sleep(self.cfg.poll_interval_s)
+            if self._replay_always_dump():
+                self._safe_replay_dump("run_complete")
             return 0
         except InterruptedError:
+            if self._replay_always_dump():
+                self._safe_replay_dump("run_complete")
             return 0
         except FailsafeTriggered as exc:
             self.log(f"[FAILSAFE] Stopped safely: {exc}")
             self._emit_telemetry(screen_state="failsafe", last_outcome="failsafe")
+            if self._replay_always_dump():
+                self._safe_replay_dump("run_complete")
             return 0
+        except TimeoutError as exc:
+            self._safe_replay_dump("ocr_timeout", error=str(exc))
+            raise
+        except Exception as exc:
+            self._safe_replay_dump("exception", error=str(exc))
+            raise
         finally:
             self.frame_source.close()
 
@@ -2368,6 +2487,24 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--play-timeout", type=float, default=45.0)
     parser.add_argument("--mc-samples", type=int, default=80)
     parser.add_argument("--dry-run", action="store_true", default=False)
+    parser.add_argument(
+        "--replay-seconds",
+        type=float,
+        default=None,
+        help="Enable headless black-box replay buffer with N seconds retention (0 disables).",
+    )
+    parser.add_argument(
+        "--replay-dir",
+        type=str,
+        default=None,
+        help="Override replay output directory (default: tmp/replays).",
+    )
+    parser.add_argument(
+        "--replay-always",
+        action="store_true",
+        default=False,
+        help="Always dump instant replay on clean run exit.",
+    )
     args = parser.parse_args(argv)
 
     _enable_dpi_awareness()
@@ -2389,9 +2526,15 @@ def main(argv: list[str] | None = None) -> int:
         mc_samples=args.mc_samples,
         dry_run=args.dry_run,
     )
+    replay_cfg = resolve_cli_replay_config(
+        replay_seconds=args.replay_seconds,
+        replay_dir=args.replay_dir,
+        replay_always=args.replay_always,
+    )
+    replay_recorder = ReplayRecorder(replay_cfg) if replay_cfg.enabled else None
     source = LiveWindowFrameSource(hwnd)
     driver = Win32InputDriver(hwnd, dry_run=args.dry_run)
-    assistant = ScarletGambitAssistant(cfg, source, driver)
+    assistant = ScarletGambitAssistant(cfg, source, driver, replay_recorder=replay_recorder)
     print("Scarlet Gambit Assistant started. Move mouse to top-left corner or press F12/Pause for emergency stop.")
     return assistant.run()
 

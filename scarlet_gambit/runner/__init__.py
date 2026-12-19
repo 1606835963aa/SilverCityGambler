@@ -16,6 +16,12 @@ from .state_machine import (
     parse_victory_clue_gain,
 )
 from .input_driver import FailsafeTriggered, FakeInputSink, InputSink, Win32InputDriver, focus_game_window
+from .replay_recorder import (
+    RecordingInputSink,
+    ReplayConfig,
+    ReplayRecorder,
+    resolve_cli_replay_config,
+)
 from .assistant import RunnerConfig, ScarletGambitAssistant
 
 __all__ = [
@@ -37,6 +43,10 @@ __all__ = [
     "InputSink",
     "Win32InputDriver",
     "focus_game_window",
+    "RecordingInputSink",
+    "ReplayConfig",
+    "ReplayRecorder",
+    "resolve_cli_replay_config",
     "RunnerConfig",
     "ScarletGambitAssistant",
 ]

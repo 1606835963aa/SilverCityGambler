@@ -33,6 +33,7 @@ from scarlet_gambit.runner.assistant import (
     _enable_dpi_awareness,
 )
 from scarlet_gambit.runner.input_driver import Win32InputDriver, focus_game_window
+from scarlet_gambit.runner.replay_recorder import ReplayConfig, ReplayRecorder
 from scarlet_gambit.settings_store import SettingsStore
 from scarlet_gambit.updater import AppUpdater, RELEASES_PAGE_URL
 from scarlet_gambit.vision.coordinates import (
@@ -712,6 +713,8 @@ class GuiController:
             f"已启动 [{mode_label}] · 对手={rcfg.opponent_id} {diff_desc}（切回游戏窗口即可自动执行）",
         )
 
+        replay_cfg = ReplayConfig.from_env() if self._runner_factory is None else ReplayConfig(enabled=False)
+
         def _worker() -> None:
             try:
                 if self._runner_factory is not None:
@@ -720,6 +723,7 @@ class GuiController:
                     _enable_dpi_awareness()
                     driver = Win32InputDriver(hwnd, dry_run=rcfg.dry_run, stop_event=stop_ev)
                     source = LiveWindowFrameSource(hwnd, stop_event=stop_ev)
+                    replay_recorder = ReplayRecorder(replay_cfg) if replay_cfg.enabled else None
                     assistant = ScarletGambitAssistant(
                         rcfg,
                         source,
@@ -730,6 +734,7 @@ class GuiController:
                         on_telemetry=self._on_telemetry,
                         stop_event=stop_ev,
                         anomaly_collector=self.anomaly_collector,
+                        replay_recorder=replay_recorder,
                     )
                 assistant.run()
             except Exception as exc:
