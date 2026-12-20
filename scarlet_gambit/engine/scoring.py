@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
-from typing import Any
+from typing import Any, Sequence
 
 from scarlet_gambit.data_loader import CardDatabase, load_rules
 from .models import (
@@ -14,6 +14,84 @@ from .models import (
     PlayingCard,
     ScoreBreakdown,
 )
+
+
+ALL_SUITS: tuple[str, ...] = ("moon", "rose", "snowflake", "feather")
+_DEFAULT_SUIT_GROUPS: tuple[frozenset[str], ...] = tuple(frozenset((s,)) for s in ALL_SUITS)
+
+
+def _merge_suit_groups(raw_groups: Sequence[Sequence[str]]) -> list[tuple[str, ...]]:
+    """Compute disjoint merged suit groups (transitive closure) preserving deterministic order."""
+    if not raw_groups:
+        return []
+    parent: dict[str, str] = {}
+    order: list[str] = []
+
+    def find(x: str) -> str:
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    for grp in raw_groups:
+        cleaned = [str(s).strip().lower() for s in grp if str(s).strip()]
+        unique: list[str] = []
+        for s in cleaned:
+            if s not in unique:
+                unique.append(s)
+        if len(unique) < 2:
+            continue
+        for s in unique:
+            if s not in parent:
+                parent[s] = s
+                order.append(s)
+        root0 = find(unique[0])
+        for s in unique[1:]:
+            rs = find(s)
+            if rs != root0:
+                parent[rs] = root0
+
+    components: dict[str, list[str]] = {}
+    for s in order:
+        components.setdefault(find(s), []).append(s)
+    return [tuple(members) for members in components.values() if len(members) >= 2]
+
+
+def suit_equivalence_groups(
+    merged_suits: Sequence[Sequence[str]] | None,
+) -> tuple[frozenset[str], ...]:
+    """Return disjoint suit equivalence classes covering all 4 suits."""
+    if not merged_suits:
+        return _DEFAULT_SUIT_GROUPS
+    merged = _merge_suit_groups(merged_suits)
+    if not merged:
+        return _DEFAULT_SUIT_GROUPS
+    out: list[frozenset[str]] = []
+    covered: set[str] = set()
+    for grp in merged:
+        fgrp = frozenset(grp)
+        out.append(fgrp)
+        covered.update(fgrp)
+    for suit in ALL_SUITS:
+        if suit not in covered:
+            out.append(frozenset((suit,)))
+    return tuple(out)
+
+
+def suits_match(
+    card_suit: str,
+    target_suit: str,
+    merged_suits: Sequence[Sequence[str]] | None = None,
+) -> bool:
+    """Return True if `card_suit` counts as `target_suit` under active `merged_suits`."""
+    if card_suit == target_suit:
+        return True
+    if not merged_suits:
+        return False
+    for grp in merged_suits:
+        if card_suit in grp and target_suit in grp:
+            return True
+    return False
 
 
 def default_hand_levels() -> dict[str, int]:
@@ -40,7 +118,9 @@ class ScoringEngine:
             "hand_size_delta": 0,
             "discards_delta": 0,
             "informant_slots_delta": 0,
+            "merged_suits": [],
         }
+        raw_merged_suits: list[Sequence[str]] = []
         for inst in informants:
             if inst.edition == "ecstatic":
                 mods["informant_slots_delta"] += 1
@@ -48,7 +128,7 @@ class ScoringEngine:
             if not cdef:
                 continue
             for eff in cdef.effects:
-                if eff.get("trigger") == "passive_rule" and eff.get("op") == "modify_rule":
+                if eff.get("trigger") == "passive_rule" and eff.get("op", "modify_rule") == "modify_rule":
                     rname = eff.get("rule")
                     if rname in (
                         "all_played_cards_score",
@@ -59,6 +139,14 @@ class ScoringEngine:
                         mods[rname] = True
                     elif rname in ("hand_size_delta", "discards_delta", "informant_slots_delta"):
                         mods[rname] += int(eff.get("value", 0))
+                    elif rname == "merged_suits":
+                        groups = eff.get("groups") or eff.get("value") or []
+                        if isinstance(groups, (list, tuple)):
+                            for grp in groups:
+                                if isinstance(grp, (list, tuple, set, frozenset)):
+                                    raw_merged_suits.append(tuple(grp))
+        if raw_merged_suits:
+            mods["merged_suits"] = _merge_suit_groups(raw_merged_suits)
         return mods
 
     def reset_round_counters(self, informants: list[OwnedInformant]) -> None:
@@ -128,15 +216,18 @@ class ScoringEngine:
         return None
 
     def _find_flush_indices(
-        self, cards: list[PlayingCard], needed: int = 5
+        self,
+        cards: list[PlayingCard],
+        needed: int = 5,
+        merged_suits: Sequence[Sequence[str]] = (),
     ) -> list[int] | None:
-        """Return indices forming a flush of length >= needed (respecting Morph wild suits)."""
+        """Return indices forming a flush of length >= needed (respecting Morph wild suits & merged_suits)."""
         wild_indices = [i for i, c in enumerate(cards) if c.is_wild_suit and not c.is_chaos]
         best: list[int] | None = None
-        for suit in ("moon", "rose", "snowflake", "feather"):
+        for suit_group in suit_equivalence_groups(merged_suits):
             matched = [
                 i for i, c in enumerate(cards)
-                if (not c.is_chaos) and (c.suit == suit or c.is_wild_suit)
+                if (not c.is_chaos) and (c.suit in suit_group or c.is_wild_suit)
             ]
             if len(matched) >= needed:
                 # Prefer natural + wilds up to len(cards)
@@ -152,6 +243,7 @@ class ScoringEngine:
         four_card_flush_straight: bool = False,
         all_played_cards_score: bool = False,
         shortcut_straight: bool = False,
+        merged_suits: Sequence[Sequence[str]] = (),
     ) -> tuple[str, frozenset[str], tuple[int, ...]]:
         """Evaluate best hand type, exact contained sub-hand set, and scoring card indices."""
         if not played:
@@ -167,7 +259,7 @@ class ScoringEngine:
         sorted_groups = sorted(rank_groups.items(), key=lambda kv: (len(kv[1]), kv[0]), reverse=True)
         counts = [len(idxs) for _, idxs in sorted_groups]
 
-        flush_idxs = self._find_flush_indices(played, needed=needed_fs)
+        flush_idxs = self._find_flush_indices(played, needed=needed_fs, merged_suits=merged_suits)
         straight_idxs = self._find_straight_indices(played, needed=needed_fs, shortcut=shortcut_straight)
 
         contained: set[str] = {"high_card"}
@@ -192,8 +284,8 @@ class ScoringEngine:
                 contained.add("straight_flush")
             elif needed_fs == 4:
                 best_sf: tuple[int, list[int], list[int]] | None = None
-                for suit in ("moon", "rose", "snowflake", "feather"):
-                    suited = [i for i, c in ranked if c.suit == suit or c.is_wild_suit]
+                for suit_group in suit_equivalence_groups(merged_suits):
+                    suited = [i for i, c in ranked if c.suit in suit_group or c.is_wild_suit]
                     if len(suited) < needed_fs:
                         continue
                     run = self._find_straight_indices([played[i] for i in suited], needed_fs, shortcut_straight)
@@ -253,6 +345,7 @@ class ScoringEngine:
         cond: dict[str, Any] | None,
         *,
         all_cards_are_face: bool = False,
+        merged_suits: Sequence[Sequence[str]] = (),
     ) -> bool:
         if not cond:
             return True
@@ -270,7 +363,15 @@ class ScoringEngine:
         if req_suit:
             if card.is_chaos:
                 return False
-            if card.suit != req_suit and not card.is_wild_suit:
+            if (not card.is_wild_suit) and (not suits_match(card.suit, req_suit, merged_suits)):
+                return False
+        req_suits = cond.get("suits")
+        if req_suits:
+            if card.is_chaos:
+                return False
+            if (not card.is_wild_suit) and (
+                not any(suits_match(card.suit, s, merged_suits) for s in req_suits)
+            ):
                 return False
         return True
 
@@ -340,11 +441,13 @@ class ScoringEngine:
         held_cards = held or []
         mods = self.active_rules(infs)
 
+        merged_suits = mods["merged_suits"]
         hand_type, contained, scoring_indices = self.evaluate_hand(
             played,
             four_card_flush_straight=mods["four_card_flush_straight"],
             all_played_cards_score=mods["all_played_cards_score"],
             shortcut_straight=mods["shortcut_straight"],
+            merged_suits=merged_suits,
         )
         played_count = len(played)
         scoring_count = len(scoring_indices)
@@ -387,7 +490,10 @@ class ScoringEngine:
                         eff.get("trigger") == "on_card_scored"
                         and eff.get("op") == "retrigger"
                         and self._matches_card_condition(
-                            card, eff.get("condition"), all_cards_are_face=mods["all_cards_are_face"]
+                            card,
+                            eff.get("condition"),
+                            all_cards_are_face=mods["all_cards_are_face"],
+                            merged_suits=merged_suits,
                         )
                     ):
                         triggers += int(eff.get("value", 1))
@@ -420,7 +526,10 @@ class ScoringEngine:
                         if op == "retrigger":
                             continue
                         if not self._matches_card_condition(
-                            card, eff.get("condition"), all_cards_are_face=mods["all_cards_are_face"]
+                            card,
+                            eff.get("condition"),
+                            all_cards_are_face=mods["all_cards_are_face"],
+                            merged_suits=merged_suits,
                         ):
                             continue
                         if op == "add_chips":
@@ -440,13 +549,30 @@ class ScoringEngine:
         played_hand_level = levels.get(hand_type, 1)
         owned_count = len(infs)
         remaining_devour_count = len(devoured_indices)
-        suit_counts = Counter(
-            c.suit
-            for c in played
-            if (not c.is_chaos) and (not c.is_wild_suit) and c.suit and c.suit != "unknown"
-        )
         wild_suit_count = sum(1 for c in played if (not c.is_chaos) and c.is_wild_suit)
-        max_same_suit_cards = max(suit_counts.values(), default=0) + wild_suit_count
+        if merged_suits:
+            suit_groups = suit_equivalence_groups(merged_suits)
+            max_same_suit_cards = (
+                max(
+                    (
+                        sum(
+                            1
+                            for c in played
+                            if (not c.is_chaos) and (not c.is_wild_suit) and c.suit in grp
+                        )
+                        for grp in suit_groups
+                    ),
+                    default=0,
+                )
+                + wild_suit_count
+            )
+        else:
+            suit_counts = Counter(
+                c.suit
+                for c in played
+                if (not c.is_chaos) and (not c.is_wild_suit) and c.suit and c.suit != "unknown"
+            )
+            max_same_suit_cards = max(suit_counts.values(), default=0) + wild_suit_count
         scoring_non_chaos_ranks = [played[idx].rank_value for idx in scoring_indices if not played[idx].is_chaos]
         distinct_scoring_ranks_count = len(set(scoring_non_chaos_ranks))
         all_scoring_ranks_distinct = len(scoring_non_chaos_ranks) == distinct_scoring_ranks_count

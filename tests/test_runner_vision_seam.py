@@ -2589,17 +2589,20 @@ class TestRunnerVisionDataSeam(unittest.TestCase):
             logger=lambda _: None,
         )
         self.assertEqual(bot.step_once(), "in_game_play")
-        # Sequence must show: stability capture_rgb -> card clicks -> move:960,620 -> verify1 capture_rgb -> repair click -> move:960,620 -> verify2 capture_rgb -> confirm_play
+        # Sequence must show: stability capture_rgb -> card clicks -> move:960,620 -> verify1 capture_rgb -> repair click -> move:960,620 -> verify2 capture_rgb -> confirm_play -> move:960,620
         move_idxs = [i for i, e in enumerate(events) if e == "move:960,620"]
         cap_idxs = [i for i, e in enumerate(events) if e == "capture_rgb"]
         repair_idxs = [i for i, e in enumerate(events) if e.startswith("click:repair_select_")]
+        confirm_idxs = [i for i, e in enumerate(events) if e == "click:confirm_play"]
         self.assertEqual(len(cap_idxs), 3)
-        self.assertEqual(len(move_idxs), 2)
+        self.assertEqual(len(move_idxs), 3)
         self.assertEqual(len(repair_idxs), 1)
+        self.assertEqual(len(confirm_idxs), 1)
         self.assertLess(move_idxs[0], cap_idxs[1])
         self.assertLess(cap_idxs[1], repair_idxs[0])
         self.assertLess(repair_idxs[0], move_idxs[1])
         self.assertLess(move_idxs[1], cap_idxs[2])
+        self.assertLess(confirm_idxs[0], move_idxs[2])
 
     def test_hover_park_fires_on_discard_and_is_skipped_in_dry_run(self) -> None:
         """Hover-park (960, 620) fires on live discard, and emits ZERO move actions in dry_run mode."""
@@ -2862,11 +2865,11 @@ class TestRunnerVisionDataSeam(unittest.TestCase):
         self.assertEqual(bot.step_once(), "shop_buy")
         self.assertEqual(bot.step_once(), "shop_next_round")
         self.assertEqual(bot.step_once(), "in_game_play")
-        # Play 1: Two Pair A+A+K+K = (40+42) * (2 + 5) = 82 * 7 = 574.0
-        self.assertEqual(telem[-1]["last_decision"]["expected_score"], 574.0)
+        # Play 1: Two Pair A+A+K+K = (40+42) * (2 + 8) = 82 * 10 = 820.0
+        self.assertEqual(telem[-1]["last_decision"]["expected_score"], 820.0)
         self.assertEqual(bot.step_once(), "in_game_play")
-        # Play 2: persisted +5 mult + another +5 trigger = 82 * (2 + 5 + 5) = 984.0!
-        self.assertEqual(telem[-1]["last_decision"]["expected_score"], 984.0)
+        # Play 2: persisted +8 mult + another +8 trigger = 82 * (2 + 8 + 8) = 1476.0!
+        self.assertEqual(telem[-1]["last_decision"]["expected_score"], 1476.0)
 
     def test_live_ecstatic_commits_7th_and_8th_informant_slots_in_shop(self) -> None:
         """Live shop buys 6 regular informants plus 2 Ecstatic (+1 slot) informants, reaching 7 and 8 owned slots."""

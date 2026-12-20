@@ -18,7 +18,7 @@ from scarlet_gambit.engine.models import (
     ShopState,
 )
 from scarlet_gambit.engine.play_planner import PlayPlanner
-from scarlet_gambit.engine.scoring import ScoringEngine
+from scarlet_gambit.engine.scoring import ScoringEngine, default_hand_levels
 from scarlet_gambit.engine.shop_planner import ShopPlanner
 from scarlet_gambit.runner.assistant import FrameObservation, RunnerConfig, ScarletGambitAssistant
 from scarlet_gambit.runner.input_driver import FakeInputSink
@@ -392,10 +392,21 @@ class HybridOcrEngineTests(unittest.TestCase):
         rgb = np.full((1080, 1920, 3), 40, dtype=np.uint8)
 
         _ = eng.recognize_rgb(rgb)
-        self.assertEqual(fake_rapid.recognize_crop.call_count, 4)
-        # Second identical shop frame reuses all 4 cached slots -> 0 extra recognize_crop calls!
+        first_calls = fake_rapid.recognize_crop.call_count
+        # 4 wide shop HUD zones (no white text on flat gray -> det fallback) + 4 shop card slots = 8
+        self.assertEqual(first_calls, 8)
+        # Second identical shop frame reuses all cached zones & slots -> 0 extra recognize_crop calls!
         _ = eng.recognize_rgb(rgb)
-        self.assertEqual(fake_rapid.recognize_crop.call_count, 4)
+        self.assertEqual(fake_rapid.recognize_crop.call_count, first_calls)
+        # Changing a single local title strip inside slot 2 MUST penetrate the strict block-diff cache!
+        rgb_changed = rgb.copy()
+        rgb_changed[522:548, 600:740] = 240
+        _ = eng.recognize_rgb(rgb_changed)
+        self.assertEqual(fake_rapid.recognize_crop.call_count, first_calls + 1)
+        # Explicit invalidate_shop_cache forces fresh scan on all zones & slots
+        eng.invalidate_shop_cache()
+        _ = eng.recognize_rgb(rgb_changed)
+        self.assertEqual(fake_rapid.recognize_crop.call_count, first_calls * 2 + 1)
         fake_winrt.recognize_rgb.assert_not_called()
 
     def test_menu_screen_falls_back_to_winrt_and_merges_rapid_hud(self) -> None:
@@ -453,6 +464,254 @@ class HandGeometryOutfitImmunityTests(unittest.TestCase):
         self.assertTrue(is_newer_version("v1.0.4.2", "v1.0.4.1"))
         self.assertTrue(is_newer_version("v1.0.5", "v1.0.4.9"))
         self.assertFalse(is_newer_version("v1.0.4.0", "1.0.4"))
+
+
+class ClosedLoopAndSuitMergeTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.db = CardDatabase.load()
+        self.rules = load_rules()
+        self.locales = load_all_locales()
+        self.scoring = ScoringEngine(self.db, self.rules)
+
+    def test_alliance_merged_suits_parse_score_plan_and_shop_value(self) -> None:
+        """End-to-end: '同盟' compiles via generic parser, enables mixed rose+moon flush, and earns high shop value."""
+        loc_list = list(self.locales.values())
+        dyn = parse_generic_card(
+            raw_name="同盟",
+            effect_body="月牙和蔷薇视为同一花色，雪花和羽毛视为同一花色。 狡猾：可信度+10 宿命：无法卖出或摧毁",
+            category_hint="informant",
+            price=10,
+            rarity="uncommon",
+            locales=loc_list,
+        )
+        self.assertIsNotNone(dyn)
+        assert dyn is not None
+        self.db.register_dynamic(dyn)
+        alliance = OwnedInformant(card_id=dyn.id, edition="cunning", fated=True, buy_price=10)
+
+        # Mixed Moon + Rose 5-card hand becomes a legal Flush under 同盟!
+        mixed_flush = [
+            PlayingCard("A", "moon"),
+            PlayingCard("K", "rose"),
+            PlayingCard("10", "moon"),
+            PlayingCard("7", "rose"),
+            PlayingCard("3", "moon"),
+        ]
+        br_without = self.scoring.score_play(mixed_flush, informants=[])
+        br_with = self.scoring.score_play(mixed_flush, informants=[alliance])
+        self.assertEqual(br_without.hand_type, "high_card")
+        self.assertEqual(br_with.hand_type, "flush")
+
+        # ShopPlanner naturally values 同盟 on a Flush-focused build without any hardcoded ID
+        opp = OpponentConfig.from_rules(self.rules, "red_rose")
+        planner = ShopPlanner(self.scoring, self.db, self.rules)
+        st = ShopState(
+            round_completed=10,
+            total_rounds=14,
+            opponent=opp,
+            difficulty="VIII",
+            clues=35,
+            reroll_cost=4,
+            rerolls_used=0,
+            offers=[ShopOffer(0, dyn.id, "informant", 10, edition="cunning", fated=True, raw_name="同盟")],
+            informants=[OwnedInformant("inf_bloodline_crown", buy_price=4)],
+            hand_levels={**default_hand_levels(), "flush": 4},
+            next_round_target=12000,
+        )
+        dec = planner.choose_action(st, allow_reorder=False)
+        self.assertEqual(dec.action, "buy")
+        self.assertEqual(dec.slot_index, 0)
+
+    def test_final_play_guaranteed_loss_discards_for_win_probability(self) -> None:
+        """On plays_left==1 with best_play < deficit (0% win), discard whenever any candidate has win_rate > 0."""
+        opp = OpponentConfig.from_rules(self.rules, "red_rose")
+        planner = PlayPlanner(self.scoring, mc_samples=120)
+        # Hand has a guaranteed-loss Straight (A 5 4 3 2 -> ~1750 < 1829) while deck has flush outs!
+        infs = [
+            OwnedInformant("inf_bloodline_crown", edition="cunning"),
+            OwnedInformant("inf_rhythm_crown", fated=True, scaled_chips=45.0),
+        ]
+        hand = [
+            PlayingCard("A", "moon"),
+            PlayingCard("A", "rose"),
+            PlayingCard("K", "rose"),
+            PlayingCard("8", "feather"),
+            PlayingCard("5", "feather"),
+            PlayingCard("4", "snowflake"),
+            PlayingCard("3", "rose"),
+            PlayingCard("2", "moon"),
+        ]
+        deck = [
+            PlayingCard("Q", "rose"),
+            PlayingCard("J", "rose"),
+            PlayingCard("10", "rose"),
+            PlayingCard("9", "rose"),
+            PlayingCard("6", "rose"),
+            PlayingCard("2", "snowflake"),
+            PlayingCard("3", "snowflake"),
+            PlayingCard("6", "snowflake"),
+            PlayingCard("7", "snowflake"),
+            PlayingCard("9", "feather"),
+            PlayingCard("10", "feather"),
+            PlayingCard("J", "feather"),
+        ]
+        st = RoundState(
+            round_num=11,
+            total_rounds=14,
+            opponent=opp,
+            difficulty="VIII",
+            score_target=12000,
+            score_current=10171,
+            plays_left=1,
+            discards_left=1,
+            hand=hand,
+            deck_remaining=deck,
+            informants=infs,
+            hand_levels={**default_hand_levels(), "one_pair": 2, "two_pair": 3, "flush": 4},
+            score_target_verified=True,
+        )
+        dec = planner.choose_action(st)
+        self.assertEqual(dec.action, "discard")
+
+    def test_visual_fated_hourglass_and_popup_closed_loop_resync(self) -> None:
+        """Shop detects purple hourglass Fated icons and rebuilds ghost Informants via tooltip popup."""
+        from scarlet_gambit.vision.shop_vision import detect_fated_informant_slots, parse_informant_popup
+        from scarlet_gambit.runner.state_sync import InformantSyncTracker
+
+        # Synthesize shop frame: slot 0 dark (not fated), slot 1 purple hourglass + bright white core (fated)
+        rgb = np.full((1080, 1920, 3), (20, 18, 22), dtype=np.uint8)
+        # Slot 1 center y=343 -> badge at x=254..284, y=323..363
+        rgb[326:360, 256:282] = (140, 80, 155)  # purple frame
+        rgb[334:352, 264:274] = (240, 238, 242)  # bright white hourglass core
+        flags = detect_fated_informant_slots(rgb, total_owned=2, in_shop=True)
+        self.assertFalse(flags[0])
+        self.assertTrue(flags[1])
+
+        # Parse live tooltip popup for unseen '投机者' + live stack + Fated
+        pop_lines = [
+            _ocr_line("出售", 492, 456, 40, 24),
+            _ocr_line("投机者", 512, 497, 72, 28),
+            _ocr_line("罕见", 530, 524, 38, 20),
+            _ocr_line("每成功触发1次契机印记，", 436, 554, 190, 20),
+            _ocr_line("这名知情者获得x0.2可信度", 435, 582, 210, 20),
+            _ocr_line("当前可信度×1.6", 434, 615, 114, 20),
+            _ocr_line("宿命：无法卖出或摧毁", 434, 648, 172, 20),
+        ]
+        inst = parse_informant_popup(pop_lines, self.db, list(self.locales.values()))
+        self.assertIsNotNone(inst)
+        assert inst is not None
+        self.assertTrue(inst.fated)
+        self.assertAlmostEqual(inst.scaled_mul_mult, 1.6, places=2)
+
+        # InformantSyncTracker flags shop resync on score drift or count mismatch
+        tracker = InformantSyncTracker()
+        rep = tracker.record_score_observation(expected_score=2400.0, actual_delta=1750)
+        self.assertTrue(rep.drifted)
+        want, why = tracker.should_resync_in_shop([inst], hud_owned=1)
+        self.assertTrue(want)
+        self.assertIn("score_drift", why)
+
+        # Assistant in live shop with 5 ghost informants vs screen '知情者4/5' triggers closed-loop popup resync
+        class _PopupCapableSource:
+            def __init__(self, obs_list: list[FrameObservation]):
+                self._obs = list(obs_list)
+                self._idx = 0
+                self.invalidated = 0
+
+            def capture(self, lang: str) -> FrameObservation:
+                item = self._obs[min(self._idx, len(self._obs) - 1)]
+                self._idx += 1
+                return item
+
+            def capture_rgb(self) -> np.ndarray:
+                return rgb
+
+            def invalidate_shop_cache(self) -> None:
+                self.invalidated += 1
+
+            def recognize_informant_popup(self, frame: np.ndarray, slot_cy: int) -> list[dict]:
+                return pop_lines
+
+        shop_ocr = [
+            _ocr_line("桌边服务", 430, 220),
+            _ocr_line("知情者4/5", 260, 220),
+            _ocr_line("28", 355, 55),
+            _ocr_line("下一回合", 1120, 960),
+            _ocr_line("苦修", 1144, 298),
+            _ocr_line("至高", 1389, 302),
+            _ocr_line("回合结束时，若剩余弃牌次数大于等于3次，这名知情者获得x0.3可信度", 1144, 331),
+            _ocr_line("8", 1370, 469),
+            _ocr_line("购买", 1413, 467),
+        ]
+        src = _PopupCapableSource([
+            FrameObservation(frame_rgb=rgb, ocr_lines=shop_ocr),
+            FrameObservation(frame_rgb=rgb, ocr_lines=shop_ocr),
+        ])
+        sink = FakeInputSink()
+        bot = ScarletGambitAssistant(
+            RunnerConfig(opponent_id="red_rose", difficulty="VIII", auto_shop=True, save_unknown_cards=False),
+            src,
+            sink,
+            card_db=self.db,
+            rules=self.rules,
+            locales=self.locales,
+            logger=lambda _: None,
+        )
+        # Inject 5 ghost informants (memory thinks 5/5 full while screen clearly says 4/5!)
+        bot.informants = [OwnedInformant("inf_bloodline_crown") for _ in range(5)]
+        out1 = bot.step_once()
+        self.assertEqual(out1, "shop_resync_informants")
+        self.assertEqual(len(bot.informants), 4)
+        self.assertTrue(all(x.fated for x in bot.informants))
+        # Next tick: with true 4/5 slots restored, bot buys 苦修 directly instead of trying to sell Fated cards!
+        out2 = bot.step_once()
+        self.assertEqual(out2, "shop_buy")
+        self.assertGreaterEqual(src.invalidated, 2)
+
+    def test_bentham_opponent_select_prose_and_wax_seal_zone_regressions(self) -> None:
+        """Live-caught regressions: Bentham passive prose containing '出牌/弃牌' stays opponent_select; shop zone covers Wax Seal Use button."""
+        from scarlet_gambit.runner.state_machine import classify_screen_state, detect_opponent_from_ocr
+        from scarlet_gambit.vision.rapid_ocr import OPPONENT_NAMEPLATE_ZONE, SHOP_HUD_DET_ZONES
+
+        bentham_menu_lines = [
+            _ocr_line("红藤秘弈", 50, 40, 140, 30),
+            _ocr_line("边沁", 275, 365, 110, 45),
+            _ocr_line("回合结束时，根据剩余出牌与弃", 245, 430, 280, 22),
+            _ocr_line("牌次数，获得对应数量的秘密线", 245, 455, 280, 22),
+            _ocr_line("索；不再获得额外线索", 245, 480, 200, 22),
+            _ocr_line("挑战", 1640, 930, 80, 32),
+            _ocr_line("已通关 1/3", 1630, 980, 100, 24),
+        ]
+        st = classify_screen_state(bentham_menu_lines, list(self.locales.values()))
+        self.assertEqual(st, "opponent_select")
+        self.assertEqual(detect_opponent_from_ocr(bentham_menu_lines), "bentham")
+
+        # Verify shop_right_header zone covers expanded Wax Seal '使用' button at y≈494
+        zone_map = dict(SHOP_HUD_DET_ZONES)
+        rx0, ry0, rx1, ry1 = zone_map["shop_right_header"]
+        self.assertLessEqual(rx0, 1570)
+        self.assertGreaterEqual(rx1, 1650)
+        self.assertLessEqual(ry0, 372)
+        self.assertGreaterEqual(ry1, 520)
+
+        # Verify HybridOcrEngine augments opponent_select menu with RapidOCR nameplate zone
+        fake_rapid = mock.MagicMock(spec=RapidOcrEngine)
+        fake_rapid.is_available.return_value = True
+        fake_rapid.recognize_lines_batch.return_value = {}
+        fake_rapid.recognize_crop.return_value = [_ocr_line("边沁", 275, 365, 110, 45)]
+        fake_winrt = mock.MagicMock()
+        fake_winrt.recognize_rgb.return_value = OcrResult(
+            language="zh-Hans-CN",
+            width=1920,
+            height=1080,
+            ocr_ms=80,
+            lines=[_ocr_line("红 藤 秘 弈", 50, 40), _ocr_line("挑 战", 1640, 930)],
+        )
+        eng = HybridOcrEngine(rapid=fake_rapid, winrt=fake_winrt)
+        res = eng.recognize_rgb(np.zeros((1080, 1920, 3), dtype=np.uint8))
+        fake_rapid.recognize_crop.assert_called_once()
+        self.assertEqual(fake_rapid.recognize_crop.call_args.args[1], OPPONENT_NAMEPLATE_ZONE)
+        self.assertEqual(detect_opponent_from_ocr(res.lines), "bentham")
 
 
 if __name__ == "__main__":

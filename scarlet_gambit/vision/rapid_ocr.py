@@ -33,12 +33,27 @@ FAST_HUD_ROIS: tuple[tuple[str, tuple[int, int, int, int]], ...] = (
     ("btn_next_round", (1055, 946, 1345, 996)),
 )
 
+# Wide shop-mode detection zones (BetterGI-style anchor/zone det+rec).
+# When entering the shop, the top-left 1.0x speed button hides and HUD counters shift left/down;
+# running real det+rec on generous zones eliminates cropped digits ('28' -> '3') and missed '知情者 4/5'.
+SHOP_HUD_DET_ZONES: tuple[tuple[str, tuple[int, int, int, int]], ...] = (
+    ("shop_top_bar", (240, 18, 520, 96)),
+    ("shop_left_header", (210, 110, 445, 265)),
+    ("shop_right_header", (1490, 315, 1740, 545)),
+    ("shop_deck_area", (1475, 980, 1685, 1055)),
+)
+
 _RX_IN_GAME_ROUND = re.compile(r"(?:回合|round)\s*\d{1,2}\s*/\s*\d{1,2}", re.IGNORECASE)
 _RX_PLAY_OR_DISC = re.compile(r"(?:出牌|弃牌|play|discard)\s*[（(]\s*\d+\s*[)）]", re.IGNORECASE)
 _RX_SCORE_LABEL = re.compile(r"(?:我方|对方|对手|your\s*score|opponent|target)", re.IGNORECASE)
 _RX_SHOP_TITLE = re.compile(r"(?:桌边服务|tabletop\s*service|services?)", re.IGNORECASE)
 _RX_NEXT_ROUND = re.compile(r"(?:下一回合|next\s*round)", re.IGNORECASE)
 _RX_BANNER_TARGET = re.compile(r"^\d{3,6}$")
+_RX_OPPONENT_MENU = re.compile(r"(?:红藤秘弈|紅藤秘弈|scarlet\s*gambit|红藤漫游|秘密交易)", re.IGNORECASE)
+_RX_CHALLENGE_BTN = re.compile(r"(?:挑战|挑戰|challenge)", re.IGNORECASE)
+
+# Opponent selection left nameplate + passive ability banner (frequently dropped by WinRT OCR over bright art)
+OPPONENT_NAMEPLATE_ZONE: tuple[int, int, int, int] = (120, 290, 620, 520)
 
 
 def _rgb_to_bgr(rgb: np.ndarray) -> np.ndarray:
@@ -47,17 +62,104 @@ def _rgb_to_bgr(rgb: np.ndarray) -> np.ndarray:
     return rgb
 
 
+def _locate_white_text_box(
+    rgb1080: np.ndarray,
+    zone_box: tuple[int, int, int, int],
+    *,
+    pad_x: int = 10,
+    pad_y: int = 6,
+) -> tuple[int, int, int, int] | None:
+    """BetterGI BvOcr-style adaptive white-text bounding box locator inside a generous search zone.
+
+    Finds bright low-saturation HUD text pixels regardless of UI layout shifts (e.g., hidden 1.0x button
+    shifting shop clues left by 35px or '知情者 4/5' down by 80px) in <0.5ms.
+    """
+    h, w = rgb1080.shape[:2]
+    x0, y0 = max(0, zone_box[0]), max(0, zone_box[1])
+    x1, y1 = min(w, zone_box[2]), min(h, zone_box[3])
+    if x1 <= x0 + 8 or y1 <= y0 + 8:
+        return None
+    crop = rgb1080[y0:y1, x0:x1]
+    hsv = cv2.cvtColor(crop, cv2.COLOR_RGB2HSV)
+    # Bright neutral-white HUD text mask (rejects red clue book icon & dark background)
+    mask = (hsv[:, :, 2] >= 165) & (hsv[:, :, 1] <= 70)
+    ys, xs = np.where(mask)
+    if len(xs) < 12:
+        return None
+    bx0 = max(x0, x0 + int(xs.min()) - pad_x)
+    by0 = max(y0, y0 + int(ys.min()) - pad_y)
+    bx1 = min(x1, x0 + int(xs.max()) + pad_x + 1)
+    by1 = min(y1, y0 + int(ys.max()) + pad_y + 1)
+    if (bx1 - bx0) < 12 or (by1 - by0) < 10 or (by1 - by0) > 58:
+        return None
+    return (bx0, by0, bx1, by1)
+
+
 def _crop_signature(rgb1080: np.ndarray, box: tuple[int, int, int, int]) -> np.ndarray:
     x0, y0, x1, y1 = box
     crop = rgb1080[y0:y1, x0:x1]
     gray = cv2.cvtColor(crop, cv2.COLOR_RGB2GRAY) if crop.ndim == 3 else crop
-    return cv2.resize(gray, (48, 24), interpolation=cv2.INTER_AREA).astype(np.float32)
+    return cv2.resize(gray, (128, 48), interpolation=cv2.INTER_AREA).astype(np.float32)
 
 
-def _sig_similar(a: np.ndarray | None, b: np.ndarray | None, max_mad: float = 2.5) -> bool:
+def _sig_similar(
+    a: np.ndarray | None,
+    b: np.ndarray | None,
+    max_mad: float = 1.2,
+    max_block_mad: float = 3.5,
+    max_p98: float = 14.0,
+) -> bool:
+    """Strict local-change-sensitive cache check so swapped cards over dark backgrounds never hit stale cache."""
     if a is None or b is None or a.shape != b.shape:
         return False
-    return float(np.mean(np.abs(a - b))) <= max_mad
+    diff = np.abs(a - b)
+    if float(np.mean(diff)) > max_mad:
+        return False
+    if float(np.percentile(diff, 98)) > max_p98:
+        return False
+    h, w = diff.shape
+    if h >= 8 and w >= 16:
+        # Check 4x2 sub-blocks so a single changed title or effect line invalidates immediately
+        bh, bw = h // 2, w // 4
+        for r in range(2):
+            for c in range(4):
+                blk = diff[r * bh : (r + 1) * bh, c * bw : (c + 1) * bw]
+                if float(np.mean(blk)) > max_block_mad:
+                    return False
+    return True
+
+
+def draw_recognition_overlay(
+    rgb: np.ndarray,
+    lines: Sequence[dict[str, Any]],
+    *,
+    extra_boxes: Sequence[tuple[str, tuple[int, int, int, int], tuple[int, int, int]]] | None = None,
+) -> np.ndarray:
+    """Render BetterGI-style visual recognition debug overlay onto a copy of an RGB frame."""
+    canvas = normalize_to_logical_1080p(rgb).copy()
+    if extra_boxes:
+        for label, (x0, y0, x1, y1), color in extra_boxes:
+            cv2.rectangle(canvas, (int(x0), int(y0)), (int(x1), int(y1)), color, 2)
+            cv2.putText(
+                canvas,
+                str(label),
+                (int(x0) + 2, max(14, int(y0) - 4)),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.45,
+                color,
+                1,
+                cv2.LINE_AA,
+            )
+    for ln in lines or []:
+        words = ln.get("words") or []
+        if not words:
+            continue
+        x0 = min(int(w.get("x", 0)) for w in words)
+        y0 = min(int(w.get("y", 0)) for w in words)
+        x1 = max(int(w.get("x", 0)) + int(w.get("w", 1)) for w in words)
+        y1 = max(int(w.get("y", 0)) + int(w.get("h", 1)) for w in words)
+        cv2.rectangle(canvas, (x0, y0), (x1, y1), (0, 220, 120), 2)
+    return canvas
 
 
 def _make_line(text: str, x0: float, y0: float, x1: float, y1: float, score: float = 1.0) -> dict[str, Any]:
@@ -229,6 +331,12 @@ class HybridOcrEngine:
         self._winrt = winrt
         self._enable_winrt_fallback = bool(enable_winrt_fallback)
         self._slot_cache: dict[int, tuple[np.ndarray, list[dict[str, Any]]]] = {}
+        self._shop_hud_cache: dict[str, tuple[np.ndarray, list[dict[str, Any]]]] = {}
+
+    def invalidate_shop_cache(self) -> None:
+        """Force fresh shop slot and HUD zone OCR on the next frame (call after buy/reroll/sell)."""
+        self._slot_cache.clear()
+        self._shop_hud_cache.clear()
 
     def _get_winrt(self) -> PersistentWinRTOcr | None:
         if not self._enable_winrt_fallback:
@@ -262,6 +370,59 @@ class HybridOcrEngine:
                 slot_lines.extend(fresh)
         return slot_lines
 
+    def _read_shop_hud_zones_cached(self, rgb1080: np.ndarray) -> list[dict[str, Any]]:
+        """Read wide shop HUD zones using BetterGI-style adaptive white-text bbox + batch rec (det fallback)."""
+        hud_lines: list[dict[str, Any]] = []
+        pending_fast: list[tuple[str, tuple[int, int, int, int], np.ndarray]] = []
+        pending_det: list[tuple[str, tuple[int, int, int, int], np.ndarray]] = []
+
+        for zone_key, box in SHOP_HUD_DET_ZONES:
+            self._check_cancelled()
+            sig = _crop_signature(rgb1080, box)
+            cached = self._shop_hud_cache.get(zone_key)
+            if cached is not None and _sig_similar(cached[0], sig):
+                hud_lines.extend(cached[1])
+                continue
+            tight = _locate_white_text_box(rgb1080, box)
+            if tight is not None:
+                pending_fast.append((zone_key, tight, sig))
+            else:
+                pending_det.append((zone_key, box, sig))
+
+        if pending_fast:
+            batch_rois = [(k, b) for k, b, _ in pending_fast]
+            batch_res = self.rapid.recognize_lines_batch(rgb1080, batch_rois, min_score=0.65)
+            for zone_key, tight, sig in pending_fast:
+                ln = batch_res.get(zone_key)
+                if ln is not None and str(ln.get("text") or "").strip():
+                    fresh = [ln]
+                    self._shop_hud_cache[zone_key] = (sig, fresh)
+                    hud_lines.extend(fresh)
+                else:
+                    # Low-confidence or complex crop -> fall back to full det+rec on the wide zone
+                    orig_box = dict(SHOP_HUD_DET_ZONES)[zone_key]
+                    pending_det.append((zone_key, orig_box, sig))
+
+        for zone_key, box, sig in pending_det:
+            self._check_cancelled()
+            fresh = self.rapid.recognize_crop(rgb1080, box)
+            self._shop_hud_cache[zone_key] = (sig, fresh)
+            hud_lines.extend(fresh)
+
+        return hud_lines
+
+    def recognize_informant_popup(self, rgb: np.ndarray, slot_cy: int) -> list[dict[str, Any]]:
+        """Read the tooltip popup opened to the right of a clicked owned Informant slot."""
+        self._check_cancelled()
+        rgb1080 = normalize_to_logical_1080p(rgb)
+        if not self.rapid.is_available():
+            return []
+        # Calibrated on live 1080p captures: popup sits in x=415..676, y=slot_cy+14..slot_cy+250
+        # (strictly left of shop slot text at x>=688 so background shop text never bleeds in).
+        y0 = max(140, int(slot_cy) + 12)
+        y1 = min(1060, int(slot_cy) + 255)
+        return self.rapid.recognize_crop(rgb1080, (415, y0, 676, y1))
+
     def recognize_rgb(self, rgb: np.ndarray, lang: str | None = None) -> OcrResult:
         """Recognize an RGB frame normalized to 1920x1080 with RapidOCR fast paths and WinRT fallback."""
         self._check_cancelled()
@@ -279,12 +440,14 @@ class HybridOcrEngine:
             is_shop = bool(_RX_SHOP_TITLE.search(shop_title_txt) or _RX_NEXT_ROUND.search(next_rnd_txt))
 
             if is_shop:
-                # Keep non-combat header/button lines + high-precision per-slot cached card OCR
+                # Keep shop action buttons from batch pass + shift-immune wide det+rec HUD zones + cached slot OCR.
+                # Deliberately omit fixed combat-aligned clues/informants/seals ROIs which clip shifted shop counters!
                 lines = [
                     ln
                     for key, ln in roi_map.items()
-                    if key in ("clues", "informants", "seals", "deck_ratio", "shop_title", "btn_reroll", "btn_next_round")
+                    if key in ("shop_title", "btn_reroll", "btn_next_round")
                 ]
+                lines.extend(self._read_shop_hud_zones_cached(rgb1080))
                 lines.extend(self._read_shop_slots_cached(rgb1080))
                 return OcrResult(
                     language=eff_lang,
@@ -306,7 +469,7 @@ class HybridOcrEngine:
 
             if has_round and has_controls:
                 # Active combat screen with visible Play/Discard controls (never fires on victory/defeat/banner overlays)
-                self._slot_cache.clear()
+                self.invalidate_shop_cache()
                 lines = [
                     ln
                     for key, ln in roi_map.items()
@@ -322,7 +485,7 @@ class HybridOcrEngine:
 
             # Menu / banner / victory / defeat / modal screen: use WinRT fast full-screen scan,
             # augmented with RapidOCR banner target read if needed; fall back to RapidOCR full if WinRT unavailable.
-            self._slot_cache.clear()
+            self.invalidate_shop_cache()
             winrt = self._get_winrt()
             if winrt is not None:
                 try:
@@ -332,6 +495,11 @@ class HybridOcrEngine:
                     for key in ("round", "score_me", "score_opp", "clues", "informants"):
                         if key in roi_map:
                             lines.append(roi_map[key])
+                    # Opponent selection screen: WinRT frequently drops stylized white character names
+                    # (e.g. '04 边沁') over bright painterly backgrounds; augment with RapidOCR nameplate zone!
+                    w_joined = " ".join(str(ln.get("text") or "").replace(" ", "") for ln in w_res.lines)
+                    if _RX_OPPONENT_MENU.search(w_joined) and _RX_CHALLENGE_BTN.search(w_joined):
+                        lines.extend(self.rapid.recognize_crop(rgb1080, OPPONENT_NAMEPLATE_ZONE))
                     return OcrResult(
                         language=w_res.language,
                         width=w,
@@ -360,7 +528,7 @@ class HybridOcrEngine:
         return winrt.recognize_rgb(rgb1080, lang=eff_lang)
 
     def close(self) -> None:
-        self._slot_cache.clear()
+        self.invalidate_shop_cache()
         if self._winrt is not None:
             self._winrt.close()
 

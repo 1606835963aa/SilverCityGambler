@@ -22,15 +22,16 @@ High-level module map and **symbol-only** navigation index (no volatile line num
 ### `scarlet_gambit/vision/` — Hybrid Screen Recognition
 - `coordinates.py` — `ViewportTransform` + logical `1920x1080` UI coordinates, shop slot boxes, Informant/Wax Seal tray helpers, difficulty tier mapping.
 - `ocr_worker.py` / `ocr_worker.ps1` — `PersistentWinRTOcr` warm PowerShell WinRT OCR worker with `1440x810` fallback and temp cleanup.
-- `rapid_ocr.py` — `RapidOcrEngine` (PP-OCRv4 ONNX batch fixed-ROI reader) and `HybridOcrEngine` (RapidOCR-first in-game/shop with per-slot cache and WinRT menu fallback).
-- `generic_card_parser.py` — `parse_generic_card` bilingual rule compiler turning unseen shop card effect text into live `CardDef` rules for `ScoringEngine` and `ShopPlanner`.
+- `rapid_ocr.py` — `RapidOcrEngine` (PP-OCRv4 ONNX batch fixed-ROI reader), `HybridOcrEngine` (RapidOCR-first in-game/shop with adaptive white-text shop HUD zones, strict block-diff cache, informant popup reader, and WinRT menu fallback), and `draw_recognition_overlay`.
+- `generic_card_parser.py` — `parse_generic_card` bilingual rule compiler turning unseen shop card effect text into live `CardDef` rules (including `merged_suits` / `同盟`) for `ScoringEngine` and `ShopPlanner`.
 - `cards_vision.py` — `HandVisionReader` rank & 4-suit visual detection (`normalize_to_logical_1080p`, dynamic 6–12 hand sizes).
-- `shop_vision.py` — `CardIconBank`, `HudDigitBank`, slot border classification, artwork matching, color pHash, bilingual offer parsing.
+- `shop_vision.py` — `CardIconBank`, `HudDigitBank`, slot border classification, artwork matching, color pHash, bilingual offer parsing, `detect_fated_informant_slots` (purple hourglass visual check), and `parse_informant_popup`.
 - `stage_vision.py` — Visual checkmark/lock scanner for Level Selection (`inspect_level_select_stages`, `pick_next_uncleared_stage`).
 
 ### `scarlet_gambit/runner/` — Automation Orchestrator
 - `input_driver.py` — `InputSink`, `FakeInputSink`, `Win32InputDriver`, `detect_game_window`, `_get_window_exe_name`, `focus_game_window`, `FailsafeTriggered`, `FocusLost`.
 - `state_machine.py` — `classify_screen_state`, `SessionClueLedger`, `compute_shop_snapshot`, HUD/round/clue/reward/locale parsers.
+- `state_sync.py` — Closed-loop screen-truth synchronizer (`InformantSyncTracker`, `apply_visual_fated_badges`, `inspect_owned_informants_in_shop`) eliminating open-loop Informant drift.
 - `replay_recorder.py` — Headless CLI/env-only black-box ring-buffer recorder (`ReplayConfig`, `ReplayRecorder`, `RecordingInputSink`, `resolve_cli_replay_config`).
 - `assistant.py` — Main live/headless runner (see symbol map below).
 

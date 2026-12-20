@@ -108,6 +108,11 @@ from .state_machine import (
     parse_reward_claim_info,
     parse_victory_clue_gain,
 )
+from .state_sync import (
+    InformantSyncTracker,
+    apply_visual_fated_badges,
+    inspect_owned_informants_in_shop,
+)
 
 REPO_ROOT = app_root()
 SHOP_MAX_SETTLE_WAITS = 2
@@ -298,6 +303,7 @@ class ScarletGambitAssistant:
         self._stamina_popup_retries: int = 0
         self._expected_post_claim_ft: int | None = None
         self._pending_score_check: dict[str, Any] | None = None
+        self.sync_tracker = InformantSyncTracker()
         self._anomaly_error_logged: bool = False
         self._replay_error_logged: bool = False
         self._replay_failure_dumped: bool = False
@@ -340,6 +346,7 @@ class ScarletGambitAssistant:
         self.tracker = DeckTracker.for_opponent(self.opponent)
         self.hand_levels = default_hand_levels()
         self.informants = []
+        self.sync_tracker.reset_run()
         self.clue_ledger = SessionClueLedger(
             initial_clues=int(self.rules["economy"]["base_starting_clues"]) + self.opponent.starting_clues_bonus
         )
@@ -1074,9 +1081,19 @@ class ScarletGambitAssistant:
             return None
         return rgb[y0:y1, x0:x1]
 
+    def _invalidate_ocr_shop_cache(self) -> None:
+        fn = getattr(self.frame_source, "invalidate_shop_cache", None)
+        if callable(fn):
+            try:
+                fn()
+            except Exception:
+                pass
+
     def _handle_shop(self, obs: FrameObservation, hud: Any) -> str:
         if not self._in_shop:
             self._in_shop = True
+            self.sync_tracker.on_enter_shop()
+            self._invalidate_ocr_shop_cache()
             self.reroll_cost = int(self.rules["economy"]["reroll_base_cost"])
             self.rerolls_used = 0
             self._last_shop_snapshot = ""
@@ -1148,13 +1165,23 @@ class ScarletGambitAssistant:
                 if not clues_rose:
                     self.clue_ledger.on_gain(sold.sell_value)
             elif (
-                hud.informants_owned is not None
-                and self._last_sell_owned_before is not None
-                and hud.informants_owned >= self._last_sell_owned_before
-                and 0 <= idx_s < len(self.informants)
+                0 <= idx_s < len(self.informants)
+                and (
+                    (
+                        hud.informants_owned is not None
+                        and self._last_sell_owned_before is not None
+                        and hud.informants_owned >= self._last_sell_owned_before
+                    )
+                    or (
+                        clues is not None
+                        and self._last_sell_clues_before is not None
+                        and clues <= self._last_sell_clues_before
+                    )
+                )
             ):
-                # Sell did not reduce count (e.g. Fated / unsellable card!) — mark fated to prevent retry loops
+                # Sell did not reduce count or raise clues (e.g. Fated / unsellable card!) — mark fated immediately
                 self.informants[idx_s].fated = True
+                self.log(f"[shop] 槽位 {idx_s} 出售未生效，标记为宿命卡以避免重复尝试")
             else:
                 self.log(f"[shop] 上次出售槽位 {idx_s} 未读到数量/线索变化，保守保留内存状态以防误删")
             self._last_sell_idx = None
@@ -1418,8 +1445,56 @@ class ScarletGambitAssistant:
                                 self._recorded_shop_buys.add(s_idx)
                                 self.log(f"[shop] [提示] 检测到已购买槽位 {s_idx}：{prev_off.card_id or prev_off.raw_name}")
 
-        # Reconcile if player manually sold an informant in dry-run (trim excess tail so count stays truthful)
-        if self.cfg.dry_run and hud.informants_owned is not None and len(self.informants) > hud.informants_owned:
+        # Closed-loop Informant reconciliation (both live & dry-run):
+        # 1. Sync purple hourglass Fated icons directly from screen pixels (<1ms)
+        total_inf_vis = hud.informants_owned if (hud.informants_owned is not None and hud.informants_owned > 0) else len(self.informants)
+        marked_fated = apply_visual_fated_badges(
+            self.informants,
+            obs.frame_rgb,
+            total_owned=total_inf_vis,
+            in_shop=True,
+        )
+        if marked_fated > 0:
+            self.log(f"[sync] 商店视觉检测到 {marked_fated} 张宿命知情者，已同步宿命标记")
+
+        # 2. If live mode sees count mismatch or combat score drift, inspect owned Informant popups to rebuild ground truth
+        if (
+            not self.cfg.dry_run
+            and self.cfg.auto_shop
+            and self._pending_buy_offer is None
+            and not self._pending_reroll
+            and self._last_sell_idx is None
+        ):
+            want_resync, resync_why = self.sync_tracker.should_resync_in_shop(self.informants, hud.informants_owned)
+            rec_popup = getattr(self.frame_source, "recognize_informant_popup", None)
+            cap_rgb = getattr(self.frame_source, "capture_rgb", None)
+            if want_resync and callable(rec_popup) and callable(cap_rgb):
+                self.sync_tracker.shop_resync_attempted = True
+                self.log(f"[sync] 触发商店知情者闭环校准（原因：{resync_why}）")
+                rebuilt = inspect_owned_informants_in_shop(
+                    hud_owned=int(hud.informants_owned),
+                    existing_informants=self.informants,
+                    input_sink=self.input_sink,
+                    capture_rgb=cap_rgb,
+                    recognize_popup=rec_popup,
+                    card_db=self.card_db,
+                    locales=list(self.locales.values()),
+                    park_cursor=self._park_cursor_neutral,
+                    log=self.log,
+                    initial_frame_rgb=obs.frame_rgb,
+                )
+                if rebuilt is not None:
+                    self.informants = rebuilt
+                    self.sync_tracker.needs_shop_resync = False
+                    self.sync_tracker.resync_reason = ""
+                    self._invalidate_ocr_shop_cache()
+                    return "shop_resync_informants"
+
+        # 3. Always trim excess ghost tail if screen unambiguously shows fewer owned Informants than memory
+        if hud.informants_owned is not None and 0 <= hud.informants_owned < len(self.informants):
+            self.log(
+                f"[sync] 屏幕知情者数量({hud.informants_owned})少于内存记录({len(self.informants)})，自动清理多余幽灵槽位"
+            )
             del self.informants[hud.informants_owned :]
 
         # Record latest unsold slots & HUD baseline for next frame diff
@@ -1598,6 +1673,8 @@ class ScarletGambitAssistant:
                 sell_y = sy + BTN_INFORMANT_SELL_OFFSET[1]
                 self.input_sink.click(sell_x, sell_y, reason=f"sell_informant_{idx}")
                 self.input_sink.sleep(0.35)
+                self._park_cursor_neutral()
+                self._invalidate_ocr_shop_cache()
                 # Always defer pop until next frame confirms HUD count decreased or clues increased (never blind-pop!)
                 self._last_sell_idx = idx
                 self._last_sell_owned_before = (
@@ -1620,6 +1697,8 @@ class ScarletGambitAssistant:
             cx = sx0 + SHOP_BUY_CLICK_REL[0]
             cy = sy0 + SHOP_BUY_CLICK_REL[1]
             self.input_sink.click(cx, cy, reason=f"buy_slot_{dec.slot_index}_{off.card_id}")
+            self._park_cursor_neutral()
+            self._invalidate_ocr_shop_cache()
             self.clue_ledger.on_spend(off.price)
             # Defer committing hand_levels / informants until next frame verifies the buy actually succeeded!
             self._pending_buy_offer = off
@@ -1632,6 +1711,8 @@ class ScarletGambitAssistant:
         if dec.action == "reroll":
             btn = find_button_center(obs.ocr_lines, self._ui_keywords("reroll"), y_min=860) or BTN_SHOP_REROLL
             self.input_sink.click(btn[0], btn[1], reason="shop_reroll")
+            self._park_cursor_neutral()
+            self._invalidate_ocr_shop_cache()
             self.clue_ledger.on_spend(self.reroll_cost)
             # Defer reroll_cost / rerolls_used increment until next frame confirms offers or clues changed!
             self._pending_reroll = True
@@ -1795,6 +1876,15 @@ class ScarletGambitAssistant:
             chk = self._pending_score_check
             self._pending_score_check = None
             actual_delta = cur - int(chk["score_before"])
+            if actual_delta > 0:
+                drift = self.sync_tracker.record_score_observation(
+                    expected_score=chk["expected_score"],
+                    actual_delta=actual_delta,
+                )
+                if drift.drifted:
+                    self.log(
+                        f"[sync] 得分预测偏差较大（预期 {drift.expected_score:.0f} vs 实测 {drift.actual_delta}，误差 {drift.rel_error:.0%}），已预约商店闭环校准"
+                    )
             if self.anomaly_collector is not None and self.anomaly_collector.enabled and actual_delta > 0:
                 try:
                     self.anomaly_collector.record_score_prediction_drift(
@@ -1812,6 +1902,20 @@ class ScarletGambitAssistant:
                     if not self._anomaly_error_logged:
                         self._anomaly_error_logged = True
                         self.log(f"[feedback] anomaly collector hook skipped: {exc}")
+
+        # Reconcile in-combat Informant count & purple hourglass Fated icons directly against live screen
+        if not self.cfg.dry_run:
+            trimmed_or_missing, newly_fated = self.sync_tracker.reconcile_combat_count(
+                self.informants,
+                hud.informants_owned,
+                obs.frame_rgb,
+            )
+            if trimmed_or_missing:
+                self.log(
+                    f"[sync] 战斗界面校准知情者状态（原因：{self.sync_tracker.resync_reason}，当前内存 {len(self.informants)} 张）"
+                )
+            if newly_fated > 0:
+                self.log(f"[sync] 战斗界面视觉同步了 {newly_fated} 张宿命知情者标记")
 
         playing_cards = [
             PlayingCard(rank=c.rank, suit=c.suit, uid=c.slot, insignia=getattr(c, "insignia", None))
@@ -2001,6 +2105,7 @@ class ScarletGambitAssistant:
         if decision.action == "discard":
             btn = find_button_center(obs.ocr_lines, self._ui_keywords("discard"), y_min=600, y_max=760) or BTN_DISCARD
             self.input_sink.click(btn[0], btn[1], reason="confirm_discard")
+            self._park_cursor_neutral()
             if not self.cfg.dry_run:
                 all_face = bool(mods.get("all_cards_are_face"))
                 face_disc = sum(
@@ -2017,6 +2122,7 @@ class ScarletGambitAssistant:
 
         btn = find_button_center(obs.ocr_lines, self._ui_keywords("play"), y_min=600, y_max=760) or BTN_PLAY
         self.input_sink.click(btn[0], btn[1], reason="confirm_play")
+        self._park_cursor_neutral()
         if not self.cfg.dry_run:
             played_cards = [playing_cards[i] for i in decision.indices]
             held_cards = [playing_cards[i] for i in range(len(playing_cards)) if i not in selected_set]
@@ -2043,7 +2149,7 @@ class ScarletGambitAssistant:
             self._last_play_lethal = bool(
                 decision.expected_score is not None and (cur + float(decision.expected_score)) >= target
             )
-            if self.anomaly_collector is not None and self.anomaly_collector.enabled and decision.expected_score is not None:
+            if decision.expected_score is not None:
                 self._pending_score_check = {
                     "score_before": cur,
                     "expected_score": float(decision.expected_score),
@@ -2918,6 +3024,12 @@ class LiveWindowFrameSource:
         rgb1080 = self.capture_rgb()
         res: OcrResult = self.ocr.recognize_rgb(rgb1080, lang=lang)
         return FrameObservation(frame_rgb=rgb1080, ocr_lines=res.lines)
+
+    def invalidate_shop_cache(self) -> None:
+        self.ocr.invalidate_shop_cache()
+
+    def recognize_informant_popup(self, rgb: np.ndarray, slot_cy: int) -> list[dict[str, Any]]:
+        return self.ocr.recognize_informant_popup(rgb, slot_cy)
 
     def close(self) -> None:
         self.ocr.close()

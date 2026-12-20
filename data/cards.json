@@ -731,16 +731,16 @@
       "name": { "en": "Bijection Crown", "zh": "双射之冠" },
       "ocr_aliases": { "zh": [], "en": [] },
       "effect_text": {
-        "en": "Gains +5 Integrity whenever played hand contains a One Pair",
-        "zh": "打出的传闻包含成对类型，这名知情者获得+5可信度"
+        "en": "Gains +8 Integrity whenever played hand contains a One Pair",
+        "zh": "打出的传闻包含成对类型，这名知情者获得+8可信度"
       },
       "upgrade_hand_type": null,
       "effects": [
-        { "trigger": "on_hand_played", "condition": { "contains_hand": "one_pair" }, "op": "scale_stat", "stat": "mult", "value": 5 },
+        { "trigger": "on_hand_played", "condition": { "contains_hand": "one_pair" }, "op": "scale_stat", "stat": "mult", "value": 8 },
         { "trigger": "on_hand_played", "op": "add_scaled_mult" }
       ],
       "confirmed": { "en": false, "zh": true },
-      "notes": "Verified from screenshot 040; triggers on ANY hand containing a pair (Two Pair/Full House/Four of a Kind)."
+      "notes": "Verified from live capture; triggers on ANY hand containing a pair (Two Pair/Full House/Four of a Kind)."
     },
     {
       "id": "inf_synergy_crown",

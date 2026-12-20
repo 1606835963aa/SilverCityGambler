@@ -10,7 +10,7 @@ import cv2
 import numpy as np
 
 from scarlet_gambit.data_loader import CardDatabase, LocalePack, normalize_text
-from scarlet_gambit.engine.models import ShopOffer
+from scarlet_gambit.engine.models import OwnedInformant, ShopOffer
 from .cards_vision import normalize_to_logical_1080p
 from .generic_card_parser import parse_generic_card
 from .coordinates import (
@@ -19,6 +19,7 @@ from .coordinates import (
     SHOP_RARITY_REL,
     SHOP_SLOT_BOXES,
     SHOP_TITLE_REL,
+    get_informant_slot_center,
 )
 
 from scarlet_gambit.paths import resource_path
@@ -601,3 +602,199 @@ def parse_shop_offers(
         )
 
     return offers
+
+
+# Vertical offset between shop left-bar (y=278) and in-game combat left-bar (y=193)
+_COMBAT_INFORMANT_Y_OFFSET = -85
+
+_RX_CUR_MUL_MULT = re.compile(
+    r"(?:当前可信度|current\s*integrity|current\s*mult)[^\d×xX*+]*[×xX*]\s*(\d+(?:\.\d+)?)",
+    re.IGNORECASE,
+)
+_RX_CUR_ADD_MULT = re.compile(
+    r"(?:当前可信度|current\s*integrity|current\s*mult)[^\d+]*[+十]\s*(\d+(?:\.\d+)?)",
+    re.IGNORECASE,
+)
+_RX_CUR_ADD_CHIPS = re.compile(
+    r"(?:当前传[闻闾园]|current\s*rumor|current\s*chips?)[^\d+]*[+十]\s*(\d+(?:\.\d+)?)",
+    re.IGNORECASE,
+)
+
+
+def detect_fated_informant_slots(
+    frame_rgb: np.ndarray | None,
+    total_owned: int,
+    *,
+    in_shop: bool = True,
+) -> dict[int, bool]:
+    """Visually detect the purple hourglass Fated badge beside each owned Informant slot (<1ms).
+
+    Calibrated on live 1080p frames (both shop and combat):
+      - Non-fated slot patch (x=254..284, cy-20..cy+20): white <= 0.02, purple == 0.00
+      - Fated hourglass badge: white ~ 0.09, purple ~ 0.21..0.27, bright ~ 0.17..0.21
+    """
+    if frame_rgb is None or total_owned <= 0:
+        return {}
+    rgb1080 = normalize_to_logical_1080p(frame_rgb)
+    h, w = rgb1080.shape[:2]
+    if h < 600 or w < 400:
+        return {}
+    hsv = cv2.cvtColor(rgb1080, cv2.COLOR_RGB2HSV)
+    y_shift = 0 if in_shop else _COMBAT_INFORMANT_Y_OFFSET
+    out: dict[int, bool] = {}
+    for idx in range(total_owned):
+        center = get_informant_slot_center(idx, total_owned)
+        if center is None:
+            continue
+        cy = center[1] + y_shift
+        y0, y1 = max(0, cy - 20), min(h, cy + 20)
+        x0, x1 = 254, 284
+        if y1 <= y0 or x1 <= x0:
+            continue
+        patch = hsv[y0:y1, x0:x1]
+        white_r = float(((patch[:, :, 1] < 60) & (patch[:, :, 2] > 180)).mean())
+        purple_r = float(
+            (
+                (patch[:, :, 0] >= 125)
+                & (patch[:, :, 0] <= 170)
+                & (patch[:, :, 1] >= 25)
+                & (patch[:, :, 2] >= 55)
+            ).mean()
+        )
+        bright_r = float((patch[:, :, 2] > 140).mean())
+        out[idx] = bool(white_r >= 0.045 and purple_r >= 0.10 and bright_r >= 0.08)
+    return out
+
+
+def parse_informant_popup(
+    ocr_lines: list[dict[str, Any]],
+    card_db: CardDatabase,
+    locales: list[LocalePack],
+) -> OwnedInformant | None:
+    """Parse an owned Informant's live detail popup (name, rules, edition, Fated, and current stacks)."""
+    if not ocr_lines:
+        return None
+    positioned: list[tuple[float, str]] = []
+    for ln in ocr_lines:
+        txt = str(ln.get("text") or "").strip()
+        if not txt:
+            continue
+        words = ln.get("words") or []
+        if words:
+            cy = sum(float(w.get("y", 0)) + float(w.get("h", 0)) * 0.5 for w in words) / len(words)
+        else:
+            cy = 0.0
+        positioned.append((cy, txt))
+    if not positioned:
+        return None
+    positioned.sort(key=lambda t: t[0])
+
+    # Drop sell pill text ("出售" / "Sell" / lone digits) that may sit at the top edge
+    cleaned: list[str] = []
+    for _, txt in positioned:
+        norm = normalize_text(txt)
+        if not norm or norm in ("出售", "sell") or re.fullmatch(r"\d+", norm):
+            continue
+        cleaned.append(txt)
+    if not cleaned:
+        return None
+
+    raw_title = ""
+    body_lines: list[str] = []
+    for txt in cleaned:
+        if _is_rarity_or_noise_line(txt, locales):
+            continue
+        if not raw_title:
+            raw_title = txt
+        else:
+            body_lines.append(txt)
+
+    if not raw_title:
+        return None
+
+    full_body = " ".join(body_lines)
+    full_text = " ".join([raw_title, full_body])
+    card_def = card_db.lookup(raw_title, effect_text=full_body, category_hint="informant")
+    if card_def is None and full_body:
+        det_rarity = "common"
+        for loc in locales:
+            r = loc.detect_rarity(full_text)
+            if r:
+                det_rarity = r
+                break
+        dyn = parse_generic_card(
+            raw_name=raw_title,
+            effect_body=full_body,
+            category_hint="informant",
+            price=None,
+            rarity=det_rarity,
+            locales=locales,
+        )
+        if dyn is not None:
+            card_def = card_db.register_dynamic(dyn)
+    if card_def is None:
+        return None
+
+    # Editions & Fated detection
+    editions: list[str] = []
+    for loc in locales:
+        for ed in loc.detect_editions(full_text):
+            if ed not in editions:
+                editions.append(ed)
+    slot_norm = normalize_text(full_text)
+    body_compact = re.sub(r"\s+", "", full_body)
+    fated = "fated" in editions or any(
+        k in slot_norm
+        for k in ("无法卖出或摧毁", "无法卖出", "cannotbesold", "cannotbedestroyed")
+    )
+    if "ecstatic" not in editions and (
+        "知情者上限+1" in slot_norm or "informantslot" in slot_norm
+    ):
+        editions.append("ecstatic")
+    if "delight" not in editions and (
+        "愉悦" in slot_norm or bool(re.search(r"[:：]\s*[×xX]\s*1\.5\s*可信度", body_compact))
+    ):
+        editions.append("delight")
+    if "cunning" not in editions and (
+        "狡猾" in slot_norm or bool(re.search(r"[:：]\s*[+十]\s*10\s*可信度", body_compact))
+    ):
+        editions.append("cunning")
+    if "fear" not in editions and (
+        "恐惧" in slot_norm or bool(re.search(r"[:：]\s*(?:传[闻闾园][+十]\s*50|[+十]\s*50\s*传[闻闾园])", body_compact))
+    ):
+        editions.append("fear")
+    scoring_edition = next((e for e in ("ecstatic", "delight", "cunning", "fear") if e in editions), None)
+
+    # Current live scaled stacks (e.g. "当前传闻 +45", "当前可信度 +16", "当前可信度 ×1.6")
+    scaled_chips = 0.0
+    scaled_mult = 0.0
+    scaled_mul_mult = 1.0
+    m_mul = _RX_CUR_MUL_MULT.search(full_body)
+    if m_mul:
+        try:
+            scaled_mul_mult = max(1.0, float(m_mul.group(1)))
+        except ValueError:
+            pass
+    else:
+        m_add_m = _RX_CUR_ADD_MULT.search(full_body)
+        if m_add_m:
+            try:
+                scaled_mult = max(0.0, float(m_add_m.group(1)))
+            except ValueError:
+                pass
+    m_add_c = _RX_CUR_ADD_CHIPS.search(full_body)
+    if m_add_c:
+        try:
+            scaled_chips = max(0.0, float(m_add_c.group(1)))
+        except ValueError:
+            pass
+
+    return OwnedInformant(
+        card_id=card_def.id,
+        edition=scoring_edition,
+        fated=fated,
+        scaled_chips=scaled_chips,
+        scaled_mult=scaled_mult,
+        scaled_mul_mult=scaled_mul_mult,
+        buy_price=int(card_def.base_price or 4),
+    )

@@ -16,7 +16,7 @@ from .models import (
     RoundState,
     ScoreBreakdown,
 )
-from .scoring import ScoringEngine
+from .scoring import ScoringEngine, suit_equivalence_groups
 
 
 class PlayPlanner:
@@ -75,6 +75,7 @@ class PlayPlanner:
         four_card_fs: bool,
         want_padding: bool,
         shortcut_straight: bool = False,
+        merged_suits: Sequence[Sequence[str]] = (),
     ) -> list[tuple[int, ...]]:
         """Generate ~10-18 highest-potential 1..5 card subsets for fast Monte Carlo inner loops."""
         n = len(hand)
@@ -128,8 +129,8 @@ class PlayPlanner:
                 add(pad_to_five([highest]))
 
         # 2. Flushes
-        for suit in ("moon", "rose", "snowflake", "feather"):
-            matched = [i for i, c in enumerate(hand) if (not c.is_chaos) and (c.suit == suit or c.is_wild_suit)]
+        for suit_group in suit_equivalence_groups(merged_suits):
+            matched = [i for i, c in enumerate(hand) if (not c.is_chaos) and (c.suit in suit_group or c.is_wild_suit)]
             if len(matched) >= needed_fs:
                 matched.sort(key=lambda i: hand[i].chip_value, reverse=True)
                 add(matched[:5])
@@ -270,6 +271,7 @@ class PlayPlanner:
         want_padding: bool,
         discards_left: int,
         shortcut_straight: bool = False,
+        merged_suits: Sequence[Sequence[str]] = (),
     ) -> tuple[int, float]:
         """Fast best playable score (and secondary bonus) for MC rollouts."""
         subsets = self._fast_candidate_subsets(
@@ -277,6 +279,7 @@ class PlayPlanner:
             four_card_fs=four_card_fs,
             want_padding=want_padding,
             shortcut_straight=shortcut_straight,
+            merged_suits=merged_suits,
         )
         best_score = -1
         best_val = -1.0
@@ -325,15 +328,17 @@ class PlayPlanner:
 
         # Protect held-in-hand Lurk/Bind cards when building discard lists
         protected = {i for i, c in enumerate(hand) if c.insignia in ("lurk", "bind")}
+        mods = self.scoring.active_rules(state.informants)
 
-        # 1. Flush chases for any suit with >= 3 cards (or >= 2 if Flush is upgraded / flush informants owned)
+        # 1. Flush chases for any suit (or merged suit group) with >= 3 cards (or >= 2 if Flush is upgraded / flush informants owned)
         flush_boosted = (
             state.hand_levels.get("flush", 1) >= 2
+            or bool(mods["merged_suits"])
             or bool(owned_ids & {"inf_bloodline_crown", "inf_shared_joy_crown", "inf_crescent_crown", "inf_gale_crown", "inf_frost_crown", "inf_bloodrose_crown", "inf_clemency"})
         )
         min_suit = 2 if flush_boosted else 3
-        for suit in ("moon", "rose", "snowflake", "feather"):
-            matched = {i for i, c in enumerate(hand) if (not c.is_chaos) and (c.suit == suit or c.is_wild_suit)}
+        for suit_group in suit_equivalence_groups(mods["merged_suits"]):
+            matched = {i for i, c in enumerate(hand) if (not c.is_chaos) and (c.suit in suit_group or c.is_wild_suit)}
             if len(matched) >= min_suit and len(matched) < n:
                 add_keep(matched | protected)
 
@@ -350,7 +355,6 @@ class PlayPlanner:
                 add_keep(set(groups[0][1]) | set(groups[1][1]) | protected)
 
         # 3. Straight chase (best 3-4 card window; wider span <= 8 with Leap / shortcut_straight)
-        mods = self.scoring.active_rules(state.informants)
         val_to_idx: dict[int, int] = {}
         for i, c in enumerate(hand):
             if not c.is_chaos and c.rank_value not in val_to_idx:
@@ -523,6 +527,9 @@ class PlayPlanner:
                 best_disc_ev = -1.0
                 best_disc: tuple[int, ...] | None = None
                 best_disc_win_rate = 0.0
+                best_win_disc: tuple[int, ...] | None = None
+                best_win_rate = 0.0
+                best_win_ev = -1.0
 
                 samples = self.mc_samples
                 for disc in candidates:
@@ -562,6 +569,7 @@ class PlayPlanner:
                             want_padding=want_padding,
                             discards_left=next_discards,
                             shortcut_straight=mods["shortcut_straight"],
+                            merged_suits=mods["merged_suits"],
                         )
                         if sc >= deficit:
                             wins += 1
@@ -570,11 +578,35 @@ class PlayPlanner:
                         else:
                             total_ev += val
 
+                    win_rate = wins / samples
                     ev = (total_ev / samples) + betrayer_bonus + chronicle_bonus
                     if ev > best_disc_ev:
                         best_disc_ev = ev
                         best_disc = disc
-                        best_disc_win_rate = wins / samples
+                        best_disc_win_rate = win_rate
+                    if (win_rate, ev) > (best_win_rate, best_win_ev):
+                        best_win_rate = win_rate
+                        best_win_ev = ev
+                        best_win_disc = disc
+
+                # Final-play survival objective: when playing immediately is a guaranteed loss,
+                # maximize win probability instead of average score across losing outcomes.
+                if (
+                    state.plays_left == 1
+                    and best_br.total_score < deficit
+                    and best_win_disc is not None
+                    and best_win_rate > 0.0
+                ):
+                    return PlayDecision(
+                        action="discard",
+                        indices=best_win_disc,
+                        hand_type=best_br.hand_type,
+                        expected_score=best_win_ev,
+                        reason=(
+                            f"final-play survival discard (win prob {best_win_rate:.0%}, "
+                            f"EV {best_win_ev:.0f} vs losing play {baseline_val:.0f} < {deficit})"
+                        ),
+                    )
 
                 if best_disc is not None and best_disc_ev > baseline_val + hurdle:
                     return PlayDecision(

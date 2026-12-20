@@ -131,6 +131,31 @@ def classify_screen_state(
                 return True
         return False
 
+    def has_combat_button(key: str) -> bool:
+        """Match actual Play/Discard action buttons (never prose descriptions like Bentham's passive text!)."""
+        kws = [kw for loc in locales for kw in loc.ui.get(key, [])]
+        if not kws:
+            return False
+        for ln in lines:
+            txt = ln.get("text") or ""
+            norm = normalize_text(txt)
+            if not _any_kw(norm, txt, kws):
+                continue
+            words = ln.get("words") or []
+            if words:
+                cy = sum(float(w.get("y", 0)) + float(w.get("h", 0)) * 0.5 for w in words) / len(words)
+                # Real Play/Discard buttons live strictly in the mid-lower table band (y=600..760)
+                if not (580.0 <= cy <= 780.0):
+                    continue
+            # Also reject long prose sentences (e.g. "回合结束时，根据剩余出牌与弃牌次数...")
+            if len(norm) > 14 and not re.search(r"[（(]\s*\d+\s*[)）]", txt):
+                continue
+            return True
+        return False
+
+    has_play_btn = has_combat_button("play")
+    has_discard_btn = has_combat_button("discard")
+
     # 0.5 Ironclad anti-refill guard: NEVER confirm a Free Time / stamina refill popup,
     # and NEVER auto-confirm any dual-button Cancel+Confirm dialog!
     if has_ui("stamina_refill"):
@@ -138,7 +163,7 @@ def classify_screen_state(
     if (
         has_ui("cancel")
         and has_ui("confirm")
-        and not has_ui("play")
+        and not has_play_btn
         and not has_ui("start_game")
         and not has_ui("shop_headers")
     ):
@@ -189,7 +214,7 @@ def classify_screen_state(
         re.search(r"\b(?:round\s*start|opponent\s*score)\b", raw_text, re.IGNORECASE)
         and parse_round(lines) is not None
         and not has_hand_cards
-        and not has_ui("play")
+        and not has_play_btn
         and not has_ui("victory_clues")
     ):
         return "round_banner"
@@ -207,7 +232,7 @@ def classify_screen_state(
         return "shop"
 
     # 7.5 Tutorial / info modal popup with bottom Confirm ('确定') button (NEVER when Cancel is present!)
-    if has_bottom_confirm and not has_ui("cancel") and not has_shop_action and not has_ui("play") and not has_ui("start_game"):
+    if has_bottom_confirm and not has_ui("cancel") and not has_shop_action and not has_play_btn and not has_ui("start_game"):
         return "modal_confirm"
 
     # 8. Opponent selection screen (also handle dropped stylized '藤' / missing header when
@@ -226,14 +251,14 @@ def classify_screen_state(
         )
         and not has_ui("rechallenge")
         and not has_ui("exit")
-        and not has_ui("play")
+        and not has_play_btn
         and not has_ui("start_game")
     )
-    if (has_ui("opponent_markers") or has_opponent_challenge_context) and not has_ui("play") and not has_ui("rechallenge"):
+    if (has_ui("opponent_markers") or has_opponent_challenge_context) and not has_play_btn and not has_ui("rechallenge"):
         return "opponent_select"
 
     # 9. In-game active hand screen
-    if (has_ui("play") and has_ui("discard")) or has_hand_cards:
+    if (has_play_btn and has_discard_btn) or has_hand_cards:
         return "in_game"
 
     # 10. Round start banner MUST precede victory (round start banner also displays '胜利奖励' preview!)

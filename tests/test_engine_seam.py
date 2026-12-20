@@ -78,9 +78,9 @@ class TestEngineSeam(unittest.TestCase):
         br = self.scoring.score_play(two_pair, informants=[bijection])
         self.assertEqual(br.hand_type, "two_pair")
         self.assertIn("one_pair", br.contained_hands)
-        self.assertEqual(br.scaling_mult_gained, 5.0)
-        # Base Two Pair mult=2 + existing 10 + newly scaled 5 = 17
-        self.assertEqual(br.mult, 17.0)
+        self.assertEqual(br.scaling_mult_gained, 8.0)
+        # Base Two Pair mult=2 + existing 10 + newly scaled 8 = 20
+        self.assertEqual(br.mult, 20.0)
 
         # PlayPlanner picks Two Pair (not downgraded to One Pair!)
         state = RoundState(

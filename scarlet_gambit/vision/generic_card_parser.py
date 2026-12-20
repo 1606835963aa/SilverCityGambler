@@ -17,10 +17,18 @@ from scarlet_gambit.data_loader import CardDef, LocalePack, normalize_text
 # Strip bottom edition / tag lines on Informants before compiling base card rules,
 # since ShopOffer.edition / ShopOffer.fated already models those independently.
 _RX_EDITION_LINE = re.compile(
-    r"(?:宿命|狡猾|恐惧|愉悦|狂喜|Fated|Cunning|Fear|Delight|Ecstatic)\s*[:：]\s*"
-    r"(?:无法卖出或摧毁|无法卖出|可信度\s*\+\s*10|传闻\s*\+\s*50|[x×]\s*1\.5\s*可信度|"
+    r"(?:宿命|狡猾|恐惧|愉悦|狂喜|狂热|Fated|Cunning|Fear|Delight|Ecstatic)\s*[:：]\s*"
+    r"(?:无法卖出或摧毁|无法卖出|可信度\s*\+\s*10|\+\s*10\s*可信度|传闻\s*\+\s*50|\+\s*50\s*传闻|"
+    r"[x×]\s*1\.5\s*可信度|可信度\s*[x×]\s*1\.5|"
     r"知情者(?:数量)?上限\s*\+\s*1|Cannot\s*be\s*sold[^.;\n]*|\+10\s*Mult|\+50\s*Chips|"
     r"[x×]\s*1\.5\s*Mult|\+1\s*Informant\s*Slot)",
+    re.IGNORECASE,
+)
+
+_RX_MERGED_SUIT_CLAUSE = re.compile(
+    r"([^，,；;。\n]*?)(?:视[为作]\s*同[一]?\s*[花族]色|[花族]色\s*视[为作]\s*相同|"
+    r"(?:count|treat(?:ed)?|consider(?:ed)?|share)\s+(?:as\s+)?(?:the\s+)?same\s+suit|"
+    r"are\s+(?:the\s+)?same\s+suit|same\s+suit)",
     re.IGNORECASE,
 )
 
@@ -67,6 +75,47 @@ def _detect_hand_type(text: str, locales: Sequence[LocalePack] = ()) -> str | No
         if any(tok in low for tok in tokens):
             return ht
     return None
+
+
+def _extract_merged_suits(text: str) -> tuple[list[list[str]], str]:
+    """Extract bilingual suit-merge passive groups (e.g. Moon+Rose, Snowflake+Feather) and return remaining text."""
+    groups: list[list[str]] = []
+    seen: set[tuple[str, ...]] = set()
+    spans_to_remove: list[tuple[int, int]] = []
+
+    for m in _RX_MERGED_SUIT_CLAUSE.finditer(text):
+        seg_low = m.group(1).lower()
+        found_pos: list[tuple[int, str]] = []
+        for suit_key, tokens in _SUIT_PATTERNS:
+            earliest: int | None = None
+            for tok in tokens:
+                idx = seg_low.find(tok)
+                if idx != -1 and (earliest is None or idx < earliest):
+                    earliest = idx
+            if earliest is not None:
+                found_pos.append((earliest, suit_key))
+        found_pos.sort(key=lambda item: item[0])
+        suits_in_clause = [sk for _, sk in found_pos]
+        if len(suits_in_clause) >= 2:
+            key = tuple(sorted(suits_in_clause))
+            if key not in seen:
+                seen.add(key)
+                groups.append(suits_in_clause)
+            spans_to_remove.append(m.span())
+
+    if not spans_to_remove:
+        return [], text
+
+    parts: list[str] = []
+    cursor = 0
+    for start, end in spans_to_remove:
+        if start > cursor:
+            parts.append(text[cursor:start])
+        cursor = max(cursor, end)
+    if cursor < len(text):
+        parts.append(text[cursor:])
+    remainder = re.sub(r"[\s，,；;。]+", " ", " ".join(parts)).strip()
+    return groups, remainder
 
 
 def _strip_informant_editions(text: str) -> str:
@@ -227,6 +276,17 @@ def parse_generic_card(
 
     if re.search(r"(?:连环.{0,8}跳过\s*1\s*个点数|straight.{0,12}gap\s*of\s*1)", core_clean, re.IGNORECASE):
         effects.append({"trigger": "passive_rule", "op": "modify_rule", "rule": "shortcut_straight", "value": True})
+
+    merged_groups, core_clean = _extract_merged_suits(core_clean)
+    if merged_groups:
+        effects.append(
+            {
+                "trigger": "passive_rule",
+                "op": "modify_rule",
+                "rule": "merged_suits",
+                "groups": merged_groups,
+            }
+        )
 
     # 4b. Round-start deck mutation (e.g. 混沌召唤: 回合开始时，增加1张混沌印记传闻到牌组中)
     if re.search(r"(?:回合开始时.{0,14}混沌印记|start\s+of\s+round.{0,20}chaos)", core_clean, re.IGNORECASE):

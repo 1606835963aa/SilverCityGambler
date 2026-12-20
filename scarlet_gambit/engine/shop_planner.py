@@ -15,7 +15,7 @@ from .models import (
     ShopOffer,
     ShopState,
 )
-from .scoring import ScoringEngine
+from .scoring import ScoringEngine, suit_equivalence_groups
 
 
 class ShopPlanner:
@@ -98,8 +98,8 @@ class ShopPlanner:
             if want_pad:
                 candidates.append(pad([hi]))
 
-        for suit in ("moon", "rose", "snowflake", "feather"):
-            m = [i for i, c in enumerate(hand) if (not c.is_chaos) and (c.suit == suit or c.is_wild_suit)]
+        for suit_group in suit_equivalence_groups(mods["merged_suits"]):
+            m = [i for i, c in enumerate(hand) if (not c.is_chaos) and (c.suit in suit_group or c.is_wild_suit)]
             if len(m) >= needed_fs:
                 m.sort(key=lambda i: hand[i].chip_value, reverse=True)
                 candidates.append(m[:5])
@@ -175,7 +175,7 @@ class ShopPlanner:
             # +0.3x per round if discards >= 3 (~80% achievable on Diff I-VI, harder on VII-VIII)
             proj.scaled_mul_mult = max(proj.scaled_mul_mult, 1.0 + 0.3 * horizon * 0.75)
         elif inst.card_id == "inf_bijection_crown":
-            proj.scaled_mult = max(proj.scaled_mult, 5.0 * horizon * 1.4)
+            proj.scaled_mult = max(proj.scaled_mult, 8.0 * horizon * 1.4)
         elif inst.card_id == "inf_complete_set":
             rate = 1.6 if has_radiation else 0.9
             proj.scaled_mult = max(proj.scaled_mult, 4.0 * horizon * rate)
