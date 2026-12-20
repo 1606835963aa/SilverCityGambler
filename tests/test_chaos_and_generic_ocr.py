@@ -713,6 +713,32 @@ class ClosedLoopAndSuitMergeTests(unittest.TestCase):
         self.assertEqual(fake_rapid.recognize_crop.call_args.args[1], OPPONENT_NAMEPLATE_ZONE)
         self.assertEqual(detect_opponent_from_ocr(res.lines), "bentham")
 
+        # Also verify official ZH names & ability strings caught live for 03 劳伦, 05 尔阁, 06 库拉蒂
+        self.assertEqual(detect_opponent_from_ocr([_ocr_line("劳伦", 260, 360)]), "lorin")
+        self.assertEqual(detect_opponent_from_ocr([_ocr_line("尔阁", 260, 360)]), "argos")
+        self.assertEqual(detect_opponent_from_ocr([_ocr_line("库拉蒂", 260, 360)]), "gratia")
+        self.assertEqual(
+            detect_opponent_from_ocr([_ocr_line("开局时，牌组中有26张月亮牌和26张羽毛牌", 240, 440)]),
+            "gratia",
+        )
+        # WinRT dropping '红藤秘弈' header leaving only '挑战' must still trigger RapidOCR nameplate scan
+        fake_rapid2 = mock.MagicMock(spec=RapidOcrEngine)
+        fake_rapid2.is_available.return_value = True
+        fake_rapid2.recognize_lines_batch.return_value = {}
+        fake_rapid2.recognize_crop.return_value = [_ocr_line("劳伦", 260, 360)]
+        fake_winrt2 = mock.MagicMock()
+        fake_winrt2.recognize_rgb.return_value = OcrResult(
+            language="zh-Hans-CN",
+            width=1920,
+            height=1080,
+            ocr_ms=80,
+            lines=[_ocr_line("挑 战", 1640, 930)],
+        )
+        eng2 = HybridOcrEngine(rapid=fake_rapid2, winrt=fake_winrt2)
+        res2 = eng2.recognize_rgb(np.zeros((1080, 1920, 3), dtype=np.uint8))
+        fake_rapid2.recognize_crop.assert_called_once()
+        self.assertEqual(detect_opponent_from_ocr(res2.lines), "lorin")
+
 
 if __name__ == "__main__":
     unittest.main()

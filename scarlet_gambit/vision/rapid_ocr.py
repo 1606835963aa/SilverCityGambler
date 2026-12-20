@@ -496,9 +496,13 @@ class HybridOcrEngine:
                         if key in roi_map:
                             lines.append(roi_map[key])
                     # Opponent selection screen: WinRT frequently drops stylized white character names
-                    # (e.g. '04 边沁') over bright painterly backgrounds; augment with RapidOCR nameplate zone!
+                    # (e.g. '04 边沁', '03 劳伦') AND top-left header over dark/bright art; trigger
+                    # RapidOCR nameplate scan whenever Challenge or Scarlet Gambit menu cues appear!
                     w_joined = " ".join(str(ln.get("text") or "").replace(" ", "") for ln in w_res.lines)
-                    if _RX_OPPONENT_MENU.search(w_joined) and _RX_CHALLENGE_BTN.search(w_joined):
+                    is_rechallenge = ("重新挑战" in w_joined) or ("rechallenge" in w_joined.lower())
+                    if (not is_rechallenge) and (
+                        _RX_CHALLENGE_BTN.search(w_joined) or _RX_OPPONENT_MENU.search(w_joined)
+                    ):
                         lines.extend(self.rapid.recognize_crop(rgb1080, OPPONENT_NAMEPLATE_ZONE))
                     return OcrResult(
                         language=w_res.language,

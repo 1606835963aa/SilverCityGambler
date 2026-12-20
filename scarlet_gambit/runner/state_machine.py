@@ -389,10 +389,10 @@ def parse_opponent_clear_progress(ocr_or_lines: Any) -> tuple[int, int] | None:
 _OPPONENT_ZH_NAME_PATTERNS: list[tuple[str, tuple[str, ...]]] = [
     ("red_rose", ("红蔷薇", "红蔷")),
     ("alf", ("阿芙", "阿尔夫")),
-    ("lorin", ("洛林",)),
+    ("lorin", ("劳伦", "洛林")),
     ("bentham", ("边沁",)),
-    ("argos", ("阿戈斯",)),
-    ("gratia", ("格拉蒂娅", "格拉蒂")),
+    ("argos", ("尔阁", "阿戈斯")),
+    ("gratia", ("库拉蒂", "格拉蒂娅", "格拉蒂")),
 ]
 
 _OPPONENT_EN_NAME_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
@@ -408,9 +408,9 @@ _OPPONENT_ABILITY_PATTERNS: list[tuple[str, tuple[str, ...]]] = [
     ("red_rose", ("额外获得10则秘密线", "10则秘密线", "extra10insider", "10insiderinfo")),
     ("alf", ("可收买知情者的数量上限", "知情者的数量上限", "知情者数量上限+1", "每回合出牌次数-1", "informantslots+1")),
     ("lorin", ("无人物传闻", "不含人物传闻", "没有人物传闻", "nofacecard", "withoutfacecard")),
-    ("bentham", ("无法获得利息", "不获得利息", "无利息奖励", "不获得额外线索", "nointerest")),
-    ("argos", ("手牌上限+2", "手牌数量上限+2", "手牌上限变为10", "handsize+2")),
-    ("gratia", ("仅包含月牙", "月牙和羽毛", "月牙与羽毛", "onlymoon", "moonandfeather")),
+    ("bentham", ("无法获得利息", "不获得利息", "无利息奖励", "不获得额外线索", "不再获得额外线索", "剩余出牌与弃牌次数", "nointerest")),
+    ("argos", ("手牌上限+2", "手牌数量上限+2", "手牌上限变为10", "数量上限-1", "handsize+2")),
+    ("gratia", ("仅包含月牙", "月牙和羽毛", "月牙与羽毛", "26张月亮牌", "26张羽毛牌", "onlymoon", "moonandfeather")),
 ]
 
 _LOUNGE_TIER_KEYWORDS: list[tuple[str, tuple[str, ...]]] = [
