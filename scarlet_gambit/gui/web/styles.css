@@ -1750,6 +1750,67 @@ body.mini-mode .mini-pill-bar {
   flex-shrink: 0;
 }
 
+.upd-changelog-wrap {
+  margin-bottom: var(--space-4);
+}
+
+.upd-changelog-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
+}
+
+.upd-changelog-box {
+  max-height: 220px;
+  overflow-y: auto;
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-md);
+  background: var(--surface-subtle, rgba(127, 127, 127, 0.08));
+  border: 1px solid var(--border-subtle);
+  font-size: var(--text-xs);
+  line-height: 1.6;
+  color: var(--text-secondary);
+}
+
+.upd-changelog-release + .upd-changelog-release {
+  margin-top: var(--space-3);
+  padding-top: var(--space-3);
+  border-top: 1px dashed var(--border-subtle);
+}
+
+.upd-changelog-ver {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  color: var(--text-primary);
+  margin-bottom: 4px;
+}
+
+.upd-changelog-heading {
+  font-weight: var(--weight-semibold);
+  color: var(--text-primary);
+  margin: 6px 0 2px;
+}
+
+.upd-changelog-list {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}
+
+.upd-changelog-list li {
+  margin: 2px 0;
+  word-break: break-word;
+}
+
+.upd-changelog-p {
+  margin: 3px 0;
+  word-break: break-word;
+}
+
 /* First-Run Apple-Style GitHub Star Welcome Modal */
 .welcome-sheet {
   max-width: 460px;

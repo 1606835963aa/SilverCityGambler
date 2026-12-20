@@ -121,7 +121,7 @@
         <div class="update-banner" id="update-banner" style="display:none;" role="region" aria-label="App Update">
           <div class="update-banner-main">
             <div class="update-banner-head">
-              <span class="status-chip info tabular" id="update-ver-chip">v1.0.4</span>
+              <span class="status-chip info tabular" id="update-ver-chip">v1.0.5</span>
               <span class="update-banner-title" id="update-banner-title">发现新版本</span>
             </div>
             <div class="update-banner-notes" id="update-banner-notes"></div>
@@ -135,6 +135,7 @@
           <div class="update-banner-actions">
             <button class="btn btn-primary btn-sm" id="btn-update-primary" data-i18n="btn_update_now">立即更新</button>
             <button class="btn btn-secondary btn-sm" id="btn-update-cancel" style="display:none;" data-i18n="btn_cancel">取消</button>
+            <button class="btn btn-secondary btn-sm" id="btn-update-changelog" data-i18n="btn_update_changelog">更新日志</button>
             <button class="btn btn-secondary btn-sm" id="btn-update-manual" data-i18n="btn_update_manual">手动下载</button>
             <button class="btn btn-ghost btn-icon" id="btn-update-banner-close" aria-label="Dismiss Update Banner">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12" /></svg>
@@ -667,15 +668,22 @@
        Update & Mirror Settings Modal
        ==================================================================== -->
   <div class="modal-backdrop" id="update-settings-modal" role="dialog" aria-modal="true" aria-labelledby="upd-modal-title">
-    <div class="modal-sheet" style="max-width:460px;">
+    <div class="modal-sheet" style="max-width:540px;">
       <div class="modal-header">
         <div>
           <h2 class="card-title" id="upd-modal-title" style="font-size:18px;" data-i18n="upd_modal_title">软件更新与镜像设置</h2>
-          <div class="card-caption tabular" id="upd-modal-ver">当前版本 v1.0.0</div>
+          <div class="card-caption tabular" id="upd-modal-ver">当前版本 v1.0.5</div>
         </div>
         <button class="btn btn-ghost btn-icon" id="btn-close-update-modal" aria-label="Close">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12" /></svg>
         </button>
+      </div>
+      <div class="upd-changelog-wrap" id="upd-changelog-wrap">
+        <div class="upd-changelog-head">
+          <span class="field-label" style="margin:0;" data-i18n="upd_changelog_title">更新日志</span>
+          <span class="status-chip info tabular" id="upd-changelog-badge">v1.0.5</span>
+        </div>
+        <div class="upd-changelog-box" id="upd-changelog-box"></div>
       </div>
       <div class="toggle-row" style="padding-top:0;">
         <div class="toggle-text">

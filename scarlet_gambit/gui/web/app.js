@@ -21,9 +21,11 @@ const I18N = {
     btn_star_pill: "Star",
     btn_update_now: "立即更新",
     btn_update_install: "立即安装并重启",
+    btn_update_changelog: "更新日志",
     btn_update_manual: "手动下载",
     btn_save: "保存设置",
     upd_modal_title: "软件更新与镜像设置",
+    upd_changelog_title: "更新日志",
     upd_auto_check_title: "启动时自动检查更新",
     upd_auto_check_desc: "静默查询 GitHub Releases，超时或离线不会影响正常启动",
     upd_mirror_label: "国内下载加速镜像前缀（可选，仅支持 https://）",
@@ -224,9 +226,11 @@ const I18N = {
     btn_star_pill: "Star",
     btn_update_now: "Update Now",
     btn_update_install: "Install & Restart",
+    btn_update_changelog: "Changelog",
     btn_update_manual: "Manual Download",
     btn_save: "Save",
     upd_modal_title: "Update & Mirror Settings",
+    upd_changelog_title: "Release Notes",
     upd_auto_check_title: "Auto-check updates on startup",
     upd_auto_check_desc: "Silently checks GitHub Releases with a 4s timeout; offline runs never block.",
     upd_mirror_label: "Optional HTTPS Mirror Prefix (https:// only)",
@@ -1200,7 +1204,137 @@ function renderAppMeta(appMeta) {
   renderUpdateBanner(appMeta.update || {});
 }
 
+const BUILTIN_CHANGELOG = [
+  {
+    version: "v1.0.5",
+    zh: [
+      "商店 HUD 改用宽区域自适应白字识别，彻底修复进入商店后线索数切字、漏读知情者/火漆印章与「使用」按钮的问题",
+      "新增屏幕真相闭环校准：视觉直检紫色沙漏宿命标记，遇到中途接管或算分偏差时自动点开知情者弹窗重建卡组与实时叠层",
+      "升级商店严格分块缓存并在买卖/刷新后强制失效，杜绝刷新后残留旧卡；出牌/弃牌后自动移开鼠标不再遮挡按钮数字",
+      "新增「同盟」花色合并通用规则、同步「双射之冠」+8 数值，最后 1 手必死局改为最大化过关胜率弃牌",
+      "人物选择页新增 RapidOCR 名片区补强，修复边沁介绍文字误判，补全 03 劳伦 / 05 尔阁 / 06 库拉蒂正式服中文名；全已解锁角色（01~04）实机全通关验证通过",
+      "更新面板新增内置与在线更新日志展示，更新前可直观查看全部改动",
+    ],
+    en: [
+      "Adaptive wide-zone white-text shop HUD OCR fixes shifted clue/informant/seal counters and the expanded Wax Seal Use button",
+      "Closed-loop Informant sync: visual purple-hourglass Fated badge check plus automatic in-shop tooltip rebuild on drift or mid-run takeover",
+      "Strict 4x2 block-diff shop cache with forced invalidation after buy/reroll/sell, plus automatic cursor parking after Play/Discard clicks",
+      "Added generic merged-suit rule ('同盟'), updated Bijection Crown to +8, and switched final-play guaranteed-loss discards to maximize win probability",
+      "Added RapidOCR opponent nameplate augmentation, fixed Bentham prose misclassification, and added live ZH names (劳伦 / 尔阁 / 库拉蒂); live-verified clearing all unlocked opponents (01–04)",
+      "Added formatted Release Notes & built-in changelog viewer inside the Update panel",
+    ],
+  },
+  {
+    version: "v1.0.4",
+    zh: [
+      "修复边沁等对手白色衣物贴近手牌上沿导致卡死不出牌的几何定位问题",
+      "自动更新版本号解析支持可选 4 段热修复格式（如 v1.0.4.1）",
+    ],
+    en: [
+      "Fixed hand top-edge geometry shift caused by bright opponent outfits (e.g. Bentham's white coat)",
+      "Extended updater SemVer parsing to support optional 4-segment hotfix tags (e.g. v1.0.4.1)",
+    ],
+  },
+  {
+    version: "v1.0.3",
+    zh: [
+      "内置本地 RapidOCR (PP-OCRv4 ONNX) 混合识别引擎，大幅提升局内与商店文字准确率",
+      "新增未知商店卡通用双语规则编译器，未收录新卡可直接参与算分与买卡估值",
+      "加固难度不变式与保底防降级护栏，避免跨对手或目标分丢读导致保守乱出牌",
+    ],
+    en: [
+      "Bundled local RapidOCR (PP-OCRv4 ONNX) hybrid reader for high-accuracy combat and shop OCR",
+      "Added generic bilingual rule compiler so unseen shop cards participate directly in scoring and valuation",
+      "Hardened difficulty invariants and PlayPlanner target-verification guardrails",
+    ],
+  },
+];
+
+function renderMarkdownNotesHtml(rawText) {
+  const lines = String(rawText || "")
+    .replace(/\r\n/g, "\n")
+    .split("\n")
+    .map((l) => l.trim())
+    .filter(Boolean);
+  if (!lines.length) return "";
+  const parts = [];
+  let inList = false;
+  const closeList = () => {
+    if (inList) {
+      parts.push("</ul>");
+      inList = false;
+    }
+  };
+  for (const line of lines) {
+    if (/^#{1,4}\s+/.test(line)) {
+      closeList();
+      const heading = line.replace(/^#{1,4}\s+/, "").replace(/\*\*/g, "");
+      parts.push(`<div class="upd-changelog-heading">${escapeHtml(heading)}</div>`);
+    } else if (/^[-*•]\s+/.test(line)) {
+      if (!inList) {
+        parts.push('<ul class="upd-changelog-list">');
+        inList = true;
+      }
+      const item = line.replace(/^[-*•]\s+/, "").replace(/\*\*/g, "");
+      parts.push(`<li>${escapeHtml(item)}</li>`);
+    } else {
+      closeList();
+      parts.push(`<div class="upd-changelog-p">${escapeHtml(line.replace(/\*\*/g, ""))}</div>`);
+    }
+  }
+  closeList();
+  return parts.join("");
+}
+
+function renderUpdateChangelog(upd) {
+  const box = $("#upd-changelog-box");
+  const badge = $("#upd-changelog-badge");
+  if (!box) return;
+  const zh = state.lang === "zh";
+  const curVer = `v${state.snapshot?.app?.version || "1.0.5"}`;
+  const latest = String(upd?.latest_version || "").trim();
+  const remoteNotes = String(upd?.release_notes || "").trim();
+  const hasRemoteUpdate = Boolean(
+    latest &&
+      remoteNotes &&
+      ["available", "downloading", "verifying", "ready_to_install", "installing"].includes(upd?.state || "")
+  );
+
+  if (badge) {
+    badge.textContent = hasRemoteUpdate ? `${latest} ${zh ? "新版本" : "New"}` : curVer;
+    badge.className = `status-chip tabular ${hasRemoteUpdate ? "success" : "info"}`;
+  }
+
+  const blocks = [];
+  if (hasRemoteUpdate) {
+    blocks.push(
+      `<div class="upd-changelog-release">` +
+        `<div class="upd-changelog-ver"><span>${escapeHtml(latest)}</span>` +
+        `<span class="status-chip success" style="font-size:11px;padding:1px 7px;">${zh ? "最新可更新" : "Latest"}</span></div>` +
+        `${renderMarkdownNotesHtml(remoteNotes)}` +
+        `</div>`
+    );
+  }
+  for (const entry of BUILTIN_CHANGELOG) {
+    if (hasRemoteUpdate && entry.version.toLowerCase() === latest.toLowerCase()) continue;
+    const items = zh ? entry.zh : entry.en;
+    const isCurrent = entry.version.toLowerCase() === curVer.toLowerCase();
+    blocks.push(
+      `<div class="upd-changelog-release">` +
+        `<div class="upd-changelog-ver"><span>${escapeHtml(entry.version)}</span>` +
+        (isCurrent
+          ? `<span class="status-chip info" style="font-size:11px;padding:1px 7px;">${zh ? "当前版本" : "Current"}</span>`
+          : "") +
+        `</div>` +
+        `<ul class="upd-changelog-list">${items.map((it) => `<li>${escapeHtml(it)}</li>`).join("")}</ul>` +
+        `</div>`
+    );
+  }
+  box.innerHTML = blocks.join("");
+}
+
 function renderUpdateBanner(upd) {
+  renderUpdateChangelog(upd || {});
   const st = upd.state || "idle";
   const latest = upd.latest_version || "";
   const hasNew = st === "available" || st === "downloading" || st === "verifying" || st === "ready_to_install" || st === "installing";
@@ -1620,15 +1754,18 @@ function bindEvents() {
     }
   };
   $("#btn-check-update")?.addEventListener("click", triggerManualCheck);
-  $("#btn-update-settings")?.addEventListener("click", () => {
+  const openUpdateSettingsModal = () => {
     const settings = state.snapshot?.app?.settings || {};
     const autoCheckEl = $("#upd-auto-check");
     const mirrorEl = $("#upd-mirror-prefix");
     if (autoCheckEl) autoCheckEl.checked = settings.auto_check_updates !== false;
     if (mirrorEl) mirrorEl.value = settings.update_mirror_prefix || "";
+    renderUpdateChangelog(state.snapshot?.app?.update || {});
     $("#update-settings-modal")?.classList.add("open");
     $("#btn-close-update-modal")?.focus();
-  });
+  };
+  $("#btn-update-settings")?.addEventListener("click", openUpdateSettingsModal);
+  $("#btn-update-changelog")?.addEventListener("click", openUpdateSettingsModal);
   $("#btn-close-update-modal")?.addEventListener("click", () => {
     $("#update-settings-modal")?.classList.remove("open");
   });
