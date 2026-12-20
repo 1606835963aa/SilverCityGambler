@@ -68,7 +68,7 @@
 
 No Python installation required — download the standalone Windows desktop app:
 
-1. Download `SilverCityGambler-v1.0.3-win64.zip` from **[GitHub Releases](https://github.com/1606835963aa/SilverCityGambler/releases/latest)**.
+1. Download `SilverCityGambler-v1.0.4-win64.zip` from **[GitHub Releases](https://github.com/1606835963aa/SilverCityGambler/releases/latest)**.
 2. **Extract the entire ZIP** to any folder (both ASCII and CJK paths supported), then double-click **`SilverCityGambler.exe`** to open the native desktop app (no browser tab, no console window).
 3. Launch *Silver Palace* in any **16:9** window or fullscreen, open *Scarlet Gambit*, and press **`F9`** (or click **Start**) to begin.
 
@@ -170,8 +170,8 @@ python -X utf8 -m scarlet_gambit.gui.app
 python -X utf8 -m scarlet_gambit.runner.assistant --locale auto --opponent red_rose --auto-shop --auto-progress
 python -X utf8 -m scarlet_gambit.runner.assistant --dry-run
 
-# 4. Build portable standalone Windows ZIP (outputs to dist/SilverCityGambler-v1.0.3-win64.zip)
-python -X utf8 tools/build_release.py --version v1.0.3
+# 4. Build portable standalone Windows ZIP (outputs to dist/SilverCityGambler-v1.0.4-win64.zip)
+python -X utf8 tools/build_release.py --version v1.0.4
 ```
 
 </details>

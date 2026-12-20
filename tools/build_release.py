@@ -74,9 +74,15 @@ def _inventory(root: Path) -> dict[str, str]:
     return files
 
 
-def build_release(version: str, *, skip_pyinstaller: bool = False) -> tuple[Path, Path]:
-    dist_dir = REPO_ROOT / "dist"
-    build_dir = REPO_ROOT / "build"
+def build_release(
+    version: str,
+    *,
+    skip_pyinstaller: bool = False,
+    dist_dir: Path | None = None,
+    build_dir: Path | None = None,
+) -> tuple[Path, Path]:
+    dist_dir = Path(dist_dir) if dist_dir is not None else (REPO_ROOT / "dist")
+    build_dir = Path(build_dir) if build_dir is not None else (REPO_ROOT / "build")
     app_dir = dist_dir / APP_NAME
 
     if not skip_pyinstaller:
@@ -229,8 +235,9 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Build portable Windows release ZIP for SilverCityGambler.")
     parser.add_argument("--version", default="v1.0.0", help="Release tag version (default: v1.0.0)")
     parser.add_argument("--zip-only", action="store_true", help="Skip PyInstaller and re-zip existing dist/SilverCityGambler")
+    parser.add_argument("--dist-dir", type=Path, default=None, help="Optional alternate output directory (useful if dist/ exe is running)")
     args = parser.parse_args(argv)
-    build_release(args.version, skip_pyinstaller=args.zip_only)
+    build_release(args.version, skip_pyinstaller=args.zip_only, dist_dir=args.dist_dir)
     return 0
 
 

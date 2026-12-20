@@ -417,5 +417,43 @@ class HybridOcrEngineTests(unittest.TestCase):
         self.assertTrue(any("关卡选择" in ln["text"] for ln in res.lines))
 
 
+class HandGeometryOutfitImmunityTests(unittest.TestCase):
+    def test_bright_outfit_above_hand_does_not_shift_clean_top_or_fake_selected(self) -> None:
+        """Regression for Bentham's white coat bleeding into y=785..804 above unselected cards."""
+        from scarlet_gambit.vision.cards_vision import HandVisionReader
+
+        hr = HandVisionReader()
+        # Synthetic 1080p frame: dark green table + clean 8-card hand at y=805..977, x=526..1412
+        rgb = np.full((1080, 1920, 3), (25, 45, 30), dtype=np.uint8)
+        rgb[805:978, 526:1413] = (240, 240, 236)
+        # Simulate Bentham's white coat/sleeve hugging y=783..804 (~180px wide across middle slots)
+        rgb[783:805, 860:1040] = (232, 230, 228)
+
+        geom = hr.detect_hand_geometry(rgb)
+        self.assertIsNotNone(geom)
+        assert geom is not None
+        self.assertEqual(geom["layout"], "clean")
+        self.assertEqual(geom["top"], 805)
+        self.assertEqual(geom["height"], 173)
+
+        # Now raise 1 real card (~100px wide) up to y=735 -> must still detect layout='selected'
+        rgb_sel = rgb.copy()
+        rgb_sel[735:805, 640:745] = (242, 242, 238)
+        geom_sel = hr.detect_hand_geometry(rgb_sel)
+        self.assertIsNotNone(geom_sel)
+        assert geom_sel is not None
+        self.assertEqual(geom_sel["layout"], "selected")
+        self.assertEqual(geom_sel["top"], 735)
+
+    def test_updater_semver_supports_optional_fourth_hotfix_segment(self) -> None:
+        from scarlet_gambit.updater import is_newer_version, parse_semver
+
+        self.assertIsNotNone(parse_semver("v1.0.4.1"))
+        self.assertTrue(is_newer_version("v1.0.4.1", "1.0.4"))
+        self.assertTrue(is_newer_version("v1.0.4.2", "v1.0.4.1"))
+        self.assertTrue(is_newer_version("v1.0.5", "v1.0.4.9"))
+        self.assertFalse(is_newer_version("v1.0.4.0", "1.0.4"))
+
+
 if __name__ == "__main__":
     unittest.main()

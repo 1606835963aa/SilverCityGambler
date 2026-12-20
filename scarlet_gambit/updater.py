@@ -39,7 +39,7 @@ ZIP_ASSET_RE = re.compile(r"^SilverCityGambler-[A-Za-z0-9._-]+-win64\.zip\Z", re
 CHECKSUM_ASSET_NAME = "SHA256SUMS.txt"
 _SHA256_HEX_RE = re.compile(r"^[0-9a-fA-F]{64}\Z")
 _SEMVER_RE = re.compile(
-    r"^\s*[vV]?(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?\s*\Z"
+    r"^\s*[vV]?(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:\.(\d+))?(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?\s*\Z"
 )
 
 # Windows silent detached handoff flags (NEVER combine DETACHED_PROCESS with powershell.exe:
@@ -92,11 +92,12 @@ def is_trusted_release_download_url(url: Any) -> bool:
     return True
 
 
-def parse_semver(version_str: str) -> tuple[int, int, int, int, tuple[tuple[int, Any], ...]] | None:
-    """Parse a semantic version string (e.g. `v1.0.1`, `1.0.0`, `1.2.0-rc.1`) into a comparable tuple.
+def parse_semver(version_str: str) -> tuple[int, int, int, int, int, tuple[tuple[int, Any], ...]] | None:
+    """Parse a semantic version string (e.g. `v1.0.1`, `1.0.4.1`, `1.2.0-rc.1`) into a comparable tuple.
 
-    Returns None if unparseable. Stable releases sort strictly greater than pre-releases
-    of the same (major, minor, patch): `1.0.1` > `1.0.1-rc.1` > `1.0.0`.
+    Returns None if unparseable. Supports an optional 4th numeric hotfix segment (defaulting to 0).
+    Stable releases sort strictly greater than pre-releases of the same numeric version:
+    `1.0.4.1` > `1.0.4` > `1.0.4-rc.1` > `1.0.3`.
     """
     if not isinstance(version_str, str):
         return None
@@ -106,16 +107,17 @@ def parse_semver(version_str: str) -> tuple[int, int, int, int, tuple[tuple[int,
     major = int(m.group(1))
     minor = int(m.group(2) or 0)
     patch = int(m.group(3) or 0)
-    prerelease = m.group(4)
+    hotfix = int(m.group(4) or 0)
+    prerelease = m.group(5)
     if not prerelease:
-        return (major, minor, patch, 1, ())
+        return (major, minor, patch, hotfix, 1, ())
     parts: list[tuple[int, Any]] = []
     for tok in prerelease.split("."):
         if tok.isdigit():
             parts.append((0, int(tok)))
         else:
             parts.append((1, tok.lower()))
-    return (major, minor, patch, 0, tuple(parts))
+    return (major, minor, patch, hotfix, 0, tuple(parts))
 
 
 def is_newer_version(latest: str, current: str) -> bool:

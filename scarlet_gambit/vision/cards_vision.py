@@ -309,18 +309,48 @@ class HandVisionReader:
         right = int(best_seg[1] + SEARCH_X0)
         width = right - left + 1
 
-        # Scan within [left..right] using neutral card paper with a single-card width threshold (>55px)
-        # so even 1 raised card is reliably detected as layout="selected".
+        # 1. Measure the crisp full-row clean card top edge within [left..right].
+        # Unselected cards form a flat horizontal paper band (~90-100% of hand width),
+        # whereas bright character outfits above the cards only touch a narrow partial width.
         paper_sub = paper[SEARCH_Y0 : min(bottom + 1, h), max(0, left) : min(right + 1, w)]
-        raised_rows = np.where(paper_sub.sum(axis=1) > 55)[0]
-        top = int(raised_rows.min() + SEARCH_Y0) if len(raised_rows) else main_top
+        paper_row_sums = paper_sub.sum(axis=1)
+        clean_row_thresh = max(220, int(width * 0.55))
+        clean_rows = np.where(paper_row_sums >= clean_row_thresh)[0]
+        clean_top = int(clean_rows.min() + SEARCH_Y0) if len(clean_rows) else main_top
+
+        # 2. Detect genuinely raised/selected cards strictly above clean_top (a raised card lifts
+        # ~50-75px above the unselected row and has a solid >=75px-wide flat paper face for >=12 rows,
+        # preventing bright outfits or collars hugging y~780-804 from polluting clean_top or faking selection).
+        raised_limit = max(0, clean_top - 22 - SEARCH_Y0)
+        raised_above = paper_row_sums[:raised_limit] > 72
+        has_raised = False
+        raised_top = clean_top
+        if raised_above.any():
+            # Require a contiguous vertical run of >=12 rows (real raised card top, not small clothing/glint)
+            run_len = 0
+            run_start = 0
+            for ry, flag in enumerate(raised_above):
+                if flag:
+                    if run_len == 0:
+                        run_start = ry
+                    run_len += 1
+                    if run_len >= 12:
+                        has_raised = True
+                        raised_top = int(run_start + SEARCH_Y0)
+                        break
+                else:
+                    run_len = 0
+
+        top = raised_top if has_raised else clean_top
         height = bottom - top + 1
 
         # Widened width bounds: supports 4 cards (~440px) up to 12 cards (~1200px)
         layout = None
         if 380 <= width <= 1220:
-            if top <= 775 and 120 <= height <= 300:
-                # Raised cards lift into y~730..750 (even if all cards in a small hand are raised)
+            if has_raised and 120 <= height <= 320:
+                layout = "selected"
+            elif top <= 775 and 120 <= height <= 300:
+                # All cards in a small hand raised together into y~730..750
                 layout = "selected"
             elif 120 <= height <= 215:
                 layout = "clean"

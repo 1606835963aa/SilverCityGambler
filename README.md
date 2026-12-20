@@ -68,7 +68,7 @@
 
 无需安装 Python，直接下载独立桌面软件即可使用：
 
-1. 前往 **[GitHub Releases 最新版本](https://github.com/1606835963aa/SilverCityGambler/releases/latest)** 下载 `SilverCityGambler-v1.0.3-win64.zip`。
+1. 前往 **[GitHub Releases 最新版本](https://github.com/1606835963aa/SilverCityGambler/releases/latest)** 下载 `SilverCityGambler-v1.0.4-win64.zip`。
 2. **完整解压**到任意目录（支持中文路径，请勿在压缩包内直接双击），双击 **`SilverCityGambler.exe`** 启动独立桌面窗口（不弹浏览器、不弹黑框）。
 3. 打开《白银之城》任意 **16:9** 窗口或全屏并进入「红藤秘弈」，点击 **开始运行** 或按 **`F9`** 即可自动推关。
 
@@ -170,8 +170,8 @@ python -X utf8 -m scarlet_gambit.gui.app
 python -X utf8 -m scarlet_gambit.runner.assistant --locale auto --opponent red_rose --auto-shop --auto-progress
 python -X utf8 -m scarlet_gambit.runner.assistant --dry-run
 
-# 4. 自行打包免安装 Windows 独立桌面版（输出至 dist/SilverCityGambler-v1.0.3-win64.zip）
-python -X utf8 tools/build_release.py --version v1.0.3
+# 4. 自行打包免安装 Windows 独立桌面版（输出至 dist/SilverCityGambler-v1.0.4-win64.zip）
+python -X utf8 tools/build_release.py --version v1.0.4
 ```
 
 </details>
