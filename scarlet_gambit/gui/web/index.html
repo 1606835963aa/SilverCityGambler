@@ -121,7 +121,7 @@
         <div class="update-banner" id="update-banner" style="display:none;" role="region" aria-label="App Update">
           <div class="update-banner-main">
             <div class="update-banner-head">
-              <span class="status-chip info tabular" id="update-ver-chip">v1.0.6</span>
+              <span class="status-chip info tabular" id="update-ver-chip">v1.0.7</span>
               <span class="update-banner-title" id="update-banner-title">发现新版本</span>
             </div>
             <div class="update-banner-notes" id="update-banner-notes"></div>
@@ -163,8 +163,14 @@
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9" /><polygon points="10 8 16 12 10 16 10 8" /></svg>
               </div>
               <div>
-                <h2 class="hero-headline" id="hero-headline">准备就绪</h2>
-                <p class="hero-sub" id="hero-sub">点击开始或按 F9 后，切回游戏窗口即自动开始识别与策略决策。</p>
+                <div class="hero-heading">
+                  <h2 class="hero-headline" id="hero-headline">准备就绪</h2>
+                  <button class="btn btn-ghost btn-sm" id="btn-guide" aria-haspopup="dialog" aria-controls="welcome-modal">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5Q17 3 12 6v14"/></svg>
+                    <span data-i18n="welcome_title">新手指南</span>
+                  </button>
+                </div>
+                <p class="hero-sub" id="hero-sub">在「红藤秘弈」对手选择页按 F9 开始。仅支持 16:9 游戏画面。</p>
               </div>
             </div>
             <div class="hero-actions">
@@ -630,39 +636,56 @@
     </div>
   </div>
 
-  <!-- ====================================================================
-       First-Run Apple-Style GitHub Star Welcome Modal (Shown Strictly Once)
-       ==================================================================== -->
+  <!-- First use and the console share one guide. -->
   <div class="modal-backdrop" id="welcome-modal" role="dialog" aria-modal="true" aria-labelledby="welcome-title">
     <div class="modal-sheet welcome-sheet">
-      <div class="welcome-hero">
-        <img class="welcome-logo" src="/logo.png" alt="Silver City Gambler" width="72" height="72" />
-        <h2 class="welcome-title" id="welcome-title" data-i18n="welcome_title">欢迎使用白银城赌神</h2>
-        <p class="welcome-subtitle" data-i18n="welcome_subtitle">完全免费开源 (AGPL-3.0) · 纯视觉识别，绝不读内存</p>
-      </div>
-      <div class="welcome-points">
-        <div class="welcome-point">
-          <span class="welcome-point-dot"></span>
-          <span data-i18n="welcome_p1">纯截屏识别与系统模拟输入，支持 F9 启停、F12 / 左上角甩鼠标秒停</span>
-        </div>
-        <div class="welcome-point">
-          <span class="welcome-point-dot"></span>
-          <span data-i18n="welcome_p2">内置离线蒙特卡洛策略引擎与双语卡库，支持自动推关与只读演练提示</span>
-        </div>
-        <div class="welcome-point">
-          <span class="welcome-point-dot"></span>
-          <span data-i18n="welcome_p3">如果这款开源工具帮到了你，欢迎在 GitHub 点颗免费的 Star 支持更新</span>
-        </div>
-      </div>
-      <div class="welcome-actions">
-        <button class="btn btn-primary btn-lg" id="btn-welcome-star">
-          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" /></svg>
-          <span data-i18n="btn_welcome_star">去 GitHub 点颗 Star ★</span>
+      <div class="guide-heading">
+        <img src="/logo.png" alt="" width="44" height="44" />
+        <h2 class="welcome-title" id="welcome-title" data-i18n="welcome_title">新手指南</h2>
+        <button class="btn btn-ghost btn-icon" id="btn-close-guide" aria-label="关闭">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
         </button>
-        <button class="btn btn-secondary btn-lg" id="btn-welcome-start" data-i18n="btn_welcome_start">开始使用</button>
+      </div>
+      <ol class="guide-steps" tabindex="0">
+        <li>
+          <h3 data-i18n="guide_display">把游戏画面设为 16:9</h3>
+          <div class="guide-status" id="guide-status" role="status"></div>
+          <p data-i18n="guide_settings">在非战斗场景按 Esc，打开「设置 → 图像 → 基础」。16:9 屏幕可用全屏，其他屏幕请把「显示模式」改为「窗口」，选择下方任一能完整显示的分辨率并应用。</p>
+          <div class="guide-sizes tabular"><span>1280×720</span><span>1600×900</span><span>1920×1080</span><span>2560×1440</span><span>3840×2160</span></div>
+          <p data-i18n="guide_example">例如 2560×1600 屏幕可选 2560×1440，无需更改 Windows 桌面分辨率。</p>
+        </li>
+        <li class="guide-table">
+          <div>
+            <h3 data-i18n="guide_where">停在「红藤秘弈」对手选择页</h3>
+            <p data-i18n="guide_table">传送到「红藤秘弈」牌桌，靠近后按 F。看到右侧的对手卡片和右下角的「挑战」就停下，让助手选择对手和难度。</p>
+          </div>
+          <button class="guide-scene" id="guide-preview" aria-haspopup="dialog" aria-controls="guide-image-dialog">
+            <img src="/opponent-select.webp" width="1920" height="1024" alt="" />
+            <span data-i18n="guide_zoom">点击放大实机截图</span>
+          </button>
+        </li>
+        <li>
+          <h3 data-i18n="guide_run">选择模式，切回游戏后按 F9</h3>
+          <p data-i18n="guide_controls">在控制台选好对手与难度。「只读演练」只给建议，「自动实战」会操作鼠标。让游戏保持在前台，无遮挡。再按 F9 停止，按 F12 急停。</p>
+          <p data-i18n="guide_admin">如果能识别却点不动，点击助手顶部的「以管理员重启」。</p>
+        </li>
+      </ol>
+      <div class="welcome-actions">
+        <button class="btn btn-ghost btn-sm" id="btn-welcome-star">
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" /></svg>
+          <span data-i18n="btn_welcome_star">去 GitHub 点颗 Star</span>
+        </button>
+        <button class="btn btn-primary" id="btn-welcome-start" data-i18n="btn_welcome_start">知道了</button>
       </div>
     </div>
   </div>
+
+  <dialog id="guide-image-dialog" aria-labelledby="guide-image-title">
+    <button id="guide-zoom-out" autofocus>
+      <img src="/opponent-select.webp" width="1920" height="1024" alt="" />
+      <span id="guide-image-title" data-i18n="guide_back">对手选择页 · 点击图片或按 Esc 返回</span>
+    </button>
+  </dialog>
 
   <!-- ====================================================================
        Update & Mirror Settings Modal
@@ -672,7 +695,7 @@
       <div class="modal-header">
         <div>
           <h2 class="card-title" id="upd-modal-title" style="font-size:18px;" data-i18n="upd_modal_title">软件更新与镜像设置</h2>
-          <div class="card-caption tabular" id="upd-modal-ver">当前版本 v1.0.6</div>
+          <div class="card-caption tabular" id="upd-modal-ver">当前版本 v1.0.7</div>
         </div>
         <button class="btn btn-ghost btn-icon" id="btn-close-update-modal" aria-label="Close">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12" /></svg>
@@ -681,7 +704,7 @@
       <div class="upd-changelog-wrap" id="upd-changelog-wrap">
         <div class="upd-changelog-head">
           <span class="field-label" style="margin:0;" data-i18n="upd_changelog_title">更新日志</span>
-          <span class="status-chip info tabular" id="upd-changelog-badge">v1.0.6</span>
+          <span class="status-chip info tabular" id="upd-changelog-badge">v1.0.7</span>
         </div>
         <div class="upd-changelog-box" id="upd-changelog-box"></div>
       </div>

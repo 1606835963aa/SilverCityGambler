@@ -11,7 +11,7 @@ import numpy as np
 
 from scarlet_gambit.data_loader import CardDatabase, CardDef, LocalePack, edition_markups, normalize_text
 from scarlet_gambit.engine.models import OwnedInformant, ShopOffer
-from scarlet_gambit.engine.growth import growth_rule
+from scarlet_gambit.engine.growth import GrowthRule, growth_rule
 from .cards_vision import normalize_to_logical_1080p
 from .generic_card_parser import normalize_rule, parse_generic_card, rule_metadata
 from .coordinates import (
@@ -435,11 +435,13 @@ def _resolve_screen_card(
                 meta = rule_metadata(normalized) if known.category == "informant" else None
                 core = (meta[0] if meta else normalized).replace(" ", "").casefold()
                 refs = [normalize_rule(ref).replace(" ", "").casefold() for ref in known.effect_text.values() if ref]
-                # The shop may omit the bracketed starting balance shown in the catalog.
+                # The shop may omit the starting balance shown in the catalog.
+                printed = [re.sub(r"\(初始\+\d+(?:传闻|可信度)\)$|^startsat\+\d+(?:chips|integrity);", "", ref)
+                           for ref in refs]
                 if parsed:
-                    if not any(re.sub(r"\(初始\+\d+(?:传闻|可信度)\)$", "", ref) == core for ref in refs):
+                    if core not in printed:
                         return None
-                elif any(expected and expected in core and expected != core for expected in refs):
+                elif core not in refs and any(expected and expected in core and expected != core for expected in printed):
                     return None
         return known
     readable = re.search(r"[\u4e00-\u9fff]{2}|[a-zA-Z]{3}", normalize_text(title))
@@ -462,6 +464,24 @@ def _resolve_screen_card(
     if compiled is None or (compiled.requires_observation and not owned and not growth_rule(compiled)):
         return None
     return card_db.register_dynamic(compiled)
+
+
+def _read_growth_state(
+    rule: GrowthRule, body: str, *, new_offer: bool = False,
+) -> tuple[float | None, float | None, float | None] | None:
+    """Decode one complete set of counters for either a shop item or an owned tooltip."""
+    normalized = normalize_rule(body)
+    meta = rule_metadata(normalized)
+    if meta is None:
+        return None
+    core, _, counters = meta
+    if re.search(r"当前(?:可信度|传闻(?!类型)|秘密线索)|current (?:integrity|mult|chips|insider info)\b", core, re.I):
+        return None
+    if not counters and new_offer and rule.additive_stat:
+        return (None, None, None)
+    if counters.keys() - {"mul_mult", "chips", "mult"}:
+        return None
+    return rule.read_totals(counters.get("mul_mult"), counters.get("chips"), counters.get("mult"))
 
 
 def parse_shop_offers(
@@ -605,13 +625,11 @@ def parse_shop_offers(
         observed_multiplier = observed_chips = observed_mult = None
         rule = growth_rule(card_def)
         if rule:
-            meta = rule_metadata(normalize_rule(full_body))
-            if meta:
-                observed_multiplier = meta[2].get("mul_mult")
-                observed_chips = meta[2].get("chips")
-                observed_mult = meta[2].get("mult")
-            if not rule.accepts(observed_multiplier, observed_chips, observed_mult):
+            values = _read_growth_state(rule, full_body, new_offer=True)
+            if values is None:
                 card_def = None
+            else:
+                observed_multiplier, observed_chips, observed_mult = values
         price_conflict = price is None and card_def is not None and card_def.id.startswith("dyn_")
         if card_def is not None and card_def.base_price is not None:
             markup = edition_markups().get(scoring_edition or "", 0)
@@ -849,12 +867,12 @@ def parse_informant_popup(
 
     scoring_edition, fated = _informant_badges(card_def, full_body, locales)
     if rule := growth_rule(card_def):
-        meta = rule_metadata(normalize_rule(full_body))
-        if not meta or not rule.accepts(meta[2].get("mul_mult"), meta[2].get("chips"), meta[2].get("mult")):
+        values = _read_growth_state(rule, full_body)
+        if values is None:
             return None
+        multiplier, chips, mult = values
         return OwnedInformant(card_id=card_def.id, edition=scoring_edition, fated=fated,
-                              scaled_mul_mult=meta[2].get("mul_mult", 1.0), scaled_chips=meta[2].get("chips", 0.0),
-                              scaled_mult=meta[2].get("mult", 0.0),
+                              scaled_mul_mult=multiplier or 1.0, scaled_chips=chips or 0.0, scaled_mult=mult or 0.0,
                               buy_price=int(card_def.base_price or 4))
     if card_def.id.startswith("dyn_"):
         full_body = normalize_rule(full_body)
@@ -882,19 +900,6 @@ def parse_informant_popup(
             scaled_chips = max(0.0, float(m_add_c.group(1)))
         except ValueError:
             pass
-
-    # The popup reports the total. A fixed bonus is already applied by the scoring rules.
-    for stat in ("chips", "mult"):
-        if not any(e.get("op") == f"add_scaled_{stat}" for e in card_def.effects):
-            continue
-        base = sum(
-            float(e["value"]) for e in card_def.effects
-            if e.get("trigger") == "on_hand_played" and e.get("op") == f"add_{stat}" and not e.get("condition")
-        )
-        if stat == "chips":
-            scaled_chips = max(0.0, scaled_chips - base)
-        else:
-            scaled_mult = max(0.0, scaled_mult - base)
 
     return OwnedInformant(
         card_id=card_def.id,

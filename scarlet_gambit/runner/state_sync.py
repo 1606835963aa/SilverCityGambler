@@ -41,18 +41,22 @@ class InformantSyncTracker:
         self.resync_reason: str = ""
         self.score_drift_streak: int = 0
         self.shop_resync_attempted: bool = False
-        self.growth_due = True
+        self.growth_due: str | None = "all"
 
     def reset_run(self) -> None:
-        self.growth_due = True
+        self.growth_due = "all"
         self.needs_shop_resync = False
         self.resync_reason = ""
         self.score_drift_streak = 0
         self.shop_resync_attempted = False
 
     def on_enter_shop(self) -> None:
-        self.growth_due = True
+        self.growth_due = "all"
         self.shop_resync_attempted = False
+
+    def on_shop_reroll(self) -> None:
+        if self.growth_due is None:
+            self.growth_due = "shop_rerolls"
 
     def record_score_observation(
         self,
@@ -165,8 +169,16 @@ def _read_owned_slot(
             return seen if attempt == 0 else None
         sample = (seen.card_id, seen.edition, seen.scaled_mul_mult, seen.scaled_chips, seen.scaled_mult)
         if sample == previous:
-            if not same or rule.basis not in ("insignia_triggers", "card_additions") or seen.scaled_mul_mult >= existing.scaled_mul_mult:
-                return seen
+            if rule.additive_stat:
+                value = seen.scaled_chips if rule.additive_stat == "chips" else seen.scaled_mult
+                if same and existing.confirmed_growth is not None:
+                    delta = value - existing.confirmed_growth
+                    if delta < 0 or delta % rule.step:
+                        continue
+                seen.confirmed_growth = value
+            if same and rule.basis in ("insignia_triggers", "card_additions") and seen.scaled_mul_mult < existing.scaled_mul_mult:
+                continue
+            return seen
         previous = sample
     return None
 
@@ -175,11 +187,12 @@ def refresh_growth_totals(
     *, informants: list[OwnedInformant], hud_owned: int | None, in_shop: bool,
     input_sink: Any, frame_source: Any, card_db: CardDatabase, locales: list[LocalePack],
     park_cursor: Callable[[], None], initial_frame_rgb: np.ndarray | None,
+    basis: str = "all",
     log: Callable[[str], None] = lambda _: None,
 ) -> str | None:
     """Check only live counters. Never replay a probability as an event or replace the slot."""
     targets = [(i, inst, rule) for i, inst in enumerate(informants)
-               if (rule := growth_rule(card_db.get(inst.card_id)))]
+               if (rule := growth_rule(card_db.get(inst.card_id))) and basis in ("all", rule.basis)]
     if not targets:
         return None
     capture = getattr(frame_source, "capture_rgb", None)
@@ -198,10 +211,18 @@ def refresh_growth_totals(
         seen = _read_owned_slot(y=y, input_sink=input_sink, capture=capture, read=read, card_db=card_db,
                                 locales=locales, existing=inst, targeted=True)
         if seen:
-            log(f"[growth] 位置 {i + 1} {rule.basis} ×{inst.scaled_mul_mult:g} → ×{seen.scaled_mul_mult:g}")
+            if rule.additive_stat or rule.basis == "deck_shortfall":
+                chips = rule.additive_stat == "chips"
+                start = rule.initial or 0
+                before = start + (inst.scaled_chips if chips else inst.scaled_mult)
+                after = start + (seen.scaled_chips if chips else seen.scaled_mult)
+                log(f"[growth] 位置 {i + 1} {'传闻' if chips else '可信度'} +{before:g} → +{after:g}")
+            else:
+                log(f"[growth] 位置 {i + 1} {rule.basis} ×{inst.scaled_mul_mult:g} → ×{seen.scaled_mul_mult:g}")
             inst.scaled_mul_mult = seen.scaled_mul_mult
             inst.scaled_chips = seen.scaled_chips
             inst.scaled_mult = seen.scaled_mult
+            inst.confirmed_growth = seen.confirmed_growth
             inst.growth_unconfirmed = False
         if inst.growth_unconfirmed:
             log(f"[growth] 位置 {i + 1} 暂无一致读数，保留已确认记录")

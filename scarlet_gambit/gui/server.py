@@ -127,6 +127,8 @@ class LocalGuiServer:
                     ctype = "application/javascript; charset=utf-8"
                 elif target.suffix == ".css":
                     ctype = "text/css; charset=utf-8"
+                elif target.suffix == ".webp":
+                    ctype = "image/webp"
                 elif not ctype:
                     ctype = "application/octet-stream"
                 self._send_bytes(target.read_bytes(), ctype)

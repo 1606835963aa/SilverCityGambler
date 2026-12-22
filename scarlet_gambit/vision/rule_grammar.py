@@ -205,11 +205,14 @@ def _quantified(text: str, locales: Sequence[LocalePack]) -> list[Effect] | None
         if match and match == upgrade:
             return [{"trigger": trigger, "op": "periodic_upgrade_hand", "condition": {"hand_type": match},
                      "hand_type": upgrade, "every": int(m[1] or m[4])}]
-    m = re.fullmatch(r"每打出1张未被计分的传闻,这名知情者获得\+(\d+)可信度|"
-                     r"gains \+(\d+) integrity for each played card that does not score", text, re.I)
+    m = re.fullmatch(r"每打出1张未被计分的传闻,这名知情者获得\s*\+([1-9]\d*)可信度(?:\(初始\+(\d+)可信度\))?|"
+                     r"(?:starts at \+(\d+) integrity;\s*)?gains \+([1-9]\d*) integrity for each played card that does not score",
+                     text, re.I)
     if m:
-        return [{"trigger": trigger, "op": "scale_stat_per_unscored_played", "stat": "mult", "value": int(m[1] or m[2])},
-                {"trigger": trigger, "op": "add_scaled_mult"}]
+        effects = [{"trigger": trigger, "op": "scale_stat_per_unscored_played", "stat": "mult", "value": int(m[1] or m[4])}]
+        if initial := m[2] or m[3]:
+            effects.append({"trigger": trigger, "op": "add_mult", "value": int(initial)})
+        return [*effects, {"trigger": trigger, "op": "add_scaled_mult"}]
     return None
 
 

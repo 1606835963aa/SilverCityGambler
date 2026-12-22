@@ -1,4 +1,4 @@
-"""Evidence for multipliers that depend on a deck snapshot or a sequence of successes."""
+"""Convert visible card totals into the state consumed by scoring and shop decisions."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -16,9 +16,26 @@ class GrowthRule:
     every: int = 1
     insignia: str | None = None
     chips_step: int = 0
+    additive_stat: str | None = None
+    initial: float | None = None
+
+    def read_totals(
+        self, multiplier: float | None, chips: float | None, mult: float | None,
+    ) -> tuple[float | None, float | None, float | None] | None:
+        """The displayed balance includes the fixed bonus already applied by the rule."""
+        if self.additive_stat == "chips" and chips is not None:
+            chips -= self.initial or 0
+        if self.additive_stat == "mult" and mult is not None:
+            mult -= self.initial or 0
+        return (multiplier, chips, mult) if self.accepts(multiplier, chips, mult) else None
 
     def accepts(self, multiplier: float | None, chips: float | None = None, mult: float | None = None) -> bool:
-        """A displayed total must be a whole number of steps above the initial x1."""
+        """Check the unit and the growth increments after removing a declared fixed bonus."""
+        if self.additive_stat:
+            amount, other = (chips, mult) if self.additive_stat == "chips" else (mult, chips)
+            return (multiplier is None and other is None and amount is not None and isfinite(amount)
+                    and amount >= 0 and amount == int(amount) and self.step > 0
+                    and (self.initial is None or amount % self.step == 0))
         if self.basis == "deck_shortfall":
             return (multiplier is None and chips is None and mult is not None and isfinite(mult)
                     and mult >= 0 and self.step > 0 and mult % self.step == 0)
@@ -34,7 +51,7 @@ class GrowthRule:
         return (Decimal(str(multiplier)) - 1) % Decimal(str(self.step)) == 0
 
     def from_count(self, count: int) -> float:
-        base = 0 if self.basis == "deck_shortfall" else 1
+        base = 0 if self.additive_stat or self.basis == "deck_shortfall" else 1
         return round(base + (max(0, count) // self.every) * self.step, 8)
 
     def effects(self) -> list[dict]:
@@ -54,6 +71,15 @@ def growth_rule(card: CardDef | None) -> GrowthRule | None:
     effect = card.effects[-1]
     if effect.get("op") == "add_scaled_mult" and effect.get("basis") == "deck_shortfall":
         return GrowthRule("deck_shortfall", effect["scaling_step_value"], effect["every"])
+    if effect.get("op") in ("add_scaled_mult", "add_scaled_chips"):
+        stat = effect["op"].removeprefix("add_scaled_")
+        changes = [e for e in card.effects if e.get("op") in ("scale_stat", "scale_stat_per_unscored_played")
+                   and e.get("stat") == stat]
+        if len(changes) == 1:
+            fixed = [e["value"] for e in card.effects if e.get("trigger") == "on_hand_played"
+                     and e.get("op") == f"add_{stat}" and not e.get("condition")]
+            return GrowthRule("accumulated", changes[0]["value"], additive_stat=stat,
+                              initial=sum(fixed) if fixed else None)
     if len(card.effects) == 2 and effect.get("op") == "mul_scaled_mult":
         change = card.effects[0]
         if (change.get("trigger") == "on_card_added" and change.get("op") == "scale_stat"
@@ -73,6 +99,9 @@ def candidate_for_offer(
     rule = growth_rule(card)
     if rule is None:
         return None if card.requires_observation else offer.as_informant()
+    if rule.additive_stat and (offer.observed_multiplier, offer.observed_chips, offer.observed_mult) == (None, None, None):
+        # A new simulated or catalog offer can start at the rule's printed base.
+        return offer.as_informant()
     if rule.basis == "deck_insignias" and deck_insignia_count is not None:
         return offer.as_informant(multiplier=rule.from_count(deck_insignia_count))
     if rule.basis == "deck_shortfall" and deck_shortfall is not None:

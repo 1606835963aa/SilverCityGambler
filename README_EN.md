@@ -68,9 +68,11 @@
 
 No Python installation required — download the standalone Windows desktop app:
 
-1. Download `SilverCityGambler-v1.0.6-win64.zip` from **[GitHub Releases](https://github.com/1606835963aa/SilverCityGambler/releases/latest)**.
+1. Download `SilverCityGambler-v1.0.7-win64.zip` from **[GitHub Releases](https://github.com/1606835963aa/SilverCityGambler/releases/latest)**.
 2. **Extract the entire ZIP** to any folder (both ASCII and CJK paths supported), then double-click **`SilverCityGambler.exe`** to open the native desktop app (no browser tab, no console window).
-3. Launch *Silver Palace* in any **16:9** window or fullscreen, open *Scarlet Gambit*, and press **`F9`** (or click **Start**) to begin.
+3. **A 16:9 game picture is required.** Outside combat, press Esc → Settings → Graphics → Basic. Use Full Screen on a 16:9 display. On other displays, choose Windowed and apply a 16:9 resolution that fits. For example, on a 2560×1600 screen, try 2560×1440 or 1920×1080. Leave your Windows resolution unchanged.
+4. Press **F** at the *Scarlet Gambit* table. Stay on the opponent screen with **Challenge** at the bottom right. Choose an opponent, difficulty and **Live Auto** or **Dry-Run** in the console, return to the game and press **F9**.
+5. Open **Quick start** to check the current window size. Click the in-game screenshot next to step 2 to enlarge the opponent selection screen. The assistant checks the picture between black bars. It pauses if it cannot confirm a 16:9 picture and resumes when the game returns to a supported layout.
 
 > [!TIP]
 > - **Administrator Elevation (Windows UIPI)**: If *Silver Palace* runs elevated, click **"Relaunch as Admin"** in the top bar so OS clicks are not blocked. Previewing, browsing the Card Catalog, and running offline simulations work without elevation.
@@ -174,8 +176,8 @@ python -X utf8 -m scarlet_gambit.gui.app
 python -X utf8 -m scarlet_gambit.runner.assistant --locale auto --opponent red_rose --auto-shop --auto-progress
 python -X utf8 -m scarlet_gambit.runner.assistant --dry-run
 
-# 4. Build portable standalone Windows ZIP (outputs to dist/SilverCityGambler-v1.0.6-win64.zip)
-python -X utf8 tools/build_release.py --version v1.0.6
+# 4. Build portable standalone Windows ZIP (outputs to dist/SilverCityGambler-v1.0.7-win64.zip)
+python -X utf8 tools/build_release.py --version v1.0.7
 ```
 
 </details>

@@ -10,6 +10,24 @@ from scarlet_gambit.vision.rapid_ocr import HybridOcrEngine
 
 
 class CardTextModels(unittest.TestCase):
+    def test_popup_stops_at_its_own_border_before_the_shop_underneath(self):
+        reader = Mock()
+        engine = HybridOcrEngine(rapid=reader)
+        for bottom in (162, 190, 274):
+            with self.subTest(bottom=bottom):
+                frame = np.full((1080, 1920, 3), (16, 16, 17), np.uint8)
+                cy = 341
+                frame[cy + 120:cy + 125, 440:541] = (80, 62, 36)
+                frame[cy + bottom:cy + bottom + 2, 416:690] = (45, 37, 28)
+
+                def read(image, box):
+                    visible = [(cy + 42, "孪生之冠"), (cy + bottom - 30, "+50传闻"), (cy + bottom + 22, "双料拉格")]
+                    return [{"text": text} for y, text in visible if box[1] <= y < box[3]]
+
+                reader.recognize_crop.side_effect = read
+                result = engine.recognize_informant_popup(frame, cy)
+                self.assertEqual([line["text"] for line in result], ["孪生之冠", "+50传闻"])
+
     def test_only_card_text_uses_specialized_reader_with_fallback(self):
         hud = Mock()
         hud.is_available.return_value = True
@@ -70,3 +88,23 @@ class CardTextModels(unittest.TestCase):
                 self.assertEqual(observed[0]["text"], expected)
                 self.assertEqual(observed[0]["words"][0]["text"], expected)
                 self.assertEqual(hud.recognize_lines_batch.call_args.args[1][0][1], (418, 378, 532, 398))
+
+    def test_tight_counter_crop_recovers_a_sign_only_on_model_agreement(self):
+        for label in ("当前可信度", "Current Integrity "):
+            for wide, tight, expected in (("v1", "×1", "x1"), ("+1", "×1", "v1"), ("v1", "×7", "v1")):
+                with self.subTest(label=label, wide=wide, tight=tight):
+                    hud, cards = Mock(), Mock()
+                    raw = label + "v1"
+                    cards.recognize_crop.return_value = [
+                        {"text": raw, "words": [{"x": 420, "y": 380, "w": 110, "h": 16, "text": raw}]}
+                    ]
+                    cards.recognize_lines_batch.return_value = {
+                        "counter": {"text": label + wide}, "tight": {"text": label + "X1"},
+                    }
+                    hud.recognize_lines_batch.return_value = {
+                        "counter": {"text": label + wide}, "tight": {"text": label + tight},
+                    }
+                    engine = HybridOcrEngine(rapid=hud, card_reader=cards)
+                    observed = engine.recognize_informant_popup(np.zeros((1080, 1920, 3), dtype=np.uint8), 300)
+                    self.assertEqual(observed[0]["text"].casefold(), (label + expected).casefold())
+                    self.assertEqual(hud.recognize_lines_batch.call_args.args[1][1][1], (421, 381, 529, 395))

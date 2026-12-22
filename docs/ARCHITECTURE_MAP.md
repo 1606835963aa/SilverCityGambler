@@ -14,28 +14,28 @@ High-level module map and **symbol-only** navigation index (no volatile line num
 ### `scarlet_gambit/engine/` — Pure Strategy Engine (Zero UI / Zero Win32)
 - `models.py` — Immutable card, hand, informant, and game-state dataclasses.
 - `deck_tracker.py` — Deck construction and remaining-card tracking across all 6 opponents.
-- `growth.py` — `GrowthRule` validates live counter values independently of the card title. `candidate_for_offer` uses the same instance data for valuation and purchase. Only a complete simulated deck supplies an exact marked-card count.
+- `growth.py` — `GrowthRule.read_totals` converts the displayed balance into accumulated growth, excluding any fixed bonus already applied by the scoring rules. `candidate_for_offer` uses the same instance data for valuation and purchase. Only a complete simulated deck supplies an exact marked-card count.
 - `scoring.py` — Resolves scoring effects in slot order. `apply_discard`, `apply_card_destroyed`, `apply_seal_used` and `apply_round_end` dispatch effects by event and condition. Unknown condition keys fail the match.
 - `play_planner.py` — Goal-aware play enumeration and Monte Carlo EV discard planner.
 - `shop_planner.py` — Archetype-aware valuation, interest control, sell/Fated decisions, Informant reordering, and safe Wax Seal usage.
 - `simulator.py` — `HeadlessSimulator` for offline Monte Carlo win-rate benchmarking.
 
 ### `scarlet_gambit/vision/` — Hybrid Screen Recognition
-- `coordinates.py` — `ViewportTransform` + logical `1920x1080` UI coordinates, shop slot boxes, Informant/Wax Seal tray helpers, difficulty tier mapping.
+- `coordinates.py` — `is_16_9` and `ViewportTransform.verified_crop` validate a native or visibly padded 16:9 picture. Logical `1920x1080` UI coordinates, shop slot boxes, Informant/Wax Seal tray helpers, difficulty tier mapping.
 - `ocr_worker.py` / `ocr_worker.ps1` — `PersistentWinRTOcr` warm PowerShell WinRT OCR worker with `1440x810` fallback and temp cleanup.
-- `rapid_ocr.py` — `RapidOcrEngine` (PP-OCRv4 ONNX batch fixed-ROI reader), `HybridOcrEngine` (RapidOCR-first in-game/shop with adaptive white-text shop HUD zones, strict block-diff cache, informant popup reader, and WinRT menu fallback), and `draw_recognition_overlay`.
+- `rapid_ocr.py` — `RapidOcrEngine` (PP-OCRv4 ONNX batch fixed-ROI reader), `HybridOcrEngine` (RapidOCR-first in-game/shop with adaptive white-text shop HUD zones, strict block-diff cache, popup cropping at the panel's bottom border, and WinRT menu fallback), and `draw_recognition_overlay`.
 - `rule_grammar.py` — Matches complete Chinese and English clauses, separates hand and scoring-card conditions and emits ordered actions for each trigger.
 - `generic_card_parser.py` — `parse_generic_card` checks the full description of an Informant, Lager or Wax Seal against supported rules. Instance badges and current counters stay separate from the rule identity. Rules requiring observed values are eligible for automatic purchase only with the required evidence.
 - `card_text_model.py` — Verifies the optional PP-OCRv5 Chinese recognizer installed by `tools/prepare_card_ocr.py`. Card areas and popups use the v4 detector with the verified recognizer. The built-in v4 reader handles HUD values and serves as the fallback.
 - `cards_vision.py` — `HandVisionReader` fits a slot grid to the card row and checks rank alignment against the HUD count. Silver Chaos faces, unreadable occupied slots and gaps have distinct outcomes.
-- `shop_vision.py` — `CardIconBank`, `HudDigitBank`, slot border classification, artwork matching, color pHash, bilingual offer parsing, `detect_fated_informant_slots` (purple hourglass visual check), `locate_informant_after_drag`, and `parse_informant_popup`.
+- `shop_vision.py` — `CardIconBank`, `HudDigitBank`, slot border classification, artwork matching, color pHash, `detect_fated_informant_slots` (purple hourglass visual check), and `locate_informant_after_drag`. Bilingual offers and `parse_informant_popup` share the same counter reader, `_read_growth_state`.
 - `stage_vision.py` — Visual checkmark/lock scanner for Level Selection (`inspect_level_select_stages`, `pick_next_uncleared_stage`).
 
 ### `scarlet_gambit/runner/` — Automation Orchestrator
-- `input_driver.py` — `game_viewport` supplies the same centered 16:9 region for screen capture and input. Other entry points include `InputSink`, `FakeInputSink`, `Win32InputDriver`, `detect_game_window`, `_get_window_exe_name`, `focus_game_window`, `FailsafeTriggered`, `FocusLost`.
+- `input_driver.py` — `game_viewport` measures the client. `capture_game_area` checks its pixels before cropping. `UnsupportedViewport` pauses the runner. Input rechecks the window geometry before mouse down. Other entry points include `InputSink`, `FakeInputSink`, `Win32InputDriver`, `detect_game_window`, `_get_window_exe_name`, `focus_game_window`, `FailsafeTriggered`, `FocusLost`.
 - `hand_control.py` — `PendingHandAction` keeps the original deal, chosen cards and counters until the HUD or round transition acknowledges play or discard. `hand_signature` identifies unchanged deals.
 - `state_machine.py` — `classify_screen_state`, `SessionClueLedger`, `compute_shop_snapshot`, HUD/round/clue/reward/locale parsers.
-- `state_sync.py` — `InformantSyncTracker`, `apply_visual_fated_badges`, `inspect_owned_informants_in_shop` and `refresh_growth_totals`. Full inspection requires a complete ordered inventory. A targeted refresh checks two consecutive readings of the same card before updating live counters.
+- `state_sync.py` — `InformantSyncTracker`, `apply_visual_fated_badges`, `inspect_owned_informants_in_shop` and `refresh_growth_totals`. Full inspection requires a complete ordered inventory. Two matching readings can correct a projected total. Additive growth must advance in whole steps from its last confirmed value. A shop reroll only requests checks for counters affected by rerolls.
 - `replay_recorder.py` — Headless CLI/env-only black-box ring-buffer recorder (`ReplayConfig`, `ReplayRecorder`, `RecordingInputSink`, `resolve_cli_replay_config`).
 - `assistant.py` — Main live/headless runner (see symbol map below).
 
@@ -81,7 +81,7 @@ High-level module map and **symbol-only** navigation index (no volatile line num
 - **Shell, Theme & i18n**: `applyTheme`, `applyLang`, `updateTopbarTitle`, `switchView`, `setMiniMode`.
 - **Console & Live State**: `populateMetaSelects`, `syncDifficultyOptions`, `updateConfigFieldHints`, `renderSnapshot`, `renderLogs`.
 - **Catalog, Pending & Simulator Views**: `loadCards`, `renderCatalog`, `openCardModal`, `loadPending`, `renderPendingView`, `renderSimulation`.
-- **Updater & Feedback Views**: `renderAppMeta`, `renderUpdateBanner`, `loadFeedback`, `renderFeedbackView`.
+- **Guide, Updater & Feedback Views**: `openGuide`, `renderAppMeta`, `renderUpdateBanner`, `loadFeedback`, `renderFeedbackView`.
 - **Bootstrap & Wiring**: `bindEvents`, `connectEventStream`, `bootstrap`.
 
 ### `tests/` Ownership Map

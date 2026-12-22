@@ -80,6 +80,8 @@ class OwnedInformant:
     counter: int = 0
     buy_price: int = 4
     growth_unconfirmed: bool = False
+    # Last additive growth seen in two matching tooltips. A local prediction can be higher.
+    confirmed_growth: float | None = field(default=None, compare=False, repr=False)
 
     def clone(self) -> "OwnedInformant":
         return OwnedInformant(
@@ -92,6 +94,7 @@ class OwnedInformant:
             counter=self.counter,
             buy_price=self.buy_price,
             growth_unconfirmed=self.growth_unconfirmed,
+            confirmed_growth=self.confirmed_growth,
         )
 
     @property
@@ -203,6 +206,7 @@ class ShopOffer:
     sold_out_confirmed: bool = False
     price_conflict: bool = False
     observed_multiplier: float | None = None
+    # Additive values exclude the fixed bonus applied by the scoring rules.
     observed_chips: float | None = None
     observed_mult: float | None = None
 

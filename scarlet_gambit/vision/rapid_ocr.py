@@ -402,16 +402,30 @@ class HybridOcrEngine:
             match = _COUNTER_LINE.fullmatch(_counter_text(line))
             if not match or _SIGNED_NUMBER.fullmatch(match[2]):
                 continue
-            region = ("counter", (x - 2, y - 2, x + int(w["w"]) + 2, y + int(w["h"]) + 2))
-            a, b = (_counter_text(model.recognize_lines_batch(rgb, [region]).get("counter", {}))
-                    for model in (reader, self.rapid))
-            candidate = _COUNTER_LINE.fullmatch(a)
-            if not candidate or a != b or candidate[1] != match[1] or not _SIGNED_NUMBER.fullmatch(candidate[2]):
+            # The text detector may include the line above or clip the ends of a symbol.
+            right, bottom = x + int(w["w"]), y + int(w["h"])
+            regions = [("counter", (x - 2, y - 2, right + 2, bottom + 2))]
+            if right - x > 2 and bottom - y > 2:
+                regions.append(("tight", (x + 1, y + 1, right - 1, bottom - 1)))
+            primary, secondary = (model.recognize_lines_batch(rgb, regions) for model in (reader, self.rapid))
+            candidates = set()
+            for key, _ in regions:
+                value = _counter_text(primary.get(key, {}))
+                candidate = _COUNTER_LINE.fullmatch(value)
+                if (candidate and candidate[1] == match[1] and _SIGNED_NUMBER.fullmatch(candidate[2])
+                        and value == _counter_text(secondary.get(key, {}))):
+                    candidates.add(candidate[2])
+            if len(candidates) != 1:
                 continue
+            amount = candidates.pop()
             digits = re.sub(r"[^\d.]", "", match[2])
-            if digits and candidate[2][1:] != digits:
+            if digits and amount[1:] != digits:
                 continue
-            lines[i] = {**line, "text": a, "words": [{**w, "text": a}]}
+            label = match[1]
+            if label.startswith("current"):
+                label = "current " + label.removeprefix("current") + " "
+            text = label + amount
+            lines[i] = {**line, "text": text, "words": [{**w, "text": text}]}
         return lines
 
     def _read_shop_slots_cached(self, rgb1080: np.ndarray) -> list[dict[str, Any]]:
@@ -484,10 +498,18 @@ class HybridOcrEngine:
         rgb1080 = normalize_to_logical_1080p(rgb)
         if not self.rapid.is_available():
             return []
-        # Calibrated on live 1080p captures: popup sits in x=415..676, y=slot_cy+14..slot_cy+250
-        # (strictly left of shop slot text at x>=688 so background shop text never bleeds in).
+        # The tooltip grows by a line for each wrapped effect, counter or badge.
+        # Its gold bottom rule spans the panel, unlike a highlighted word.
         y0 = max(140, int(slot_cy) + 12)
         y1 = min(1060, int(slot_cy) + 255)
+        start = int(slot_cy) + 105
+        strip = rgb1080[start - 5:min(1060, start + 230), 443:664:2].astype(np.int16)
+        if len(strip) > 5:
+            r, g, b = strip.transpose(2, 0, 1)
+            rim = (r - b >= 7) & (r - g >= 3) & (r > 27) & (r < 125)
+            edges = np.flatnonzero((rim[5:] & (r[5:] - r[:-5] > 9)).mean(axis=1) > 0.73)
+            if edges.size:
+                y1 = start + int(edges[0])
         return self._read_card_text(rgb1080, (415, y0, 676, y1))
 
     def recognize_rgb(self, rgb: np.ndarray, lang: str | None = None) -> OcrResult:

@@ -94,10 +94,62 @@ class TestGuiServerAndController(unittest.TestCase):
             html = resp.read().decode("utf-8")
             self.assertIn(self.server.token, html)
             self.assertNotIn("__SG_SESSION_TOKEN__", html)
+            self.assertIn('id="btn-guide"', html)
+            self.assertIn('id="guide-status"', html)
+            self.assertIn("红藤秘弈", html)
+            self.assertIn("1920×1080", html)
+            self.assertIn('src="/opponent-select.webp"', html)
+        with urllib.request.urlopen(f"{self.base_url}/opponent-select.webp", timeout=5) as resp:
+            self.assertEqual(resp.headers.get_content_type(), "image/webp")
+            self.assertEqual(resp.read(12)[8:], b"WEBP")
         for asset in ("/tokens.css", "/styles.css", "/app.js", "/logo.png", "/logo.ico"):
             with urllib.request.urlopen(f"{self.base_url}{asset}", timeout=5) as resp:
                 self.assertEqual(resp.status, 200)
                 self.assertGreater(len(resp.read()), 100)
+
+    def test_game_picture_status_tracks_the_verified_window_and_waits_for_support(self):
+        from unittest.mock import patch
+
+        callbacks = []
+        ready = threading.Event()
+        def factory(cfg, hwnd, logger, on_telemetry, stop_event):
+            callbacks.append(on_telemetry)
+            ready.set()
+            class Runner:
+                def run(self):
+                    stop_event.wait(5)
+            return Runner()
+
+        ctrl = GuiController(enable_hotkeys=False, enable_env_monitor=False, enable_auto_update_check=False,
+                             settings_path=self._tmpdir / "guide.json", pending_dir=self.pending_dir,
+                             feedback_queue_dir=self._tmpdir / "guide-feedback", runner_factory=factory)
+        self.addCleanup(ctrl.shutdown)
+        def status():
+            snap = ctrl.get_state_snapshot()
+            return snap["env"]["game_window"]["aspect"], snap["runner"]["status"]
+
+        window = dict(found=True, hwnd=1, width=2560, height=1600, focused=True)
+        with patch("scarlet_gambit.gui.controller.detect_game_window", side_effect=window.copy):
+            ctrl.refresh_environment()
+            self.assertEqual(status(), ("check", "idle"))
+            self.assertTrue(ctrl.start_runner()["ok"])
+            self.assertTrue(ready.wait(2))
+            emit = callbacks[0]
+            emit({"screen_state": "paused_aspect", "blocked_size": (2560, 1600)})
+            self.assertEqual(status(), ("blocked", "standby"))
+            emit({"screen_state": "paused_unfocused"})
+            self.assertEqual(status(), ("blocked", "standby"))
+            emit({"screen_state": "shop", "blocked_size": None, "verified_size": (2560, 1600)})
+            self.assertEqual(status(), ("verified", "running"))
+            window.update(width=1600, height=1000)
+            ctrl.refresh_environment()
+            self.assertEqual(status(), ("check", "running"))
+            window.update(width=1366, height=768)
+            ctrl.refresh_environment()
+            self.assertEqual(status(), ("native", "running"))
+            window.update(width=0, height=0)
+            ctrl.refresh_environment()
+            self.assertEqual(status(), ("unavailable", "running"))
 
     def test_csrf_token_required_for_post(self) -> None:
         code, body = _http_json(f"{self.base_url}/api/runner/config", method="POST", payload={"difficulty": "IV"})

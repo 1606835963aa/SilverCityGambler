@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 from dataclasses import replace
+import json
+from pathlib import Path
 from random import Random
 import unittest
 
@@ -48,6 +50,113 @@ class GrowthEvidence(unittest.TestCase):
     def state(self, offer):
         return ShopState(offers=[offer], clues=20, informants=[], hand_levels=default_hand_levels(),
                          round_completed=1, total_rounds=6, next_round_target=300, reroll_cost=30)
+
+    def test_solitary_crown_starting_total_and_per_unscored_card_growth(self):
+        fixture = Path(__file__).parent / "fixtures" / "shop_ocr_trace3" / "120_shop.ocr.json"
+        lines = json.loads(fixture.read_text(encoding="utf-8"))["lines"]
+        offer = parse_shop_offers(lines, self.db, self.locales)[1]
+        self.assertEqual((offer.card_id, offer.edition, offer.price), ("inf_solitary_crown", "cunning", 11))
+        pair = [PlayingCard("A", "snowflake"), PlayingCard("A", "feather")]
+        extras = [PlayingCard("Q", "moon"), PlayingCard("8", "snowflake"), PlayingCard("6", "rose")]
+        levels = {"one_pair": 3}
+        plain = replace(offer, edition=None, price=8).as_informant()
+        infs = [OwnedInformant("inf_high_society"), plain]
+        for n in range(4):
+            result = self.engine.score_play(pair + extras[:n], hand_levels=levels, informants=infs)
+            self.assertEqual((result.chips, result.mult), (82, 6 + 5 + 4 * n))
+            self.assertEqual(result.scaling_mult_gained, 4 * n)
+        self.assertEqual(plain.scaled_mult, 0)
+        self.assertEqual(self.engine.score_play(pair + extras, hand_levels=levels,
+                                               informants=[offer.as_informant()]).total_score, 82 * 33)
+        result = self.engine.score_play(pair + extras, hand_levels=levels, informants=infs, mutate_informants=True)
+        self.assertEqual((result.total_score, plain.scaled_mult), (1886, 12))
+        self.assertEqual(self.engine.score_play(pair, hand_levels=levels, informants=infs).total_score, 1886)
+
+    def test_live_total_has_the_same_meaning_in_shop_and_popup(self):
+        for name, body, current, chips, mult in (
+            ("孤行之冠", "每打出1张未被计分的传闻，这名知情者获得+4可信度", "当前可信度+17", 0, 12),
+            ("Solitary Crown", "Gains +4 Integrity for each played card that does not score",
+             "Current Integrity +17", 0, 12),
+            ("笼络", "若打出的传闻包含连环类型且有3张相同族色的传闻时，这名知情者获得+50传闻", "当前传闻+100", 50, 0),
+            ("新知情者", "每打出1张未被计分的传闻，这名知情者获得+4可信度", "当前可信度+5", 0, 5),
+            ("双射之冠", "打出的传闻包含成对类型，这名知情者获得+8可信度", "当前可信度+16", 0, 16),
+        ):
+            with self.subTest(name=name):
+                offer = self.offer(body, current, title=name)
+                self.assertIsNotNone(offer.card_id)
+                popup = parse_informant_popup(popup_lines(name, body, current), self.db, self.locales)
+                self.assertIsNotNone(popup)
+                self.assertEqual(popup.card_id, offer.card_id)
+                for inst in (offer.as_informant(), popup):
+                    self.assertEqual((inst.scaled_chips, inst.scaled_mult), (chips, mult))
+
+    def test_unreliable_additive_counter_cannot_zero_or_inflate_a_stack(self):
+        body = "每打出1张未被计分的传闻，这名知情者获得+4可信度"
+        for bad in ("当前可信度+1", "当前可信度+16", "当前可信度×17", "当前传闻+17",
+                    "当前可信度+17 当前可信度+21", "当前可信度+17?"):
+            with self.subTest(current=bad):
+                self.assertIsNone(self.offer(body, bad, title="孤行之冠").card_id)
+                self.assertIsNone(parse_informant_popup(popup_lines("孤行之冠", body, bad), self.db, self.locales))
+        for extra in ("，另有未知效果", "（初始+9可信度）"):
+            self.assertIsNone(self.offer(body + extra, "当前可信度+17", title="孤行之冠").card_id)
+
+    def test_additive_growth_needs_two_fresh_readings_and_cannot_be_applied_twice(self):
+        text = "每打出1张未被计分的传闻，这名知情者获得+4可信度"
+        name = "孤行之冠"
+        frame = combat(make_readable_hand_frame(HAND))
+        frame.ocr_lines.append(line("知情者1/5", 270, 160))
+        for totals, outcome, expected in [([17, 21, 21], "growth_refreshed", 16),
+                                          ([17, 17], "growth_refreshed", 12),
+                                          ([5, 5, 5], "growth_unconfirmed", 12),
+                                          ([17, 21, 25], "growth_unconfirmed", 12)]:
+            with self.subTest(totals=totals):
+                src = Frames(frame)
+                src.capture_rgb = lambda: frame.frame_rgb
+                readings = iter(popup_lines(name, text, f"当前可信度+{v}") for v in totals)
+                src.recognize_informant_popup = lambda image, cy: next(readings, [])
+                bot = runner(src)
+                bot.informants = [OwnedInformant("inf_solitary_crown", scaled_mult=12, confirmed_growth=12)]
+                self.assertEqual(bot.step_once(), outcome)
+                self.assertEqual(bot.informants[0].scaled_mult, expected)
+                self.assertEqual(bot.informants[0].confirmed_growth, expected)
+
+    def test_two_live_readings_can_correct_a_projection_but_not_erase_confirmed_growth(self):
+        body = "打出的传闻包含成对类型，这名知情者获得+8可信度"
+        frame = combat(make_readable_hand_frame(HAND))
+        frame.ocr_lines.append(line("知情者1/5", 270, 160))
+        src = Frames(frame)
+        src.capture_rgb = lambda: frame.frame_rgb
+        bot = runner(src)
+        inst = OwnedInformant("inf_bijection_crown", scaled_mult=24, confirmed_growth=8)
+        bot.informants = [inst]
+        for current, status in [(16, "growth_refreshed"), (8, "growth_unconfirmed"), (19, "growth_unconfirmed")]:
+            src.recognize_informant_popup = lambda image, cy: popup_lines("双射之冠", body, f"当前可信度+{current}")
+            bot.sync_tracker.on_enter_shop()
+            self.assertEqual(bot.step_once(), status)
+            self.assertEqual((inst.scaled_mult, inst.confirmed_growth), (16, 16))
+        self.assertEqual(inst.clone().confirmed_growth, 16)
+
+    def test_reroll_reads_only_cards_that_grow_on_reroll(self):
+        frame = combat(make_readable_hand_frame(HAND))
+        frame.ocr_lines.append(line("知情者2/5", 270, 160))
+        src = Frames(frame)
+        src.capture_rgb = lambda: frame.frame_rgb
+        src.recognize_informant_popup = lambda image, cy: popup_lines("好事之徒", REROLL, "当前传闻+40 当前可信度×1.1")
+        bot = runner(src)
+        offer = self.offer(REROLL, "当前传闻+20 当前可信度×1", title="好事之徒")
+        bot.card_db.register_dynamic(self.db.get(offer.card_id))
+        bot.informants = [OwnedInformant("inf_solitary_crown"), offer.as_informant()]
+        bot.current_round = 4
+        bot.sync_tracker.growth_due = None
+        bot.sync_tracker.on_shop_reroll()
+        self.assertEqual(bot.step_once(), "growth_refreshed")
+        clicks = [a.reason for a in bot.input_sink.actions if a.kind == "click"]
+        self.assertNotIn("growth_inspect_0", clicks)
+        self.assertIn("growth_inspect_1", clicks)
+        self.assertEqual(bot.informants[1].scaled_chips, 40)
+        bot.sync_tracker.on_enter_shop()
+        bot.sync_tracker.on_shop_reroll()
+        self.assertEqual(bot.sync_tracker.growth_due, "all")
 
     def test_observed_values_are_instance_data_and_drive_purchase(self):
         for rule in (DECK, EVENT):

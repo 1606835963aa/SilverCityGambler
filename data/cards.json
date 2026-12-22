@@ -1017,16 +1017,17 @@
       "name": { "en": "Solitary Crown", "zh": "孤行之冠" },
       "ocr_aliases": { "zh": [], "en": [] },
       "effect_text": {
-        "en": "Gains +4 Integrity for each played card that does not score",
-        "zh": "每打出1张未被计分的传闻，这名知情者获得+4可信度"
+        "en": "Starts at +5 Integrity; gains +4 Integrity for each played card that does not score",
+        "zh": "每打出1张未被计分的传闻，这名知情者获得+4可信度（初始+5可信度）"
       },
       "upgrade_hand_type": null,
       "effects": [
         { "trigger": "on_hand_played", "op": "scale_stat_per_unscored_played", "stat": "mult", "value": 4 },
+        { "trigger": "on_hand_played", "op": "add_mult", "value": 5 },
         { "trigger": "on_hand_played", "op": "add_scaled_mult" }
       ],
       "confirmed": { "en": false, "zh": true },
-      "notes": "Cleaned from price 1 bug in v0.4 (120_shop showed 11 with Cunning +3 => base 8)."
+      "notes": "The shop shows +5 current Integrity before purchase. Each unscored card adds 4 to that total. Cunning is a separate edition."
     },
     {
       "id": "inf_discarded_crown",

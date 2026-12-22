@@ -68,9 +68,11 @@
 
 无需安装 Python，直接下载独立桌面软件即可使用：
 
-1. 前往 **[GitHub Releases 最新版本](https://github.com/1606835963aa/SilverCityGambler/releases/latest)** 下载 `SilverCityGambler-v1.0.6-win64.zip`。
+1. 前往 **[GitHub Releases 最新版本](https://github.com/1606835963aa/SilverCityGambler/releases/latest)** 下载 `SilverCityGambler-v1.0.7-win64.zip`。
 2. **完整解压**到任意目录（支持中文路径，请勿在压缩包内直接双击），双击 **`SilverCityGambler.exe`** 启动独立桌面窗口（不弹浏览器、不弹黑框）。
-3. 打开《白银之城》任意 **16:9** 窗口或全屏并进入「红藤秘弈」，点击 **开始运行** 或按 **`F9`** 即可自动推关。
+3. **游戏画面只支持 16:9**。在非战斗场景按 Esc，打开「设置 → 图像 → 基础」。16:9 屏幕可用全屏，其他屏幕请把显示模式设为「窗口」，选择能完整显示的 16:9 分辨率。例如 2560×1600 屏幕可选 2560×1440 或 1920×1080。无需更改 Windows 分辨率。
+4. 到「红藤秘弈」牌桌旁按 **F**。看到对手卡片和右下角的「挑战」后停在这个界面。打开助手控制台，选择对手、难度和「自动实战」或「只读演练」，切回游戏按 **F9**。
+5. 打开控制台的「新手指南」查看当前窗口尺寸。点击第 2 步右侧的实机截图，可以放大对照「对手选择」界面。若窗口带黑边，助手会检查中间的画面。未确认 16:9 时暂停操作，切回符合要求的游戏画面后继续。
 
 > [!TIP]
 > - **管理员权限（Windows UIPI）**：若《白银之城》以管理员身份运行，点击软件右上角「**以管理员重启**」即可正常点击；仅预览、看图鉴或跑模拟时无需提权。
@@ -174,8 +176,8 @@ python -X utf8 -m scarlet_gambit.gui.app
 python -X utf8 -m scarlet_gambit.runner.assistant --locale auto --opponent red_rose --auto-shop --auto-progress
 python -X utf8 -m scarlet_gambit.runner.assistant --dry-run
 
-# 4. 自行打包免安装 Windows 独立桌面版（输出至 dist/SilverCityGambler-v1.0.6-win64.zip）
-python -X utf8 tools/build_release.py --version v1.0.6
+# 4. 自行打包免安装 Windows 独立桌面版（输出至 dist/SilverCityGambler-v1.0.7-win64.zip）
+python -X utf8 tools/build_release.py --version v1.0.7
 ```
 
 </details>

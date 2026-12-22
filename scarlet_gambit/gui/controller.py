@@ -37,6 +37,7 @@ from scarlet_gambit.runner.replay_recorder import ReplayConfig, ReplayRecorder
 from scarlet_gambit.settings_store import SettingsStore
 from scarlet_gambit.updater import AppUpdater, RELEASES_PAGE_URL
 from scarlet_gambit.vision.coordinates import (
+    is_16_9,
     normalize_opponent_difficulty,
     resolve_effective_difficulty_tier,
 )
@@ -354,6 +355,9 @@ class GuiController:
         if "[FAILSAFE]" in msg:
             level = "danger"
             tag = "failsafe"
+        elif "[viewport]" in msg:
+            level = "warning"
+            tag = "viewport"
         elif "[play" in msg:
             tag = "play"
         elif "[shop]" in msg:
@@ -410,7 +414,7 @@ class GuiController:
                 cid = off.get("card_id")
                 off["has_icon"] = bool(cid and (self.icons_dir / f"{cid}.png").is_file())
             if self._runner_status in ("running", "standby"):
-                if data.get("screen_state") == "paused_unfocused":
+                if data.get("screen_state") in ("paused_unfocused", "paused_aspect"):
                     self._runner_status = "standby"
                 elif data.get("screen_state") == "failsafe":
                     self._runner_status = "idle"
@@ -670,8 +674,9 @@ class GuiController:
                     assistant = self._runner_factory(rcfg, hwnd, self._runner_logger, self._on_telemetry, stop_ev)
                 else:
                     _enable_dpi_awareness()
-                    driver = Win32InputDriver(hwnd, dry_run=rcfg.dry_run, stop_event=stop_ev)
                     source = LiveWindowFrameSource(hwnd, stop_event=stop_ev)
+                    driver = Win32InputDriver(hwnd, dry_run=rcfg.dry_run, stop_event=stop_ev,
+                                              viewport_at_capture=lambda: source.viewport)
                     replay_recorder = ReplayRecorder(replay_cfg) if replay_cfg.enabled else None
                     assistant = ScarletGambitAssistant(
                         rcfg,
@@ -1314,11 +1319,24 @@ class GuiController:
         pending = self.get_pending_cards()
         app_meta = self.get_app_meta()
         with self._lock:
+            window = dict(self._game_window)
+            size = (window.get("width") or 0, window.get("height") or 0)
+            if not window.get("found") or not all(size):
+                aspect = "unavailable"
+            elif is_16_9(*size):
+                aspect = "native"
+            elif self._telemetry.get("blocked_size") == size:
+                aspect = "blocked"
+            elif self._runner_status in ("standby", "running") and self._telemetry.get("verified_size") == size:
+                aspect = "verified"
+            else:
+                aspect = "check"
+            window["aspect"] = aspect
             return {
                 "revision": self._revision,
                 "env": {
                     "is_admin": self._is_admin,
-                    "game_window": dict(self._game_window),
+                    "game_window": window,
                     "platform": sys.platform,
                 },
                 "runner": {

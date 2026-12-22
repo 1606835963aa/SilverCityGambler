@@ -9,7 +9,9 @@ import sys
 import threading
 import time
 from dataclasses import dataclass, field
-from typing import Any, Literal, Protocol
+from typing import Any, Callable, Literal, Protocol
+
+import numpy as np
 
 from scarlet_gambit.vision.coordinates import ViewportTransform
 
@@ -20,6 +22,14 @@ class FailsafeTriggered(RuntimeError):
 
 class FocusLost(RuntimeError):
     """Discard the current observation when the target window loses focus or disappears."""
+
+
+class UnsupportedViewport(RuntimeError):
+    """No visible 16:9 play area has been confirmed in this client."""
+
+    def __init__(self, viewport: ViewportTransform):
+        self.size = (viewport.client_width, viewport.client_height)
+        super().__init__(f"{self.size[0]}×{self.size[1]}")
 
 
 def _win32_error_types() -> tuple[type[BaseException], ...]:
@@ -43,6 +53,22 @@ def game_viewport(hwnd: int) -> ViewportTransform:
     if cr <= cl or cb <= ct:
         raise FocusLost("Target window client rect is empty")
     return ViewportTransform(left, top, int(cr - cl), int(cb - ct))
+
+
+def capture_game_area(hwnd: int, viewport: ViewportTransform) -> np.ndarray:
+    """Check the full client before discarding any pixels or trusting the mouse mapping."""
+    from PIL import ImageGrab
+
+    try:
+        img = ImageGrab.grab(bbox=viewport.client_box, all_screens=True)
+    except OSError as exc:
+        raise FocusLost(f"Window capture unavailable: {exc}") from exc
+    if game_viewport(hwnd) != viewport or img.size != (viewport.client_width, viewport.client_height):
+        raise FocusLost("Game window changed during capture")
+    rgb = viewport.verified_crop(np.asarray(img, dtype=np.uint8))
+    if rgb is None:
+        raise UnsupportedViewport(viewport)
+    return rgb
 
 
 class InputSink(Protocol):
@@ -350,8 +376,10 @@ class Win32InputDriver:
         corner_failsafe_px: int = 12,
         dry_run: bool = False,
         stop_event: threading.Event | None = None,
+        viewport_at_capture: Callable[[], ViewportTransform | None] | None = None,
     ):
         self.hwnd = int(hwnd)
+        self.viewport_at_capture = viewport_at_capture
         self.stop_event = stop_event
         self.pid: int = 0
         try:
@@ -371,7 +399,12 @@ class Win32InputDriver:
         self.blocked_inputs: int = 0
 
     def get_viewport(self) -> ViewportTransform:
-        return game_viewport(self.hwnd)
+        vp = game_viewport(self.hwnd)
+        if self.viewport_at_capture is not None and self.viewport_at_capture() != vp:
+            raise FocusLost("Game window changed after recognition")
+        if not vp.native:
+            capture_game_area(self.hwnd, vp)
+        return vp
 
     def check_failsafe(self) -> None:
         if self.stop_event is not None and self.stop_event.is_set():
@@ -412,7 +445,9 @@ class Win32InputDriver:
         if not self._user32.SetCursorPos(x, y):
             raise FailsafeTriggered("SetCursorPos blocked (UIPI — 请尝试点击「以管理员重启」)")
 
-    def _press(self) -> None:
+    def _press(self, viewport: ViewportTransform) -> None:
+        if self.get_viewport() != viewport:
+            raise FocusLost("Game window changed before mouse down")
         self._guard()
         if not self._send_mouse_flag(MOUSEEVENTF_LEFTDOWN):
             raise FailsafeTriggered("SendInput blocked mouse down (UIPI — 请尝试点击「以管理员重启」)")
@@ -443,7 +478,7 @@ class Win32InputDriver:
         py += jy
         self._move(px, py)
         time.sleep(self._rng.uniform(0.035, 0.07))
-        self._press()
+        self._press(vp)
         try:
             time.sleep(self._rng.uniform(0.03, 0.06))
         finally:
@@ -471,11 +506,13 @@ class Win32InputDriver:
         px1, py1 = vp.to_physical(lx1, ly1)
         self._move(px0, py0)
         time.sleep(0.06)
-        self._press()
+        self._press(vp)
         try:
             time.sleep(0.06)
             steps = 10
             for s in range(1, steps + 1):
+                if game_viewport(self.hwnd) != vp:
+                    raise FocusLost("Game window changed during drag")
                 ix = int(round(px0 + (px1 - px0) * s / steps))
                 iy = int(round(py0 + (py1 - py0) * s / steps))
                 self._move(ix, iy)

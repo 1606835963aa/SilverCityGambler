@@ -84,23 +84,60 @@ def runner(src, **kw):
 
 
 class ScreenGeometry(unittest.TestCase):
+    def test_dark_card_table_is_distinct_from_black_bars_and_a_uniform_fade_is_not(self):
+        vp = ViewportTransform(0, 0, 1600, 1000)
+        client = np.zeros((1000, 1600, 3), np.uint8)
+        client[50:950] = (8, 10, 14)
+        client[100:900] = (30, 45, 65)
+        self.assertIsNotNone(vp.verified_crop(client))
+        client[:] = 9
+        self.assertIsNone(vp.verified_crop(client))
+
     def test_capture_and_input_share_the_same_rectangle(self):
-        for size in [(1920, 1200), (2560, 1080), (1920, 1080), (1280, 1024)]:
+        for size in [(1920, 1200), (2560, 1080), (1920, 1080), (1280, 1024), (1366, 768), (2560, 1600)]:
             with self.subTest(size=size):
                 w, h = size
                 viewport = ViewportTransform(-1200, 31, w, h)
+                client = Image.new("RGB", size)
+                aw, ah = (w, h) if size == (1366, 768) else (min(w, round(h * 16/9)), min(h, round(w * 9/16)))
+                x, y = (w-aw)//2, (h-ah)//2
+                client.paste((175, 65, 91), (x, y, x+aw, y+ah))
                 win = SimpleNamespace(GetClientRect=lambda _: (0, 0, w, h),
                                       ClientToScreen=lambda *_: (-1200, 31))
                 source = LiveWindowFrameSource(hwnd=28)
                 try:
                     with patch.dict(sys.modules, {"win32gui": win}), patch(
-                        "PIL.ImageGrab.grab", return_value=Image.new("RGB", (w, h))
+                        "PIL.ImageGrab.grab", return_value=client
                     ) as grab:
-                        self.assertEqual(source.capture_rgb().shape, (1080, 1920, 3))
-                    self.assertEqual(grab.call_args.kwargs["bbox"], viewport.box_to_physical((0, 0, 1920, 1080)))
+                        rgb = source.capture_rgb()
+                    self.assertEqual(rgb.shape, (1080, 1920, 3))
+                    self.assertGreater(int(rgb[:, :, 0].min()), 170)
+                    self.assertEqual(grab.call_args.kwargs["bbox"], (-1200, 31, w-1200, 31+h))
+                    self.assertEqual(viewport.to_physical(1204, 968),
+                                     (-1200+x+round(1204*aw/1920), 31+y+round(968*ah/1080)))
                     self.assertTrue(grab.call_args.kwargs["all_screens"])
                 finally:
                     source.close()
+
+    def test_full_bleed_or_false_borders_pause_before_recognition_and_input(self):
+        source = LiveWindowFrameSource(hwnd=28)
+        self.addCleanup(source.close)
+        bot = runner(source)
+        events = []
+        bot.on_telemetry = events.append
+        for w, h, box in [(2560, 1600, (0, 0, 2560, 1600)), (2560, 1080, (0, 0, 2560, 1080)),
+                          (1600, 1000, (0, 0, 1600, 900)), (1600, 1000, (0, 100, 1600, 900)),
+                          (1600, 1000, None)]:
+            client = Image.new("RGB", (w, h))
+            if box:
+                client.paste((45, 45, 49), box)
+            win = SimpleNamespace(GetClientRect=lambda _: (0, 0, w, h), ClientToScreen=lambda *_: (0, 0))
+            with self.subTest(size=(w,h), box=box), patch.dict(sys.modules, {"win32gui": win}), patch(
+                "PIL.ImageGrab.grab", return_value=client
+            ):
+                self.assertEqual(bot.step_once(), "paused_aspect")
+                self.assertEqual(events[-1]["screen_state"], "paused_aspect")
+                self.assertFalse(bot.input_sink.actions)
 
 
 class HandEvidence(unittest.TestCase):

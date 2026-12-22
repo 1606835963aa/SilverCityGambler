@@ -5,9 +5,16 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+import numpy as np
+
 LOGICAL_W = 1920
 LOGICAL_H = 1080
 LOGICAL_ASPECT = LOGICAL_W / LOGICAL_H  # 16:9
+
+
+def is_16_9(width: int, height: int) -> bool:
+    """Accept at most one row of raster rounding, including 1366×768."""
+    return width > 0 and height > 0 and abs(9 * width - 16 * height) <= 16
 
 
 @dataclass(frozen=True)
@@ -29,22 +36,45 @@ class ViewportTransform:
         cw, ch = float(self.client_width), float(self.client_height)
         if cw <= 0 or ch <= 0:
             return (float(self.client_left), float(self.client_top), float(LOGICAL_W), float(LOGICAL_H))
-        cur_aspect = cw / ch
-        if abs(cur_aspect - LOGICAL_ASPECT) <= 0.02:
+        if self.native:
             return (float(self.client_left), float(self.client_top), cw, ch)
-        if cur_aspect > LOGICAL_ASPECT:
-            # Pillarboxed (wider than 16:9)
-            ah = ch
-            aw = ch * LOGICAL_ASPECT
-            ox = self.client_left + (cw - aw) / 2.0
-            oy = float(self.client_top)
-            return (ox, oy, aw, ah)
-        # Letterboxed (taller than 16:9)
-        aw = cw
-        ah = cw / LOGICAL_ASPECT
-        ox = float(self.client_left)
-        oy = self.client_top + (ch - ah) / 2.0
-        return (ox, oy, aw, ah)
+        aw = min(self.client_width, round(ch * LOGICAL_ASPECT))
+        ah = min(self.client_height, round(cw / LOGICAL_ASPECT))
+        return (self.client_left + (self.client_width - aw) // 2,
+                self.client_top + (self.client_height - ah) // 2, aw, ah)
+
+    @property
+    def native(self) -> bool:
+        return is_16_9(self.client_width, self.client_height)
+
+    @property
+    def client_box(self) -> tuple[int, int, int, int]:
+        return (self.client_left, self.client_top,
+                self.client_left + self.client_width, self.client_top + self.client_height)
+
+    def verified_crop(self, rgb: np.ndarray) -> np.ndarray | None:
+        """Accept padding only when both dark bars end at the predicted picture edges."""
+        if rgb.shape[:2] != (self.client_height, self.client_width):
+            return None
+        if self.native:
+            return rgb
+        left, top, right, bottom = self.capture_box
+        x, y = left - self.client_left, top - self.client_top
+        w, h = right - left, bottom - top
+        # Treat side bars and top/bottom bars identically. Sample along the long axis.
+        rows, start, end = (rgb, y, y + h) if y else (rgb.swapaxes(0, 1), x, x + w)
+        rows = rows[:, ::max(1, rows.shape[1] // 320), :3]
+        if start < 2 or len(rows) - end < 2:
+            return None
+        for bar, inside in ((rows[:start], rows[start:start + 8]), (rows[end:], rows[end - 8:end])):
+            # The table has a dark vignette. Look for contrast against the actual
+            # bar so a dim edge can qualify but a uniform fade cannot.
+            brightness = bar.max(axis=2)
+            if (brightness > 12).mean() > 0.01:
+                return None
+            if (inside.max(axis=2) > np.median(brightness) + 6).mean() < 0.08:
+                return None
+        return rgb[y:y + h, x:x + w]
 
     @property
     def capture_box(self) -> tuple[int, int, int, int]:

@@ -65,6 +65,7 @@ from scarlet_gambit.vision.coordinates import (
     SHOP_PORTRAIT_REL,
     SHOP_SLOT_BOXES,
     WAX_SEAL_USE_DY,
+    ViewportTransform,
     get_difficulty_row_center,
     get_wax_seal_slot_center,
     normalize_opponent_difficulty,
@@ -90,7 +91,10 @@ from scarlet_gambit.vision.stage_vision import (
     pick_next_uncleared_stage,
 )
 from .hand_control import SELECTION_FAILURES, WAIT_REASONS, PendingHandAction, hand_signature
-from .input_driver import FailsafeTriggered, FocusLost, InputSink, Win32InputDriver, detect_game_window, game_viewport
+from .input_driver import (
+    FailsafeTriggered, FocusLost, InputSink, UnsupportedViewport, Win32InputDriver,
+    capture_game_area, detect_game_window, game_viewport,
+)
 from .replay_recorder import (
     RecordingInputSink,
     ReplayConfig,
@@ -127,6 +131,7 @@ SHOP_MAX_SETTLE_WAITS = 2
 class FrameObservation:
     frame_rgb: np.ndarray | None
     ocr_lines: list[dict[str, Any]]
+    viewport: ViewportTransform | None = None
 
 
 class FrameSource(Protocol):
@@ -336,7 +341,7 @@ class ScarletGambitAssistant:
         return max(0, self.opponent.discards_per_round + delta + inf_delta)
 
     def _reset_round_trackers(self) -> None:
-        self.sync_tracker.growth_due = True
+        self.sync_tracker.growth_due = "all"
         self._round_target_cache = None
         self._round_score_max = 0
         self._round_plays_left = self.opponent.plays_per_round
@@ -602,6 +607,8 @@ class ScarletGambitAssistant:
         try:
             rgb = fn()
             return normalize_to_logical_1080p(rgb) if rgb is not None else None
+        except (UnsupportedViewport, FocusLost):
+            raise
         except Exception:
             return None
 
@@ -824,7 +831,7 @@ class ScarletGambitAssistant:
                 if inst is not None:
                     self.informants.append(inst)
                     if growth_rule(cdef):
-                        self.sync_tracker.growth_due = True
+                        self.sync_tracker.growth_due = "all"
                 else:
                     self.sync_tracker.needs_shop_resync = True
                     self.sync_tracker.resync_reason = "unconfirmed_purchase_stats"
@@ -1089,9 +1096,11 @@ class ScarletGambitAssistant:
     def _refresh_growth(self, obs: FrameObservation, hud: Any, *, in_shop: bool) -> str | None:
         if self.cfg.dry_run or not self.sync_tracker.growth_due or not self.informants:
             return None
-        self.sync_tracker.growth_due = hud.informants_owned is None
+        basis = self.sync_tracker.growth_due
+        if hud.informants_owned is not None:
+            self.sync_tracker.growth_due = None
         result = refresh_growth_totals(
-            informants=self.informants, hud_owned=hud.informants_owned, in_shop=in_shop,
+            informants=self.informants, hud_owned=hud.informants_owned, in_shop=in_shop, basis=basis,
             input_sink=self.input_sink, frame_source=self.frame_source, card_db=self.card_db,
             locales=self.locale_list, park_cursor=self._park_cursor_neutral, initial_frame_rgb=obs.frame_rgb,
             log=self.log,
@@ -1325,7 +1334,7 @@ class ScarletGambitAssistant:
             )
             if is_reroll or reroll_clues_dropped:
                 self.scoring.apply_shop_reroll(self.informants)
-                self.sync_tracker.growth_due = True
+                self.sync_tracker.on_shop_reroll()
                 self.reroll_cost += int(self.rules["economy"]["reroll_increment"])
                 self.rerolls_used += 1
                 self._recorded_shop_buys.clear()
@@ -1511,7 +1520,7 @@ class ScarletGambitAssistant:
                 )
                 if rebuilt is not None:
                     self.informants = rebuilt
-                    self.sync_tracker.growth_due = False
+                    self.sync_tracker.growth_due = None
                     self.sync_tracker.needs_shop_resync = False
                     self.sync_tracker.resync_reason = ""
                     self._invalidate_ocr_shop_cache()
@@ -1769,6 +1778,9 @@ class ScarletGambitAssistant:
         self._selection_failures = 0
         if action.action == "discard":
             self.scoring.apply_discard(action.played, self.informants)
+            if any(e.get("trigger") == "on_discard" for inst in self.informants
+                   if (card := self.card_db.get(inst.card_id)) for e in card.effects):
+                self.sync_tracker.growth_due = "all"
             self._round_discards_left = max(0, action.discards_before - 1)
             return
 
@@ -1786,7 +1798,7 @@ class ScarletGambitAssistant:
             deck_insignia_types=self.tracker.insignia_type_count, mutate_informants=True,
         )
         self._round_discards_left = action.discards_before + br.discards_gained
-        self.sync_tracker.growth_due = True
+        self.sync_tracker.growth_due = "all"
         level = self.hand_levels.get(br.hand_type, 1)
         if br.hand_upgrade_triggered:
             ht = br.hand_upgrade_triggered
@@ -2341,6 +2353,18 @@ class ScarletGambitAssistant:
         self._replay_dumped_on_last_tick = False
         try:
             outcome = self._check_hand_progress(self._step_once_inner())
+        except UnsupportedViewport as exc:
+            self._no_plays_since = None
+            self._hand_wait_since = None
+            if self._last_telemetry.get("blocked_size") != exc.size:
+                if self.active_locale_key == "en_US":
+                    self.log(f"[viewport] {exc} · Paused until a 16:9 picture is visible. Try 1920×1080 or 1280×720.")
+                else:
+                    self.log(f"[viewport] {exc} 未检测到 16:9 画面，已暂停。请将游戏设为 1920×1080 或 1280×720。")
+            self._emit_telemetry(screen_state="paused_aspect", blocked_size=exc.size, verified_size=None)
+            if self._recording_sink is not None:
+                self._recording_sink.consume_tick_actions()
+            return "paused_aspect"
         except FocusLost:
             self._no_plays_since = None
             self._hand_wait_since = None
@@ -2393,6 +2417,8 @@ class ScarletGambitAssistant:
             self.log("[focus] 截屏/OCR 期间游戏失焦或收到停止信号，丢弃本帧")
             self._emit_telemetry(screen_state="paused_unfocused")
             return "paused_unfocused"
+        if obs.viewport is not None:
+            self._last_telemetry.update(blocked_size=None, verified_size=(obs.viewport.client_width, obs.viewport.client_height))
         self._tick_obs = obs
         self._tick_state = "unknown"
 
@@ -3110,24 +3136,23 @@ class LiveWindowFrameSource:
         timeout_s: float = 15.0,
     ):
         self.hwnd = hwnd
+        self.viewport: ViewportTransform | None = None
         self.ocr = HybridOcrEngine(default_lang=default_lang, stop_event=stop_event, timeout_s=timeout_s)
 
     def capture_rgb(self) -> np.ndarray:
         """Fast raw RGB client-area capture normalized to 1920x1080 (no OCR latency)."""
-        from PIL import ImageGrab
-
         viewport = game_viewport(self.hwnd)
-        try:
-            img = ImageGrab.grab(bbox=viewport.capture_box, all_screens=True)
-        except OSError as exc:
-            raise FocusLost(f"Window capture unavailable: {exc}") from exc
-        rgb = np.array(img, dtype=np.uint8)
+        if self.viewport is not None and self.viewport != viewport:
+            raise FocusLost("Game window changed during action verification")
+        rgb = capture_game_area(self.hwnd, viewport)
+        self.viewport = viewport
         return normalize_to_logical_1080p(rgb)
 
     def capture(self, lang: str) -> FrameObservation:
+        self.viewport = None
         rgb1080 = self.capture_rgb()
         res: OcrResult = self.ocr.recognize_rgb(rgb1080, lang=lang)
-        return FrameObservation(frame_rgb=rgb1080, ocr_lines=res.lines)
+        return FrameObservation(frame_rgb=rgb1080, ocr_lines=res.lines, viewport=self.viewport)
 
     def invalidate_shop_cache(self) -> None:
         self.ocr.invalidate_shop_cache()
@@ -3222,7 +3247,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     replay_recorder = ReplayRecorder(replay_cfg) if replay_cfg.enabled else None
     source = LiveWindowFrameSource(hwnd)
-    driver = Win32InputDriver(hwnd, dry_run=args.dry_run)
+    driver = Win32InputDriver(hwnd, dry_run=args.dry_run, viewport_at_capture=lambda: source.viewport)
     assistant = ScarletGambitAssistant(cfg, source, driver, replay_recorder=replay_recorder)
     print("Scarlet Gambit Assistant started. Move mouse to top-left corner or press F12/Pause for emergency stop.")
     return assistant.run()

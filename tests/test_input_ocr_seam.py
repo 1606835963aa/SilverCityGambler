@@ -135,6 +135,69 @@ class TestInputAndOcrHardening(unittest.TestCase):
             mock.patch("scarlet_gambit.runner.input_driver.time.sleep", return_value=None),
         )
 
+    def test_unverified_borders_never_receive_input_and_restoring_borders_resumes(self):
+        from PIL import Image
+        from scarlet_gambit.runner.input_driver import UnsupportedViewport
+
+        env = _FakeWin32Env()
+        env.win32gui.GetClientRect = lambda hwnd: (0, 0, 2560, 1600)
+        full = Image.new("RGB", (2560, 1600), "#452c34")
+        bars = Image.new("RGB", (2560, 1600))
+        bars.paste("#452c34", (0, 80, 2560, 1520))
+        dll, modules, sleep = self._patch_os(env)
+        with dll, modules, sleep, mock.patch("PIL.ImageGrab.grab", return_value=full) as grab:
+            driver = Win32InputDriver(100, jitter_px=0)
+            with self.assertRaises(UnsupportedViewport):
+                driver.click(1204, 968)
+            with self.assertRaises(UnsupportedViewport):
+                driver.move_to(960, 540)
+            with self.assertRaises(UnsupportedViewport):
+                driver.drag(340, 278, 340, 343)
+            self.assertFalse(env.set_cursor_calls)
+            self.assertFalse(env.send_flags)
+            grab.return_value = bars
+            driver.click(1204, 968)
+            self.assertEqual(env.set_cursor_calls, [(1605, 1371)])
+            self.assertEqual(env.send_flags, [MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP])
+            grab.return_value = full
+            with self.assertRaises(UnsupportedViewport):
+                driver.click(1204, 968)
+            self.assertEqual(len(env.send_flags), 2)
+
+    def test_resize_after_pointer_move_discards_click_before_button_down(self):
+        from scarlet_gambit.runner.input_driver import FocusLost
+
+        env = _FakeWin32Env()
+        def resize(*args):
+            env.win32gui.GetClientRect = lambda hwnd: (0, 0, 1600, 900)
+        env.on_set_cursor = resize
+        dll, modules, sleep = self._patch_os(env)
+        with dll, modules, sleep:
+            driver = Win32InputDriver(100, jitter_px=0)
+            with self.assertRaises(FocusLost):
+                driver.click(1204, 968)
+            self.assertFalse(env.send_flags)
+
+    def test_stale_capture_cannot_click_a_moved_or_resized_game(self):
+        from scarlet_gambit.runner.input_driver import FocusLost
+        from scarlet_gambit.vision.coordinates import ViewportTransform
+
+        env = _FakeWin32Env()
+        dll, modules, sleep = self._patch_os(env)
+        with dll, modules, sleep:
+            captured = ViewportTransform(-100, 20, 1920, 1080)
+            driver = Win32InputDriver(100, jitter_px=0, viewport_at_capture=lambda: captured)
+            with self.assertRaises(FocusLost):
+                driver.click(1204, 968)
+            captured = ViewportTransform(0, 0, 1600, 900)
+            with self.assertRaises(FocusLost):
+                driver.drag(340, 278, 340, 343)
+            self.assertFalse(env.set_cursor_calls)
+            self.assertFalse(env.send_flags)
+            captured = ViewportTransform(0, 0, 1920, 1080)
+            driver.click(1204, 968)
+            self.assertEqual(env.set_cursor_calls, [(1204, 968)])
+
     def test_stop_event_raises_interrupted_error_not_failsafe_and_releases_drag(self) -> None:
         """Real Win32InputDriver raises InterruptedError (not FailsafeTriggered) on stop_event and always releases drag."""
         env = _FakeWin32Env()

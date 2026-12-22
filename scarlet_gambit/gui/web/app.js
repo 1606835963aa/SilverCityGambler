@@ -30,13 +30,27 @@ const I18N = {
     upd_auto_check_desc: "静默查询 GitHub Releases，超时或离线不会影响正常启动",
     upd_mirror_label: "国内下载加速镜像前缀（可选，仅支持 https://）",
     upd_mirror_hint: "留空则直连 GitHub；更新包均强制执行 SHA-256 校验，校验失败自动删除。",
-    welcome_title: "欢迎使用白银城赌神",
-    welcome_subtitle: "完全免费开源 (AGPL-3.0) · 纯视觉识别，绝不读内存",
-    welcome_p1: "纯截屏识别与系统模拟输入，支持 F9 启停、F12 / 左上角甩鼠标秒停",
-    welcome_p2: "内置离线蒙特卡洛策略引擎与双语卡库，支持自动推关与只读演练提示",
-    welcome_p3: "如果这款开源工具帮到了你，欢迎在 GitHub 点颗免费的 Star 支持更新",
-    btn_welcome_star: "去 GitHub 点颗 Star ★",
-    btn_welcome_start: "开始使用",
+    welcome_title: "新手指南",
+    guide_display: "把游戏画面设为 16:9",
+    guide_settings: "在非战斗场景按 Esc，打开「设置 → 图像 → 基础」。16:9 屏幕可用全屏，其他屏幕请把「显示模式」改为「窗口」，选择下方任一能完整显示的分辨率并应用。",
+    guide_example: "例如 2560×1600 屏幕可选 2560×1440，无需更改 Windows 桌面分辨率。",
+    guide_where: "停在「红藤秘弈」对手选择页",
+    guide_table: "传送到「红藤秘弈」牌桌，靠近后按 F。看到右侧的对手卡片和右下角的「挑战」就停下，让助手选择对手和难度。",
+    guide_zoom: "点击放大实机截图",
+    guide_back: "对手选择页 · 点击图片或按 Esc 返回",
+    guide_run: "选择模式，切回游戏后按 F9",
+    guide_controls: "在控制台选好对手与难度。「只读演练」只给建议，「自动实战」会操作鼠标。让游戏保持在前台，无遮挡。再按 F9 停止，按 F12 急停。",
+    guide_admin: "如果能识别却点不动，点击助手顶部的「以管理员重启」。",
+    aspect_missing: "打开游戏或还原窗口后，这里会显示当前分辨率。",
+    aspect_native: "游戏窗口符合 16:9",
+    aspect_verified: "已确认黑边内的游戏画面为 16:9",
+    aspect_check: "仅支持 16:9。开始运行并切回游戏后，将检查黑边内的画面。",
+    aspect_blocked: "未检测到 16:9 画面，请改用 1920×1080 或 1280×720 窗口模式。",
+    aspect_pause: "已暂停 · 请切换到 16:9",
+    aspect_short: "请检查画面比例",
+    aspect_pending: "待检查",
+    btn_welcome_star: "去 GitHub 点颗 Star",
+    btn_welcome_start: "知道了",
     fb_toggle_title: "收集未知/异常卡牌（默认关闭，已自动去除 UID）",
     fb_toggle_desc: "仅保存局部商店卡牌或已抹黑左下角 UID 区域的脱敏截图，全部数据留在本地，审核后由你决定是否前往 GitHub 提交。",
     btn_fb_clear: "清空全部",
@@ -164,7 +178,7 @@ const I18N = {
     win_focused: "前台就绪",
     win_bg: "后台运行中",
     status_idle_h: "准备就绪",
-    status_idle_s: "点击开始或按 F9 后，切回游戏窗口即自动开始识别与策略决策。",
+    status_idle_s: "在「红藤秘弈」对手选择页按 F9 开始。仅支持 16:9 游戏画面。",
     status_standby_h: "安全待命 · 等待切回游戏窗口",
     status_standby_s: "助手已启动但不会强抢焦点；请切回《白银之城》牌桌，切回后立刻自动执行。",
     status_running_h: "正在运行",
@@ -180,7 +194,7 @@ const I18N = {
     suit_labels: { rose: "红花", moon: "金月", snowflake: "雪花", feather: "青羽", chaos: "混沌", unknown: "未识别" },
     screen_labels: {
       idle: "空闲", in_game: "对局中", shop: "商店构筑", victory: "回合胜利",
-      finale_choice: "终幕选择", paused_unfocused: "失焦待命", failsafe: "已急停",
+      finale_choice: "终幕选择", paused_unfocused: "失焦待命", paused_aspect: "等待 16:9 画面", failsafe: "已急停",
       round_banner: "回合过场", clear_summary: "通关结算", clear_rewards: "奖励结算",
       clear_first_reward: "首通/道具", modal_confirm: "玩法弹窗", stamina_popup: "体力弹窗",
       stamina_done: "体力完成", all_stages_cleared: "全部通关", single_run_done: "本局完成",
@@ -238,13 +252,27 @@ const I18N = {
     upd_auto_check_desc: "Silently checks GitHub Releases with a 4s timeout; offline runs never block.",
     upd_mirror_label: "Optional HTTPS Mirror Prefix (https:// only)",
     upd_mirror_hint: "Leave blank for direct GitHub downloads. Every package is strictly SHA-256 verified.",
-    welcome_title: "Welcome to Silver City Gambler",
-    welcome_subtitle: "100% Free & Open Source (AGPL-3.0) · Pure vision recognition, zero memory reading",
-    welcome_p1: "Screen-capture vision & safe OS input with instant F9 toggle and F12 / top-left failsafe",
-    welcome_p2: "Built-in Monte Carlo strategy engine, bilingual catalog, auto progression & Dry-Run mode",
-    welcome_p3: "If this open-source assistant helps you, consider leaving a free Star on GitHub",
-    btn_welcome_star: "Star on GitHub ★",
-    btn_welcome_start: "Get Started",
+    welcome_title: "Quick start",
+    guide_display: "Set the game to 16:9",
+    guide_settings: "Outside combat, press Esc → Settings → Graphics → Basic. Use Full Screen on 16:9 displays. Otherwise set Display Mode to Windowed and apply a size that fits.",
+    guide_example: "On a 2560×1600 display, try 2560×1440. Leave Windows settings unchanged.",
+    guide_where: "Stop at the opponent selection screen",
+    guide_table: "Fast travel to Scarlet Gambit. Walk up to the table and press F. When the opponent cards and Challenge button appear on the right, leave them for the assistant.",
+    guide_zoom: "Enlarge game screenshot",
+    guide_back: "Opponent selection · Click the image or press Esc to return",
+    guide_run: "Choose a mode, return to the game and press F9",
+    guide_controls: "Choose an opponent and difficulty in the console. Dry-Run shows tips. Live Auto controls the mouse. Keep the game in front and fully visible. Press F9 to stop or F12 for an emergency stop.",
+    guide_admin: "If the assistant can read the game but cannot click, use Relaunch as Admin at the top.",
+    aspect_missing: "Open or restore the game to check its resolution.",
+    aspect_native: "16:9 game window detected",
+    aspect_verified: "16:9 picture confirmed inside the black bars",
+    aspect_check: "Only 16:9 is supported. Start with the game in front to check for black bars.",
+    aspect_blocked: "No 16:9 picture detected. Try 1920×1080 or 1280×720 in Windowed mode.",
+    aspect_pause: "Paused · 16:9 required",
+    aspect_short: "Check aspect ratio",
+    aspect_pending: "Check",
+    btn_welcome_star: "Star on GitHub",
+    btn_welcome_start: "Got it",
     fb_toggle_title: "Collect Unknown / Anomaly Cards (Off by Default, UID Auto-Redacted)",
     fb_toggle_desc: "Saves only cropped shop slots or full frames with the bottom-left UID blacked out. Everything stays local until you review and submit on GitHub.",
     btn_fb_clear: "Clear All",
@@ -372,7 +400,7 @@ const I18N = {
     win_focused: "Focused",
     win_bg: "In Background",
     status_idle_h: "Ready",
-    status_idle_s: "Click Start or press F9, then switch to Silver Palace to begin.",
+    status_idle_s: "Press F9 on the Scarlet Gambit opponent screen. A 16:9 picture is required.",
     status_standby_h: "Standby · Switch to Game Window",
     status_standby_s: "Assistant is armed without stealing focus; switch to the game table to engage.",
     status_running_h: "Running",
@@ -388,7 +416,7 @@ const I18N = {
     suit_labels: { rose: "Rose", moon: "Moon", snowflake: "Snow", feather: "Feather", chaos: "Chaos", unknown: "Unknown" },
     screen_labels: {
       idle: "Idle", in_game: "In Game", shop: "Shop", victory: "Victory",
-      finale_choice: "Finale", paused_unfocused: "Standby", failsafe: "Failsafe",
+      finale_choice: "Finale", paused_unfocused: "Standby", paused_aspect: "Waiting for 16:9", failsafe: "Failsafe",
       round_banner: "Round Intro", clear_summary: "Summary", clear_rewards: "Rewards",
       clear_first_reward: "Items", modal_confirm: "Modal", stamina_popup: "Stamina Guard",
       stamina_done: "Stamina Done", all_stages_cleared: "All Cleared", single_run_done: "Run Done",
@@ -508,6 +536,7 @@ function applyLang(lang) {
     if (typeof val === "string") el.textContent = val;
   });
   $("#catalog-search").placeholder = t("search_ph");
+  $("#btn-close-guide").setAttribute("aria-label", state.lang === "zh" ? "关闭新手指南" : "Close quick start");
   const updSettingsBtn = $("#btn-update-settings");
   if (updSettingsBtn) updSettingsBtn.title = t("title_update_settings");
   updateTopbarTitle();
@@ -658,9 +687,21 @@ function renderSnapshot(snap) {
 
   // Game Window Chip
   const winChip = $("#chip-window");
+  const size = gw.width && gw.height ? `${gw.width}×${gw.height}` : "";
+  const aspect = gw.aspect || "unavailable";
+  const waiting = aspect === "blocked";
+  const checkAspect = aspect === "check";
+  const aspectText = aspect === "unavailable" ? t("aspect_missing") : `${size} · ${t("aspect_" + aspect)}`;
+  const guideStatus = $("#guide-status");
+  guideStatus.dataset.kind = aspect;
+  if (guideStatus.textContent !== aspectText) guideStatus.textContent = aspectText;
+  winChip.title = aspectText;
   if (!gw.found) {
     winChip.className = "status-chip";
     $("#chip-window-text").textContent = t("win_not_found");
+  } else if (waiting || checkAspect) {
+    winChip.className = "status-chip warning";
+    $("#chip-window-text").textContent = `${size} · ${waiting ? "≠ 16:9" : t("aspect_pending")}`;
   } else if (gw.focused) {
     winChip.className = "status-chip success";
     $("#chip-window-text").textContent = `${gw.width}×${gw.height} · ${t("win_focused")}`;
@@ -673,9 +714,12 @@ function renderSnapshot(snap) {
   const st = runner.status || "idle";
   const active = st === "running" || st === "standby" || st === "stopping";
   const orb = $("#hero-orb");
-  orb.className = `hero-orb ${st}`;
+  orb.className = `hero-orb ${waiting ? "aspect" : st}`;
 
-  if (st === "running") {
+  if ((waiting || checkAspect) && st !== "error" && st !== "stopping") {
+    $("#hero-headline").textContent = t(waiting && active ? "aspect_pause" : "aspect_short");
+    $("#hero-sub").textContent = aspectText;
+  } else if (st === "running") {
     $("#hero-headline").textContent = t("status_running_h");
     $("#hero-sub").textContent = t("status_running_s");
   } else if (st === "standby") {
@@ -864,8 +908,8 @@ function renderSnapshot(snap) {
     const dot = $(dotId);
     dot.style.background = dotColor;
     dot.classList.toggle("pulse", st === "running" || st === "standby");
-    $(titleId).textContent = miniTitle;
-    $(subId).textContent = miniSub;
+    $(titleId).textContent = waiting ? t(active ? "aspect_pause" : "aspect_short") : miniTitle;
+    $(subId).textContent = waiting ? `${size} → 1920×1080 / 1280×720` : miniSub;
     const mBtn = $(btnId);
     mBtn.textContent = active ? t("mini_stop") : t("mini_start");
     mBtn.classList.toggle("is-stop", active);
@@ -1169,6 +1213,14 @@ function formatBytesMB(bytes) {
   return `${(num / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+function openGuide() {
+  const modal = $("#welcome-modal");
+  if (modal.classList.contains("open")) return;
+  modal.classList.add("open");
+  modal.querySelector(".guide-steps").scrollTop = 0;
+  $("#btn-close-guide").focus({ preventScroll: true });
+}
+
 function renderAppMeta(appMeta) {
   const ver = appMeta.version || "1.0.0";
   const verEl = $("#sidebar-version");
@@ -1179,13 +1231,8 @@ function renderAppMeta(appMeta) {
   }
 
   const settings = appMeta.settings || {};
-  // First-Run Star Welcome Modal: strictly once per machine via settings.json
   if (settings.welcome_star_shown === false && !state.welcomeDismissedLocally) {
-    const wm = $("#welcome-modal");
-    if (wm && !wm.classList.contains("open")) {
-      wm.classList.add("open");
-      $("#btn-welcome-star")?.focus();
-    }
+    openGuide();
   }
 
   // Sync update settings inputs when not actively focused
@@ -1211,6 +1258,21 @@ function renderAppMeta(appMeta) {
 }
 
 const BUILTIN_CHANGELOG = [
+  {
+    version: "v1.0.7",
+    zh: [
+      "游戏画面仅支持 16:9。助手会检查黑边和窗口尺寸，无法确认画面比例时暂停操作，避免点偏。",
+      "控制台新增「新手指南」，可查看分辨率设置和开始位置。点击第 2 步的实机截图可放大对照。",
+      "修正「孤行之冠」漏算的初始 +5 可信度。商店和持有卡片统一核对初始加成与累计成长，避免漏算或重复计算。",
+      "按弹窗边界读取说明，复核模糊的加号和乘号。刷新商店时只复查受刷新影响的成长卡。",
+    ],
+    en: [
+      "The game picture must be 16:9. The assistant checks the window and black bars, then pauses input if it cannot confirm the aspect ratio.",
+      "Open Quick start in the console for resolution settings and the correct starting screen. Click the in-game screenshot in step 2 to enlarge it.",
+      "Solitary Crown now starts with +5 Integrity. Shop offers and owned cards use the same calculation to separate starting bonuses from accumulated growth.",
+      "The reader uses tooltip borders to isolate card text and rechecks unclear plus and multiplication signs. Rerolls only trigger checks for affected cards.",
+    ],
+  },
   {
     version: "v1.0.6",
     zh: [
@@ -1312,7 +1374,7 @@ function renderUpdateChangelog(upd) {
   const badge = $("#upd-changelog-badge");
   if (!box) return;
   const zh = state.lang === "zh";
-  const curVer = `v${state.snapshot?.app?.version || "1.0.6"}`;
+  const curVer = `v${state.snapshot?.app?.version || "1.0.7"}`;
   const latest = String(upd?.latest_version || "").trim();
   const remoteNotes = String(upd?.release_notes || "").trim();
   const hasRemoteUpdate = Boolean(
@@ -1707,6 +1769,7 @@ function bindEvents() {
   });
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
+      if ($("#guide-image-dialog").open) return;
       $("#card-modal").classList.remove("open");
       $("#update-settings-modal")?.classList.remove("open");
       if ($("#welcome-modal")?.classList.contains("open")) {
@@ -1715,7 +1778,7 @@ function bindEvents() {
     }
   });
 
-  // First-Run Star Welcome Modal & Compact Topbar Star Pill
+  // Guide and GitHub links
   const getRepoUrl = () => state.snapshot?.app?.repo_url || "https://github.com/1606835963aa/SilverCityGambler";
   const getReleasesUrl = () => state.snapshot?.app?.update?.html_url || state.snapshot?.app?.releases_url || `${getRepoUrl()}/releases`;
 
@@ -1731,8 +1794,11 @@ function bindEvents() {
   };
 
   const dismissWelcomeModal = async () => {
+    const firstUse = !state.welcomeDismissedLocally && state.snapshot?.app?.settings?.welcome_star_shown === false;
     state.welcomeDismissedLocally = true;
     $("#welcome-modal")?.classList.remove("open");
+    $("#btn-guide").focus({ preventScroll: true });
+    if (!firstUse) return;
     try {
       const res = await apiPost("/api/welcome/dismiss");
       if (!res.ok && res.message) showToast(res.message);
@@ -1745,6 +1811,19 @@ function bindEvents() {
     await openExternalSafe(getRepoUrl());
   });
   $("#btn-welcome-start")?.addEventListener("click", dismissWelcomeModal);
+  $("#btn-guide").addEventListener("click", openGuide);
+  const guideImage = $("#guide-image-dialog");
+  $("#guide-preview").addEventListener("click", () => guideImage.showModal());
+  guideImage.addEventListener("click", () => guideImage.close());
+  $("#btn-close-guide").addEventListener("click", dismissWelcomeModal);
+  $("#welcome-modal").addEventListener("keydown", (event) => {
+    if (event.key !== "Tab") return;
+    const first = $("#btn-close-guide"), last = $("#btn-welcome-start");
+    if ((event.shiftKey && event.target === first) || (!event.shiftKey && event.target === last)) {
+      event.preventDefault();
+      (event.shiftKey ? last : first).focus();
+    }
+  });
   $("#welcome-modal")?.addEventListener("click", (e) => {
     if (e.target.id === "welcome-modal") dismissWelcomeModal();
   });
