@@ -45,7 +45,7 @@
     <td width="50%" align="center">
       <img src="docs/images/preview_catalog_dark.webp" alt="Silver City Gambler Dark Mode Card Catalog" />
       <br />
-      <sub><b>Dark Mode · Bilingual Card Catalog</b> (80 cards · 49 UID-free artworks)</sub>
+      <sub><b>Dark Mode · Bilingual Card Catalog</b> (83 cards · 54 UID-free artworks)</sub>
     </td>
     <td width="50%" align="center">
       <img src="docs/images/preview_console_light.webp" alt="Silver City Gambler Light Mode Console" />
@@ -68,7 +68,7 @@
 
 No Python installation required — download the standalone Windows desktop app:
 
-1. Download `SilverCityGambler-v1.0.5-win64.zip` from **[GitHub Releases](https://github.com/1606835963aa/SilverCityGambler/releases/latest)**.
+1. Download `SilverCityGambler-v1.0.6-win64.zip` from **[GitHub Releases](https://github.com/1606835963aa/SilverCityGambler/releases/latest)**.
 2. **Extract the entire ZIP** to any folder (both ASCII and CJK paths supported), then double-click **`SilverCityGambler.exe`** to open the native desktop app (no browser tab, no console window).
 3. Launch *Silver Palace* in any **16:9** window or fullscreen, open *Scarlet Gambit*, and press **`F9`** (or click **Start**) to begin.
 
@@ -88,8 +88,9 @@ No Python installation required — download the standalone Windows desktop app:
 | :--- | :--- |
 | 🎯 **Auto Progression (I → VIII)** | Pixel-scans green clear checks `✓`, playable stages `○`, and lock icons `×`; automatically skips cleared difficulties and pushes sequentially until `8/8` clear, with retry-cap circuit breaking. |
 | 🧠 **Zero-UI Strategy Engine** | Exact top-to-bottom scoring simulator modeling Informant triggers, enchantments (Fear / Cunning / Joy / Fated), seals, and rule overrides; pairs a live deck tracker with Monte Carlo draw-EV discard search, 5-clue interest management, Fated-card unsellable protection, and drag-to-reorder positioning. |
+| 📖 **Reading new cards** | Shop offers and owned-card popups share the same Chinese and English rules for timing, conditions, targets and effect order. The assistant skips automatic purchases of unfamiliar cards when their descriptions are incomplete or their growth depends on unobserved events. |
 | 👁️ **Hybrid Vision & Selection Self-Check** | Pure-vision rank & 4-suit hand recognition (works natively across EN & ZH) with mid-deal stability waits and post-click visual selection verification + auto-repair; backed by card artwork matching and a persistent WinRT OCR worker scaling seamlessly across 720p / 1080p / 2K / 4K (16:9). |
-| 🍎 **Apple-Inspired Native Desktop App** | Zero-build Edge WebView2 desktop shell with instant Light/Dark themes & EN/ZH UI switching; includes a live console, 80-card bilingual catalog, UID-free unknown-card review queue, offline benchmark sandbox, always-on-top Mini Pill, **SHA-256 verified in-app auto-updater**, and **opt-in UID-redacted anomaly feedback**. |
+| 🍎 **Apple-Inspired Native Desktop App** | Zero-build Edge WebView2 desktop shell with instant Light/Dark themes & EN/ZH UI switching; includes a live console, 83-card bilingual catalog, UID-free unknown-card review queue, offline benchmark sandbox, always-on-top Mini Pill, **SHA-256 verified in-app auto-updater**, and **opt-in UID-redacted anomaly feedback**. |
 
 ---
 
@@ -155,13 +156,16 @@ Feel free to share what you would like to see prioritized in [GitHub Issues](htt
 
 <br />
 
-**Requirements**: Windows 10 / 11 + Python 3.10+ (uses built-in Windows WinRT OCR & Edge WebView2; no PyTorch or CUDA required).
+**Requirements** include Windows 10 or 11, Python 3.10+, Windows OCR and Edge WebView2. RapidOCR runs locally without PyTorch or CUDA.
 
 ```powershell
 # 1. Clone & install lightweight dependencies
 git clone https://github.com/1606835963aa/SilverCityGambler.git
 cd SilverCityGambler
 pip install -r requirements.txt
+
+# Optional. Install and verify the Chinese card reader. The bundled reader works without it.
+python -X utf8 tools/prepare_card_ocr.py
 
 # 2. Launch native desktop app (or double-click launch_gui.bat)
 python -X utf8 -m scarlet_gambit.gui.app
@@ -170,8 +174,8 @@ python -X utf8 -m scarlet_gambit.gui.app
 python -X utf8 -m scarlet_gambit.runner.assistant --locale auto --opponent red_rose --auto-shop --auto-progress
 python -X utf8 -m scarlet_gambit.runner.assistant --dry-run
 
-# 4. Build portable standalone Windows ZIP (outputs to dist/SilverCityGambler-v1.0.5-win64.zip)
-python -X utf8 tools/build_release.py --version v1.0.5
+# 4. Build portable standalone Windows ZIP (outputs to dist/SilverCityGambler-v1.0.6-win64.zip)
+python -X utf8 tools/build_release.py --version v1.0.6
 ```
 
 </details>
@@ -210,7 +214,7 @@ python -X utf8 tools/benchmark_sim.py --difficulties II IV VI VIII --opponent re
 ├── docs/images/               # UID-free Light & Dark desktop preview images
 ├── launch_gui.bat             # One-click Windows desktop launcher
 ├── launch_admin.bat           # Elevated CLI auto-progression launcher
-├── data/                      # V2 bilingual card DB (80 cards), rules, 49 card icons, vision templates
+├── data/                      # V2 bilingual card DB (83 cards), rules, 54 card icons, vision templates
 ├── locales/                   # Chinese (zh_CN.json) & English (en_US.json) UI lexicons
 ├── packaging/                 # PyInstaller standalone desktop entrypoint
 ├── scarlet_gambit/

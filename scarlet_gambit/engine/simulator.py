@@ -9,6 +9,7 @@ from typing import Any
 from scarlet_gambit.data_loader import CardDatabase, load_rules
 from scarlet_gambit.vision.coordinates import resolve_effective_difficulty_tier
 from .deck_tracker import DeckTracker
+from .growth import candidate_for_offer, growth_rule
 from .models import (
     OpponentConfig,
     OwnedInformant,
@@ -114,6 +115,7 @@ class HeadlessSimulator:
                     edition = "delight"
                     price += 5
                 fated = rng.random() < fated_chance
+                rule = growth_rule(card)
                 offers.append(
                     ShopOffer(
                         slot_index=slot_idx,
@@ -123,6 +125,7 @@ class HeadlessSimulator:
                         edition=edition,
                         fated=fated,
                         raw_name=card.display_name("en"),
+                        observed_multiplier=1.0 if rule and rule.basis == "insignia_triggers" else None,
                     )
                 )
             elif cat == "lager":
@@ -231,22 +234,15 @@ class HeadlessSimulator:
                     seals_used=seals_used,
                     deck_chaos_count=tracker.chaos_count,
                     deck_insignia_types=tracker.insignia_type_count,
+                    deck_insignia_count=tracker.full_deck_insignia_count,
+                    deck_shortfall=tracker.deck_shortfall,
                 )
                 decision = self.play_planner.choose_action(rstate, rng=rng)
                 idxs = sorted(decision.indices)
 
                 if decision.action == "discard" and discards_left > 0 and idxs:
                     discarded = [hand[i] for i in idxs]
-                    # Apply on_discard Informants (Betrayer, Commoner's Chronicle)
-                    face_disc = sum(
-                        1 for c in discarded if (not c.is_chaos) and (mods["all_cards_are_face"] or c.is_face)
-                    )
-                    ins_disc = sum(1 for c in discarded if c.insignia is not None)
-                    for inf in informants:
-                        if inf.card_id == "inf_betrayer" and face_disc:
-                            inf.scaled_chips += 5.0 * face_disc
-                        elif inf.card_id == "inf_commoners_chronicle" and ins_disc >= 2:
-                            clues += 5
+                    clues += self.scoring.apply_discard(discarded, informants)
                     for i in reversed(idxs):
                         hand.pop(i)
                     discards_left -= 1
@@ -269,8 +265,10 @@ class HeadlessSimulator:
                     consecutive_high_card=consec_hc,
                     deck_chaos_count=tracker.chaos_count,
                     deck_insignia_types=tracker.insignia_type_count,
+                    deck_insignia_count=tracker.full_deck_insignia_count,
+                    deck_shortfall=tracker.deck_shortfall,
                     mutate_informants=True,
-                    expected_value_mode=True,
+                    chance_rng=rng,
                 )
                 discards_left += br.discards_gained
                 score_cur += br.total_score
@@ -302,9 +300,7 @@ class HeadlessSimulator:
                         pos = self._find_deck_index(tracker.full_deck, card)
                         if pos is not None:
                             tracker.full_deck.pop(pos)
-                            for inf in informants:
-                                if inf.card_id == "inf_bandit":
-                                    inf.scaled_chips += 20
+                            self.scoring.apply_card_destroyed(card, informants)
                 consec_hc = (consec_hc + 1) if br.hand_type == "high_card" else 0
 
                 for i in reversed(idxs):
@@ -328,16 +324,9 @@ class HeadlessSimulator:
             rounds_cleared = round_num
 
             # End-of-round Informant triggers (Asceticism, Double Dealer, Professional Quaffer) & Bind held cards
-            for inf in informants:
-                if inf.card_id == "inf_asceticism" and discards_left >= 3:
-                    inf.scaled_mul_mult += 0.3
-                elif inf.card_id == "inf_double_dealer":
-                    if plays_used == 1:
-                        inf.scaled_mul_mult += 0.1
-                    else:
-                        clues += 3
-                elif inf.card_id == "inf_professional_quaffer" and lagers_used > 0:
-                    clues += lagers_used
+            clues += self.scoring.apply_round_end(
+                informants, plays_used=plays_used, discards_left=discards_left, lagers_used=lagers_used,
+            )
             for hc in hand:
                 if hc.insignia == "bind":
                     clues += 3
@@ -372,6 +361,8 @@ class HeadlessSimulator:
                     opponent=opp,
                     difficulty=difficulty,
                     deck_cards=tracker.full_deck,
+                    deck_insignia_count=tracker.full_deck_insignia_count,
+                    deck_shortfall=tracker.deck_shortfall,
                     lagers_used=lagers_used,
                     seals_used=seals_used,
                     fated_chance=fated_chance,
@@ -390,6 +381,7 @@ class HeadlessSimulator:
                     clues -= reroll_cost
                     reroll_cost += int(econ["reroll_increment"])
                     rerolls_used += 1
+                    self.scoring.apply_shop_reroll(informants)
                     offers = self._roll_shop_offers(rng, {i.card_id for i in informants}, fated_chance)
                     continue
                 if sdec.action == "buy" and 0 <= sdec.slot_index < len(offers):
@@ -417,20 +409,17 @@ class HeadlessSimulator:
                         ecstatic_cnt = sum(1 for i in informants if i.edition == "ecstatic")
                         cap = opp.informant_slots + ecstatic_cnt + (1 if off.edition == "ecstatic" else 0)
                         if len(informants) < cap:
-                            informants.append(
-                                OwnedInformant(
-                                    card_id=off.card_id,
-                                    edition=off.edition,
-                                    fated=off.fated,
-                                    buy_price=off.price,
-                                )
-                            )
+                            cdef = self.card_db.get(off.card_id)
+                            inst = candidate_for_offer(
+                                cdef, off, deck_insignia_count=tracker.full_deck_insignia_count,
+                                deck_shortfall=tracker.deck_shortfall,
+                            ) if cdef else None
+                            if inst is not None:
+                                informants.append(inst)
                     elif off.category == "seal" and off.card_id == "seal_data_leak":
                         clues += min(20, clues)
                         seals_used += 1
-                        for inf in informants:
-                            if inf.card_id == "inf_wax_collector":
-                                inf.scaled_mul_mult += 0.1
+                        self.scoring.apply_seal_used(informants)
 
         return RunResult(
             won=True,

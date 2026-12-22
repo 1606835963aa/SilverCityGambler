@@ -50,9 +50,11 @@ const I18N = {
     fb_kind_labels: {
       unknown_shop_card: "未知商店卡",
       edition_price_mismatch: "疑似漏识别版本",
+      shop_price_mismatch: "商店价格待核对",
       icon_ocr_conflict: "图文识别冲突",
       score_prediction_drift: "计分预测偏差",
       ui_stuck_unknown: "未识别界面",
+      hand_stalled: "手牌操作未推进",
     },
     hk_toggle: "启停",
     hk_stop: "急停",
@@ -175,7 +177,7 @@ const I18N = {
       common: "普通", uncommon: "非凡", rare: "稀有",
       epic: "史诗", supreme: "至高", legendary: "传奇", none: "常规",
     },
-    suit_labels: { rose: "红花", moon: "金月", snowflake: "雪花", feather: "青羽" },
+    suit_labels: { rose: "红花", moon: "金月", snowflake: "雪花", feather: "青羽", chaos: "混沌", unknown: "未识别" },
     screen_labels: {
       idle: "空闲", in_game: "对局中", shop: "商店构筑", victory: "回合胜利",
       finale_choice: "终幕选择", paused_unfocused: "失焦待命", failsafe: "已急停",
@@ -183,6 +185,7 @@ const I18N = {
       clear_first_reward: "首通/道具", modal_confirm: "玩法弹窗", stamina_popup: "体力弹窗",
       stamina_done: "体力完成", all_stages_cleared: "全部通关", single_run_done: "本局完成",
       stopped_unconfirmed: "未确认停机", paused_menu: "游戏已暂停",
+      waiting_manual_selection: "等待手动选牌结束", waiting_action_confirmation: "等待游戏确认",
       failure: "挑战失败", level_select: "难度选择", opponent_select: "对手选择",
     },
     win_badge: "胜利",
@@ -255,9 +258,11 @@ const I18N = {
     fb_kind_labels: {
       unknown_shop_card: "Unknown Shop Card",
       edition_price_mismatch: "Edition Mismatch",
+      shop_price_mismatch: "Unverified shop price",
       icon_ocr_conflict: "Icon/OCR Conflict",
       score_prediction_drift: "Score Drift",
       ui_stuck_unknown: "Unrecognized UI",
+      hand_stalled: "Hand action stalled",
     },
     hk_toggle: "Toggle",
     hk_stop: "Stop",
@@ -380,7 +385,7 @@ const I18N = {
       common: "Common", uncommon: "Uncommon", rare: "Rare",
       epic: "Epic", supreme: "Supreme", legendary: "Legendary", none: "Standard",
     },
-    suit_labels: { rose: "Rose", moon: "Moon", snowflake: "Snow", feather: "Feather" },
+    suit_labels: { rose: "Rose", moon: "Moon", snowflake: "Snow", feather: "Feather", chaos: "Chaos", unknown: "Unknown" },
     screen_labels: {
       idle: "Idle", in_game: "In Game", shop: "Shop", victory: "Victory",
       finale_choice: "Finale", paused_unfocused: "Standby", failsafe: "Failsafe",
@@ -388,6 +393,7 @@ const I18N = {
       clear_first_reward: "Items", modal_confirm: "Modal", stamina_popup: "Stamina Guard",
       stamina_done: "Stamina Done", all_stages_cleared: "All Cleared", single_run_done: "Run Done",
       stopped_unconfirmed: "Stopped (Unconfirmed)", paused_menu: "Paused",
+      waiting_manual_selection: "Manual selection", waiting_action_confirmation: "Waiting for game",
       failure: "Defeat", level_select: "Difficulty", opponent_select: "Opponent",
     },
     win_badge: "Win",
@@ -619,7 +625,7 @@ function renderSnapshot(snap) {
   const counts = snap.counts || {};
 
   // Badges
-  $("#badge-cards").textContent = counts.cards_total ?? 80;
+  $("#badge-cards").textContent = counts.cards_total ?? "—";
   const pCount = counts.pending_total ?? 0;
   const pBadge = $("#badge-pending");
   pBadge.textContent = pCount;
@@ -790,7 +796,7 @@ function renderSnapshot(snap) {
         (c) => `
         <div class="playing-card ${c.selected ? "selected" : ""}">
           <span class="rank suit-${escapeHtml(c.suit)}">${escapeHtml(c.rank)}</span>
-          <span class="suit-tag suit-${escapeHtml(c.suit)}">${escapeHtml(suitNames[c.suit] || c.suit)}</span>
+            <span class="suit-tag suit-${escapeHtml(c.suit)}">${escapeHtml(c.insignia === "chaos" ? suitNames.chaos : suitNames[c.suit] || c.suit)}</span>
         </div>`
       )
       .join("");
@@ -1206,6 +1212,21 @@ function renderAppMeta(appMeta) {
 
 const BUILTIN_CHANGELOG = [
   {
+    version: "v1.0.6",
+    zh: [
+      "中文商店和知情者弹窗使用 PP-OCRv5 读字，保留原有文字定位和战斗数字识别。读数不清时会重新核对原图。",
+      "新卡按完整说明判断触发条件和加成顺序，区分同花色张数与同族牌型。支持的成长卡会核对当前数值后再估价和计分。",
+      "商店价格缺失时单独识别购买按钮。出牌和弃牌后等待游戏确认，再更新手牌和成长状态。",
+      "改善混沌牌、宽屏窗口和结算过场识别，减少重复操作和通关误判。图鉴收录 83 张卡牌。",
+    ],
+    en: [
+      "Chinese shop descriptions and Informant tooltips use PP-OCRv5 with the existing text detector and combat HUD reader. Ambiguous values are checked against the image.",
+      "New card rules distinguish same-suit counts from Flush hands and preserve effect order. Supported growth cards use observed values for valuation and scoring.",
+      "Missing prices are read from the Buy button. The assistant waits for confirmation after playing or discarding before updating the hand and growth counters.",
+      "Improved Chaos card detection, widescreen input alignment and final-round recognition. The catalog contains 83 cards.",
+    ],
+  },
+  {
     version: "v1.0.5",
     zh: [
       "商店 HUD 改用宽区域自适应白字识别，彻底修复进入商店后线索数切字、漏读知情者/火漆印章与「使用」按钮的问题",
@@ -1291,7 +1312,7 @@ function renderUpdateChangelog(upd) {
   const badge = $("#upd-changelog-badge");
   if (!box) return;
   const zh = state.lang === "zh";
-  const curVer = `v${state.snapshot?.app?.version || "1.0.5"}`;
+  const curVer = `v${state.snapshot?.app?.version || "1.0.6"}`;
   const latest = String(upd?.latest_version || "").trim();
   const remoteNotes = String(upd?.release_notes || "").trim();
   const hasRemoteUpdate = Boolean(
@@ -1468,9 +1489,11 @@ function renderFeedbackView() {
   const kindClass = {
     unknown_shop_card: "warning",
     edition_price_mismatch: "info",
+    shop_price_mismatch: "warning",
     icon_ocr_conflict: "danger",
     score_prediction_drift: "danger",
     ui_stuck_unknown: "warning",
+    hand_stalled: "warning",
   };
 
   gridEl.innerHTML = items

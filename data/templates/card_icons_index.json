@@ -40,6 +40,11 @@
     "icon": "data/card_icons/inf_complete_set.png"
   },
   {
+    "id": "inf_coronation",
+    "category": "informant",
+    "icon": "data/card_icons/inf_coronation.png"
+  },
+  {
     "id": "inf_crescent_crown",
     "category": "informant",
     "icon": "data/card_icons/inf_crescent_crown.png"
@@ -110,6 +115,16 @@
     "icon": "data/card_icons/inf_multitude_crown.png"
   },
   {
+    "id": "inf_privilege",
+    "category": "informant",
+    "icon": "data/card_icons/inf_privilege.png"
+  },
+  {
+    "id": "inf_professional_quaffer",
+    "category": "informant",
+    "icon": "data/card_icons/inf_professional_quaffer.png"
+  },
+  {
     "id": "inf_public_trust_crown",
     "category": "informant",
     "icon": "data/card_icons/inf_public_trust_crown.png"
@@ -128,6 +143,16 @@
     "id": "inf_shared_joy_crown",
     "category": "informant",
     "icon": "data/card_icons/inf_shared_joy_crown.png"
+  },
+  {
+    "id": "inf_solitary_crown",
+    "category": "informant",
+    "icon": "data/card_icons/inf_solitary_crown.png"
+  },
+  {
+    "id": "inf_spy",
+    "category": "informant",
+    "icon": "data/card_icons/inf_spy.png"
   },
   {
     "id": "inf_succession_crown",

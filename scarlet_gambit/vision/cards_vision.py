@@ -17,7 +17,7 @@ REPO_ROOT = resource_path()
 DEFAULT_GLYPHS_PATH = resource_path("data", "templates", "glyphs.npz")
 LEGACY_GLYPHS_PATH = resource_path("自动化", "templates", "glyphs.npz")
 
-SEARCH_X0, SEARCH_X1 = 360, 1560  # Widened from 480..1470 to support Argos 10-card hands
+SEARCH_X0, SEARCH_X1 = 285, 1635
 SEARCH_Y0, SEARCH_Y1 = 725, 1010  # Strictly below bright Play/Discard buttons (y=665..720)
 
 NORM_H = 30
@@ -43,6 +43,7 @@ class CardVisionResult:
     rank_distance: float
     rank_margin: float
     suit_votes: int
+    insignia: str | None = None
 
 
 def load_rgb_image(path: str | Path) -> np.ndarray:
@@ -224,8 +225,8 @@ def _merge_candidates(
     return merged
 
 
-def _glyph_mask_from_roi(roi_gray: np.ndarray) -> np.ndarray | None:
-    dark = (roi_gray < 110).astype(np.uint8)
+def _glyph_mask_from_roi(roi_gray: np.ndarray, threshold: int = 110) -> np.ndarray | None:
+    dark = (roi_gray < threshold).astype(np.uint8)
     n, _, stats, _ = cv2.connectedComponentsWithStats(dark, 8)
     keep: list[int] = []
     for j in range(1, n):
@@ -238,7 +239,65 @@ def _glyph_mask_from_roi(roi_gray: np.ndarray) -> np.ndarray | None:
     y1 = min(int(stats[j][1]) for j in keep)
     x2 = max(int(stats[j][0] + stats[j][2]) for j in keep)
     y2 = max(int(stats[j][1] + stats[j][3]) for j in keep)
+    # A glyph must be anchored near this slot's leading edge. Drifting anchors indicate a wrong grid.
+    if x1 > 18 or x2 >= roi_gray.shape[1]:
+        return None
     return dark[y1:y2, x1:x2]
+
+
+def _card_surface(rgb: np.ndarray) -> np.ndarray:
+    """Locate a row of cards independently of rank, including silver faces without white paper."""
+    lo = rgb.min(axis=2)
+    spread = rgb.max(axis=2) - lo
+    return ((lo > 155) & (spread < 48)) | ((lo >= 42) & (spread <= 9))
+
+
+def _aligned_edges(rgb: np.ndarray, top: int, bottom: int) -> np.ndarray:
+    """Find columns bounded by both card edges regardless of the color inside them."""
+    def edge(y: int) -> np.ndarray:
+        strip = rgb[y - 4:y + 4, SEARCH_X0:SEARCH_X1].astype(np.int16)
+        delta = np.abs(strip[4:].mean(axis=0) - strip[:4].mean(axis=0))
+        return delta.max(axis=1) > 40
+
+    paired = edge(top) & edge(bottom + 1)
+    return np.convolve(paired, np.ones(13), mode="same") >= 10
+
+
+def _slot_pitch(gray: np.ndarray, geom: dict[str, Any], count: int) -> float:
+    """Fit repeated vertical dividers. The last card can expose its full width in a fan."""
+    left, top = geom["left"], geom["top"]
+    width, height = geom["width"], geom["height"]
+    uniform = width / count
+    last_width = round(height * 0.71)
+    if count < 4 or uniform >= last_width:
+        return uniform
+    row = gray[top + 5:top + height - 5, left:left + width].astype(np.int16)
+    # Long straight edges contribute more than short ink strokes inside the cards.
+    energy = np.minimum(np.abs(np.diff(row, axis=1)), 45).mean(axis=0)
+    peaks = cv2.dilate(energy[None, :], np.ones((1, 3), np.uint8))[0]
+    spans = np.arange(round((count - 1) * uniform), width - last_width - 1, -1)
+    pitches = spans / (count - 1)
+    boundaries = np.rint(pitches[:, None] * np.arange(1, count)).astype(int) - 1
+    scores = np.minimum(peaks[boundaries], 19).mean(axis=1)
+    best = int(scores.argmax())
+    return float(pitches[best]) if scores[best] > scores[0] + 3 else uniform
+
+
+def _silver_face(patch: np.ndarray) -> bool:
+    """A Chaos face has achromatic, curved light bands over textured gray across the slot."""
+    if patch.size == 0 or float((np.ptp(patch, axis=2) <= 12).mean()) < 0.92:
+        return False
+    gray = cv2.cvtColor(patch, cv2.COLOR_RGB2GRAY)
+    if not 65 <= gray.mean() <= 152 or (gray < 140).mean() < 0.6:
+        return False
+    # Reject empty/flat gaps, pasted text, linear fades and high-frequency capture noise.
+    smooth = cv2.GaussianBlur(gray, (5, 5), 1.1)
+    if smooth.std() < 17 or np.mean(smooth >= 155) < 0.018:
+        return False
+    dx = cv2.Sobel(smooth, cv2.CV_32F, 1, 0)
+    dy = cv2.Sobel(smooth, cv2.CV_32F, 0, 1)
+    return all(float((gradient > 32).mean()) > 0.025 and float((gradient < -32).mean()) > 0.025
+               for gradient in (dx, dy))
 
 
 class HandVisionReader:
@@ -247,15 +306,25 @@ class HandVisionReader:
     def __init__(self, bank: GlyphTemplateBank | None = None):
         self.bank = bank or GlyphTemplateBank.load()
 
+    def _read_rank(self, roi: np.ndarray) -> dict[str, Any]:
+        mask = _glyph_mask_from_roi(roi)
+        best = self.bank.classify(mask) if mask is not None else {"ok": False}
+        if best["ok"] and best["distance"] < 35.0:
+            return best
+        # Resampling can split a thin stroke off the glyph. Derive a second ink
+        # threshold from the local paper contrast, then compare the complete shapes.
+        threshold, _ = cv2.threshold(roi, 0, 255, cv2.THRESH_BINARY | cv2.THRESH_OTSU)
+        adaptive = _glyph_mask_from_roi(roi, int(threshold) + 1)
+        if adaptive is not None:
+            candidate = self.bank.classify(adaptive)
+            if candidate["ok"] and (not best["ok"] or candidate["distance"] < best["distance"]):
+                return candidate
+        return best
+
     def detect_hand_geometry(self, rgb_any: np.ndarray) -> dict[str, Any] | None:
         rgb = normalize_to_logical_1080p(rgb_any)
         h, w = rgb.shape[:2]
-        cmin = rgb.min(axis=2)
-        cmax = rgb.max(axis=2)
-        white = cmin > 150
-        # Neutral cream/white card paper mask excludes warm character skin & red dresses above cards
-        paper = (cmin > 155) & ((cmax - cmin) < 48)
-        area = white[SEARCH_Y0:SEARCH_Y1, SEARCH_X0:SEARCH_X1]
+        area = _card_surface(rgb[SEARCH_Y0:SEARCH_Y1, SEARCH_X0:SEARCH_X1])
         if area.size == 0:
             return None
         row_count = area.sum(axis=1)
@@ -269,9 +338,13 @@ class HandVisionReader:
         # and unselected cards sit contiguously, so non-adjacent raised cards never split the hand.
         band_y0 = max(main_top, bottom - 150)
         band_y1 = min(h, max(band_y0 + 45, bottom - 45))
-        band = white[band_y0:band_y1, SEARCH_X0:SEARCH_X1]
+        band = area[band_y0 - SEARCH_Y0:band_y1 - SEARCH_Y0]
         col_count = band.sum(axis=0)
         active = col_count > 12
+        # Cards share a baseline and a top edge, even when their faces have no paper pixels.
+        row_top = SEARCH_Y0 + int(np.argmax(np.diff(row_count.astype(np.int32), prepend=0)))
+        if 120 <= bottom - row_top <= 210 and row_top > 775:
+            active |= _aligned_edges(rgb, row_top, bottom)
         if not active.any():
             return None
 
@@ -308,11 +381,11 @@ class HandVisionReader:
         left = int(best_seg[0] + SEARCH_X0)
         right = int(best_seg[1] + SEARCH_X0)
         width = right - left + 1
+        if abs((left + right) / 2 - LOGICAL_W / 2) > 75:
+            return None
 
-        # 1. Measure the crisp full-row clean card top edge within [left..right].
-        # Unselected cards form a flat horizontal paper band (~90-100% of hand width),
-        # whereas bright character outfits above the cards only touch a narrow partial width.
-        paper_sub = paper[SEARCH_Y0 : min(bottom + 1, h), max(0, left) : min(right + 1, w)]
+        # Measure the full-row top separately from narrow raised faces or fragments of clothing.
+        paper_sub = area[:bottom + 1 - SEARCH_Y0, left - SEARCH_X0:right + 1 - SEARCH_X0]
         paper_row_sums = paper_sub.sum(axis=1)
         clean_row_thresh = max(220, int(width * 0.55))
         clean_rows = np.where(paper_row_sums >= clean_row_thresh)[0]
@@ -346,7 +419,7 @@ class HandVisionReader:
 
         # Widened width bounds: supports 4 cards (~440px) up to 12 cards (~1200px)
         layout = None
-        if 380 <= width <= 1220:
+        if 380 <= width <= 1340:
             if has_raised and 120 <= height <= 320:
                 layout = "selected"
             elif top <= 775 and 120 <= height <= 300:
@@ -386,43 +459,61 @@ class HandVisionReader:
         gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
         top, left, width, height = geom["top"], geom["left"], geom["width"], geom["height"]
 
-        # Try expected_count first (if provided), else estimated_count and neighbors
-        if expected_count is not None and 1 <= expected_count <= 12:
-            counts_to_try = [expected_count]
-        else:
-            est = geom["estimated_count"]
-            counts_to_try = [est]
-            for delta in (-1, 1):
-                c = est + delta
-                if 1 <= c <= 12 and c not in counts_to_try:
-                    counts_to_try.append(c)
+        # A HUD count proposes a grid. During dealing the visible row can still be shorter.
+        est = geom["estimated_count"]
+        counts_to_try = list(dict.fromkeys(
+            n for n in (expected_count, est, est - 1, est + 1)
+            if n and 1 <= n <= 14 and 60 <= width / n <= 136
+        ))
 
         best_attempt: tuple[float, list[CardVisionResult], dict[str, Any]] | None = None
         for card_n in counts_to_try:
-            slot_w = width / float(card_n)
+            slot_w = _slot_pitch(gray, geom, card_n)
+            overlapping = width - card_n * slot_w > 6
             cards: list[CardVisionResult] = []
             details: list[dict[str, Any]] = []
             ok_all = True
             total_dist = 0.0
+            unreadable = 0
             for i in range(card_n):
-                sx = left + int(round(i * slot_w)) + 4
-                roi = gray[top + 4 : top + 55, sx : sx + 64]
+                x0 = left + int(round(i * slot_w))
+                x1 = left + int(round((i + 1) * slot_w))
+                sx = x0 + 4
+                cx = (x0 + x1) // 2
+                cy = top + height // 2
+                face = rgb[top + 6:top + min(height - 6, 160), x0 + 7:x1 - 7]
+                if _silver_face(face):
+                    cards.append(CardVisionResult(i, "∅", "unknown", cx, cy, 0.0, 0.0, 0, "chaos"))
+                    details.append({"slot": i, "insignia": "chaos"})
+                    continue
+                roi = gray[top + 4 : top + 55, sx : min(sx + 64, x1)]
                 if roi.shape[0] < 40 or roi.shape[1] < 30:
                     ok_all = False
                     break
-                mask = _glyph_mask_from_roi(roi)
-                if mask is None:
-                    ok_all = False
-                    break
-                cls = self.bank.classify(mask)
+                cls = self._read_rank(roi)
+                # A crowded hand can overlap at normal glyph size or be horizontally compressed.
+                # Compare both against the same templates and keep the stronger match.
+                if card_n == expected_count and not overlapping and slot_w < DEFAULT_CARD_PITCH * 0.9:
+                    expanded = cv2.resize(roi, None, fx=DEFAULT_CARD_PITCH / slot_w, fy=1)
+                    alt = self._read_rank(expanded)
+                    if alt["ok"] and (not cls["ok"] or alt["distance"] < cls["distance"]):
+                        cls = alt
                 details.append({"slot": i, **cls})
-                if not cls["ok"]:
-                    ok_all = False
-                    break
-                total_dist += cls["distance"]
                 suit, votes = classify_suit_patch(rgb, sx, top, int(round(slot_w)))
-                cx = left + int(round((i + 0.5) * slot_w))
-                cy = top + height // 2
+                surface_fraction = float(_card_surface(face).mean())
+                if not cls["ok"] or suit == "unknown" or surface_fraction < 0.30:
+                    # Only a HUD-backed, occupied slot may be skipped. A missing slot invalidates
+                    # the grid, otherwise centers on either side of a gap could move by a card.
+                    unreadable += 1
+                    has_face = (float((face.min(axis=2) > 155).mean()) >= 0.55 or
+                                (face.std(axis=(0, 1)).max() > 18 and np.ptp(face, axis=2).mean() > 15))
+                    if card_n != expected_count or unreadable * 3 > card_n or not has_face:
+                        ok_all = False
+                        break
+                    cards.append(CardVisionResult(i, "?", "unknown", cx, cy, MAX_MATCH_DISTANCE, 0.0, 0))
+                    total_dist += MAX_MATCH_DISTANCE
+                    continue
+                total_dist += cls["distance"]
                 cards.append(
                     CardVisionResult(
                         slot=i,
@@ -438,8 +529,9 @@ class HandVisionReader:
             if ok_all and len(cards) == card_n:
                 avg_dist = total_dist / card_n
                 if best_attempt is None or avg_dist < best_attempt[0]:
-                    best_attempt = (avg_dist, cards, {"layout": "clean", "card_count": card_n, "details": details, "geom": geom})
-                if expected_count is not None or avg_dist < 35.0:
+                    best_attempt = (avg_dist, cards, {"layout": "clean", "card_count": card_n, "details": details,
+                                                      "geom": {**geom, "estimated_count": card_n, "slot_pitch": slot_w}})
+                if card_n == expected_count or avg_dist < 35.0:
                     break
 
         if best_attempt is None:
@@ -546,16 +638,14 @@ class HandVisionReader:
         h, w = after.shape[:2]
         y0 = max(0, top - 52)
         y1 = min(h, max(y0 + 1, top - 10))
-        sw = width / float(card_count)
+        sw = float(clean_geom.get("slot_pitch", width / float(card_count)))
         pad = max(10, int(round(sw * 0.14)))
 
-        def _paper_ratio(img: np.ndarray, x0: int, x1: int) -> float:
+        def _surface_ratio(img: np.ndarray, x0: int, x1: int) -> float:
             patch = img[y0:y1, x0:x1]
             if patch.size == 0:
                 return 0.0
-            cmin = patch.min(axis=2)
-            cmax = patch.max(axis=2)
-            return float(((cmin > 155) & ((cmax - cmin) < 48)).mean())
+            return float(_card_surface(patch).mean())
 
         selected: set[int] = set()
         ratios: list[float] = []
@@ -565,10 +655,10 @@ class HandVisionReader:
             if sx1 <= sx0:
                 ratios.append(0.0)
                 continue
-            ra = _paper_ratio(after, sx0, sx1)
+            ra = _surface_ratio(after, sx0, sx1)
             ratios.append(round(ra, 3))
             if base is not None:
-                rb = _paper_ratio(base, sx0, sx1)
+                rb = _surface_ratio(base, sx0, sx1)
                 patch_a = after[y0:y1, sx0:sx1]
                 patch_b = base[y0:y1, sx0:sx1]
                 mad = float(np.abs(patch_a.astype(np.int16) - patch_b.astype(np.int16)).mean()) if patch_a.size else 0.0
@@ -593,7 +683,4 @@ class HandVisionReader:
         patch = rgb[y0:y1, x0:x1]
         if patch.size == 0:
             return False
-        cmin = patch.min(axis=2)
-        cmax = patch.max(axis=2)
-        paper_ratio = float(((cmin > 150) & ((cmax - cmin) < 55)).mean())
-        return paper_ratio >= 0.25
+        return float(_card_surface(patch).mean()) >= 0.25

@@ -837,7 +837,7 @@ class TestRunnerVisionDataSeam(unittest.TestCase):
         self.assertIn("repair_select_card_2", reasons)
         self.assertIn("repair_deselect_card_6", reasons)
         self.assertEqual(reasons[-1], "confirm_play")
-        self.assertEqual(bot_fix._round_plays_left, 3)
+        self.assertEqual(bot_fix._round_plays_left, 4)  # Await game acknowledgement.
 
         # 3. Persistent mismatch after max retries -> REFUSE to play broken hand, click Reset instead!
         sink_rst = FakeInputSink()
@@ -880,7 +880,7 @@ class TestRunnerVisionDataSeam(unittest.TestCase):
         self.assertEqual(bot_dry.step_once(), "in_game_play")
         self.assertNotIn("reset_failed_selection", [a.reason for a in sink_dry.actions])
 
-        # 5. Stuck selected hand for 2 consecutive ticks auto-clicks Reset
+        # 5. A selection made outside the runner's click sequence belongs to the player.
         sink_stuck = FakeInputSink()
         bot_stuck = ScarletGambitAssistant(
             RunnerConfig(save_unknown_cards=False),
@@ -895,9 +895,9 @@ class TestRunnerVisionDataSeam(unittest.TestCase):
             hand_reader=StubHandReader("selected"),
             logger=lambda _: None,
         )
-        self.assertEqual(bot_stuck.step_once(), "waiting_clean_hand")
-        self.assertEqual(bot_stuck.step_once(), "in_game_reset_hand")
-        self.assertEqual([a.reason for a in sink_stuck.actions if a.kind == "click"], ["reset_stuck_selection"])
+        self.assertEqual(bot_stuck.step_once(), "waiting_manual_selection")
+        self.assertEqual(bot_stuck.step_once(), "waiting_manual_selection")
+        self.assertFalse(sink_stuck.actions)
 
     def test_optional_free_time_claim_count_drain_and_refill_guard(self) -> None:
         """Issue #1 part 2: default off; count limit; drain with [-] adjustment; ironclad anti-crystal popup guard."""
@@ -2766,8 +2766,9 @@ class TestRunnerVisionDataSeam(unittest.TestCase):
             on_telemetry=telem2.append,
             logger=lambda _: None,
         )
-        for expected_out in ("shop_buy", "shop_next_round", "shop_buy", "shop_next_round", "shop_buy", "shop_reorder", "shop_next_round", "in_game_discard", "in_game_play"):
+        for expected_out in ("shop_buy", "shop_next_round", "shop_buy", "shop_next_round", "shop_buy", "shop_reorder_unconfirmed", "shop_next_round", "in_game_discard", "in_game_play"):
             self.assertEqual(bot2.step_once(), expected_out)
+        self.assertFalse(any(a.kind == "drag" for a in bot2.input_sink.actions))
         # Pair of Aces with Debut + Ensemble (2 face triggers * +6 = +12 mult -> 14 mult) + Betrayer (+20 chips -> 72 chips) = 72 * 14 = 1008.0!
         self.assertEqual(telem2[-1]["last_decision"]["expected_score"], 1008.0)
 
@@ -4341,7 +4342,7 @@ class TestRunnerVisionDataSeam(unittest.TestCase):
             def detect_hand_geometry(self, rgb):
                 return {"layout": "clean", "estimated_count": 8, "left": 450, "right": 1470, "bottom": 940}
 
-            def read_hand(self, rgb):
+            def read_hand(self, rgb, expected_count=None):
                 # Pair of Aces with 'seize' insignia guarantees playing >= 1 insignia card (counter 1 + 2 = 3 -> +1 discard, rem=1)
                 cards = [
                     SimpleNamespace(slot=0, rank="A", suit="moon", insignia="seize", center_x=540, center_y=830),

@@ -1,134 +1,270 @@
-"""Generic bilingual rule compiler for unseen/unregistered Scarlet Gambit shop cards.
-
-Compiles clean OCR card effect text (from RapidOCR or WinRT) directly into standard
-`CardDef` effect primitives understood natively by `ScoringEngine` and `ShopPlanner`,
-eliminating the need to manually ingest every new card before the bot can evaluate,
-buy, order, and score it.
-"""
-
+"""Compile complete bilingual card descriptions into the engine's native effects."""
 from __future__ import annotations
 
+from functools import lru_cache
 import hashlib
+import json
 import re
-from typing import Any, Sequence
+import unicodedata
+from types import MappingProxyType
+from typing import Mapping, Sequence
 
-from scarlet_gambit.data_loader import CardDef, LocalePack, normalize_text
+from scarlet_gambit.data_loader import CardDef, LocalePack, load_rules, normalize_text
+from scarlet_gambit.engine.growth import GrowthRule
+from .rule_grammar import Effect, event_clause, hand_name, scoring_clause, suit_name
 
-# Strip bottom edition / tag lines on Informants before compiling base card rules,
-# since ShopOffer.edition / ShopOffer.fated already models those independently.
-_RX_EDITION_LINE = re.compile(
-    r"(?:宿命|狡猾|恐惧|愉悦|狂喜|狂热|Fated|Cunning|Fear|Delight|Ecstatic)\s*[:：]\s*"
-    r"(?:无法卖出或摧毁|无法卖出|可信度\s*\+\s*10|\+\s*10\s*可信度|传闻\s*\+\s*50|\+\s*50\s*传闻|"
-    r"[x×]\s*1\.5\s*可信度|可信度\s*[x×]\s*1\.5|"
-    r"知情者(?:数量)?上限\s*\+\s*1|Cannot\s*be\s*sold[^.;\n]*|\+10\s*Mult|\+50\s*Chips|"
-    r"[x×]\s*1\.5\s*Mult|\+1\s*Informant\s*Slot)",
-    re.IGNORECASE,
-)
 
-_RX_MERGED_SUIT_CLAUSE = re.compile(
-    r"([^，,；;。\n]*?)(?:视[为作]\s*同[一]?\s*[花族]色|[花族]色\s*视[为作]\s*相同|"
-    r"(?:count|treat(?:ed)?|consider(?:ed)?|share)\s+(?:as\s+)?(?:the\s+)?same\s+suit|"
-    r"are\s+(?:the\s+)?same\s+suit|same\s+suit)",
-    re.IGNORECASE,
-)
+@lru_cache(maxsize=1)
+def _levels() -> dict:
+    return load_rules()["hand_types"]
 
-_RX_CURRENT_MUL = re.compile(
-    r"(?:当前可信度|Current\s*Mult)\s*[x×]\s*(\d+(?:\.\d+)?)",
-    re.IGNORECASE,
-)
-_RX_CURRENT_MULT_ADD = re.compile(
-    r"(?:当前可信度|Current\s*Mult)\s*\+\s*(\d+(?:\.\d+)?)",
-    re.IGNORECASE,
-)
-_RX_CURRENT_CHIPS_ADD = re.compile(
-    r"(?:当前传闻|Current\s*Chips)\s*\+\s*(\d+(?:\.\d+)?)",
-    re.IGNORECASE,
-)
 
-_HAND_TYPE_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("straight_flush", ("同花顺", "族中秘闻", "straight flush")),
-    ("four_of_a_kind", ("四条", "四彩族", "四彩", "four of a kind")),
-    ("full_house", ("葫芦", "三二互证", "full house")),
-    ("flush", ("同花", "同族", "flush")),
-    ("straight", ("顺子", "连环", "straight")),
-    ("three_of_a_kind", ("三条", "三方", "three of a kind")),
-    ("two_pair", ("两对", "双发", "two pair")),
-    ("one_pair", ("一对", "成对", "one pair", "pair")),
-    ("high_card", ("高牌", "散证", "high card")),
-)
+def normalize_rule(text: str) -> str:
+    """Join OCR line breaks without conflating adjacent English words or dropping operators."""
+    text = unicodedata.normalize("NFKC", text).replace("×", "x").replace("≥", ">=")
+    text = re.sub(r"\s+", " ", text).strip()
+    text = re.sub(r"\s*:\s*", ":", text)
+    text = re.sub(r"\s*,\s*(?=[\u4e00-\u9fff])", ",", text)
+    text = re.sub(r"(?<=[\u4e00-\u9fff]) (?=[\u4e00-\u9fff0-9])|(?<=\d) (?=[\u4e00-\u9fff0-9])", "", text)
+    return text.strip(" 。.;")
 
-_SUIT_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("moon", ("月牙", "金月", "moon", "crescent")),
-    ("rose", ("蔷薇", "玫瑰", "rose")),
-    ("snowflake", ("雪花", "霜雪", "snowflake", "frost")),
-    ("feather", ("羽毛", "长风", "feather")),
+
+# Only complete, matching edition lines are annotations. Their bonuses are on the owned instance.
+_TAGS = {
+    "fated": r"(?:宿命|Fated):\s*(?:无法卖出(?:或摧毁)?|cannot be sold(?: or destroyed)?)",
+    "fear": r"(?:恐惧|Fear):\s*(?:传闻\s*\+\s*50|\+\s*50\s*(?:传闻|chips))",
+    "cunning": r"(?:狡猾|Cunning):\s*(?:可信度\s*\+\s*10|\+\s*10\s*(?:可信度|mult|integrity))",
+    "delight": r"(?:愉悦|狂喜|Delight):\s*(?:可信度\s*x\s*1\.5|x\s*1\.5\s*(?:可信度|mult|integrity))",
+    "ecstatic": r"(?:狂热|Ecstatic):\s*(?:知情者(?:数量)?上限\s*\+\s*1|\+1 informant slot)",
+}
+_TAG_ENDS = {key: re.compile(pattern + r"$", re.I) for key, pattern in _TAGS.items()}
+_COUNTER = re.compile(
+    r"(当前可信度|当前传闻|当前秘密线索|Current (?:Chips|Mult|Integrity|Insider Info))\s*([+x])\s*(\d{1,7}(?:\.\d{1,4})?)$", re.I,
 )
 
 
-def _detect_hand_type(text: str, locales: Sequence[LocalePack] = ()) -> str | None:
-    for loc in locales:
-        ht = loc.detect_hand_type(text)
-        if ht:
-            return ht
-    low = text.lower()
-    for ht, tokens in _HAND_TYPE_PATTERNS:
-        if any(tok in low for tok in tokens):
-            return ht
+@lru_cache(maxsize=128)
+def rule_metadata(text: str) -> tuple[str, frozenset[str], Mapping[str, float]] | None:
+    """Keep each displayed unit separate. A second value for one unit is ambiguous."""
+    counters: dict[str, float] = {}
+    tags: set[str] = set()
+    while text:
+        for key, pattern in _TAG_ENDS.items():
+            m = pattern.search(text)
+            if m:
+                if key in tags or (key != "fated" and tags - {"fated"}):
+                    return None
+                tags.add(key)
+                break
+        else:
+            m = _COUNTER.search(text)
+            if not m:
+                break
+            chips = m[1].casefold() in ("当前传闻", "current chips")
+            clues = m[1].casefold() in ("当前秘密线索", "current insider info")
+            if (chips or clues) and m[2] != "+":
+                return None
+            name = "clues" if clues else "chips" if chips else "mult" if m[2] == "+" else "mul_mult"
+            if name in counters or (name == "mul_mult" and float(m[3]) < 1):
+                return None
+            counters[name] = float(m[3])
+        text = text[:m.start()].rstrip(" 。.,;")
+    return text, frozenset(tags), MappingProxyType(counters)
+
+
+def _passive(text: str) -> list[Effect] | None:
+    def modify(rule: str, value: int | None = None) -> Effect:
+        return {"trigger": "passive_rule", "op": "modify_rule", "rule": rule,
+                **({"value": value} if value is not None else {})}
+
+    deltas = []
+    for part in re.split(r"\s*,\s*", text):
+        m = re.fullmatch(r"(手牌上限|(?:每回合)?弃牌次数|(?:maximum )?hand size|discards?(?: per round)?)\s*([+-])\s*([1-9])", part, re.I)
+        if not m:
+            break
+        kind = "hand_size_delta" if ("手牌" in m[1] or "hand" in m[1].lower()) else "discards_delta"
+        deltas.append(modify(kind, int(m[2] + m[3])))
+    else:
+        return deltas
+    rules = {
+        "all_played_cards_score": r"每张打出的传闻都会被计分|all played cards score|every played card counts in scoring",
+        "all_cards_are_face": r"所有传闻(?:均|都)?视为人物传闻|all cards (?:are(?: considered)?|count as) face cards",
+        "four_card_flush_straight": (
+            r"同族(?:类型)?(?:和|与|、)连环(?:类型)?(?:只需|仅需|可以由)4张(?:传闻)?(?:组成)?|"
+            r"flush(?:es)? and straights? (?:require|need|can be formed with) (?:only )?4 cards"
+        ),
+        "shortcut_straight": (
+            r"连环(?:类型)?(?:可以|可)跳过1个点数|straights? (?:can |may )?(?:have|allow) a gap of 1|"
+            r"straights can be made with gaps of 1 rank"
+        ),
+    }
+    for rule, pattern in rules.items():
+        if re.fullmatch(pattern, text, re.I):
+            return [modify(rule)]
+    if re.fullmatch(r"回合开始时,?增加1张混沌印记传闻到牌组中|at (?:the )?start of (?:the )?round,? add (?:one|1) chaos card to (?:the |your )?deck", text, re.I):
+        return [{"trigger": "on_round_start", "op": "add_chaos_to_deck", "value": 1, "requires_observation": True}]
     return None
 
 
-def _extract_merged_suits(text: str) -> tuple[list[list[str]], str]:
-    """Extract bilingual suit-merge passive groups (e.g. Moon+Rose, Snowflake+Feather) and return remaining text."""
-    groups: list[list[str]] = []
-    seen: set[tuple[str, ...]] = set()
-    spans_to_remove: list[tuple[int, int]] = []
-
-    for m in _RX_MERGED_SUIT_CLAUSE.finditer(text):
-        seg_low = m.group(1).lower()
-        found_pos: list[tuple[int, str]] = []
-        for suit_key, tokens in _SUIT_PATTERNS:
-            earliest: int | None = None
-            for tok in tokens:
-                idx = seg_low.find(tok)
-                if idx != -1 and (earliest is None or idx < earliest):
-                    earliest = idx
-            if earliest is not None:
-                found_pos.append((earliest, suit_key))
-        found_pos.sort(key=lambda item: item[0])
-        suits_in_clause = [sk for _, sk in found_pos]
-        if len(suits_in_clause) >= 2:
-            key = tuple(sorted(suits_in_clause))
-            if key not in seen:
-                seen.add(key)
-                groups.append(suits_in_clause)
-            spans_to_remove.append(m.span())
-
-    if not spans_to_remove:
-        return [], text
-
-    parts: list[str] = []
-    cursor = 0
-    for start, end in spans_to_remove:
-        if start > cursor:
-            parts.append(text[cursor:start])
-        cursor = max(cursor, end)
-    if cursor < len(text):
-        parts.append(text[cursor:])
-    remainder = re.sub(r"[\s，,；;。]+", " ", " ".join(parts)).strip()
-    return groups, remainder
+def _merged(text: str) -> list[Effect] | None:
+    groups = []
+    for part in re.split(r"\s*[,;。]\s*", text):
+        m = re.fullmatch(
+            r"(.+?)\s*(?:视[为作]同一?[花族]色|[花族]色视[为作]相同|(?:are|count as|are treated as) (?:the )?same suit)",
+            part, re.I,
+        )
+        if not m:
+            return None
+        group = [suit_name(t) for t in re.split(r"和|与|、|\band\b", m[1], flags=re.I)]
+        if not all(group) or len(set(group)) != len(group) or len(group) < 2:
+            return None
+        groups.append(group)
+    return [{"trigger": "passive_rule", "op": "modify_rule", "rule": "merged_suits", "groups": groups}]
 
 
-def _strip_informant_editions(text: str) -> str:
-    cleaned = _RX_EDITION_LINE.sub(" ", text)
-    cleaned = re.sub(r"\s+", " ", cleaned).strip()
-    return cleaned
+def _informant(text: str, locales: Sequence[LocalePack], counters: Mapping[str, float]) -> list[Effect] | None:
+    # A displayed stack describes the present. Projected growth must not drive an automatic purchase.
+    deck = re.fullmatch(
+        r"牌组中每有([1-9]\d?)张印记传闻\s*x\s*(0\.\d{1,4})\s*可信度|"
+        r"(?:gains )?x(0\.\d{1,4}) integrity for every ([1-9]\d?) insignia cards? in your deck", text, re.I)
+    proc = re.fullmatch(
+        r"每成功触发1次契机印记,?(?:这名|该)知情者获得\s*x\s*(0\.\d{1,4})\s*可信度|"
+        r"(?:gains )?x(0\.\d{1,4}) integrity each time an opportunity insignia successfully triggers", text, re.I)
+    reroll = re.fullmatch(
+        r"每在桌边服务中更换(?:一|1)次商品,这名知情者获得\s*\+([1-9]\d{0,3})传闻\s*x(0\.\d{1,4})可信度|"
+        r"(?:this informant )?gains \+([1-9]\d{0,3}) chips and x(0\.\d{1,4}) integrity (?:for )?each time you reroll the shop",
+        text, re.I)
+    shortfall = re.fullmatch(
+        r"当前牌组每比完整牌组少([1-9]\d?)张\s*\+([1-9]\d{0,3})可信度|"
+        r"\+([1-9]\d{0,3}) integrity (?:for each|per) card missing from your full deck", text, re.I)
+    if deck or proc or reroll or shortfall:
+        if deck:
+            rule = GrowthRule("deck_insignias", float(deck[2] or deck[3]), int(deck[1] or deck[4]))
+        elif shortfall:
+            rule = GrowthRule("deck_shortfall", int(shortfall[2] or shortfall[3]), int(shortfall[1] or 1))
+        elif reroll:
+            rule = GrowthRule("shop_rerolls", float(reroll[2] or reroll[4]), chips_step=int(reroll[1] or reroll[3]))
+        else:
+            rule = GrowthRule("insignia_triggers", float(proc[1] or proc[2]), insignia="opportunity")
+        if counters.keys() - {"mul_mult", "chips", "mult"} or not rule.accepts(
+                counters.get("mul_mult"), counters.get("chips"), counters.get("mult")):
+            return None
+        return rule.effects()
+
+    if len(counters) > 1:
+        return None
+    counter = next(iter(counters.items()), None)
+    if counter is None:
+        merged = _merged(text)
+        if merged:
+            return merged
+    # "Otherwise" and two-part event descriptions bind across punctuation.
+    effects = scoring_clause(text, locales) if re.match(r"starts at ", text, re.I) else event_clause(text, locales)
+    if effects is None:
+        effects = []
+        for clause in re.split(r"\s*(?:[;。]|\.(?=\s))\s*", text):
+            if not clause:
+                return None
+            parsed = _passive(clause) or event_clause(clause, locales) or scoring_clause(clause, locales)
+            if not parsed:
+                return None
+            effects.extend(parsed)
+    if counter is not None and not any(
+        (e.get("op") in ("scale_stat", "scale_stat_per_unscored_played", "devour_played_insignias")
+         and e.get("stat") == counter[0])
+        or (e.get("op") == "add_chips_per_remaining_discard" and counter[0] == "chips")
+        or (e.get("op") == "add_mult_per_owned_informant" and counter[0] == "mult")
+        or (e.get("op") == "grant_clues_per_lager_used" and counter[0] == "clues")
+        for e in effects
+    ):
+        return None
+    return effects or None
 
 
-def _stable_dynamic_id(category: str, raw_name: str, body: str) -> str:
-    key = normalize_text(raw_name) or normalize_text(body)[:32]
-    digest = hashlib.sha1(f"{category}:{key}".encode("utf-8")).hexdigest()[:8]
-    prefix = {"informant": "dyn_inf", "lager": "dyn_lag", "seal": "dyn_seal"}.get(category, "dyn_card")
-    return f"{prefix}_{digest}"
+def _lager(text: str, locales: Sequence[LocalePack]) -> list[Effect] | None:
+    m = re.fullmatch(
+        r"(?:提升(.+?)(?:类型)?等级|upgrade (?:the )?(.+?)(?: level|:))"
+        r"(?:\s*,?\s*\+(\d+)\s*(?:传闻|chips)\s*,?\s*\+(\d+)\s*(?:可信度|mult|integrity))?", text, re.I,
+    )
+    if not m:
+        return None
+    ht = hand_name(m[1] or m[2], locales)
+    if not ht:
+        return None
+    levels = _levels()[ht]
+    if m[3] and (int(m[3]), int(m[4])) != (levels["level_chips"], levels["level_mult"]):
+        return None
+    return [{"trigger": "on_purchase", "op": "upgrade_hand", "hand_type": ht,
+             "chips": levels["level_chips"], "mult": levels["level_mult"]}]
+
+
+_MARKS = {
+    "愉悦": "delight", "献身": "sacrifice", "蛰伏": "lurk", "潜伏": "lurk", "恐惧": "fear",
+    "混沌": "chaos", "狡猾": "cunning", "重啸": "bellow", "劫夺": "seize", "契机": "opportunity",
+    "形变": "morph", "挟持": "bind",
+}
+
+
+@lru_cache(maxsize=1)
+def _insignia_notes() -> dict[str, tuple[str, str]]:
+    """Check the explanation against the same values used by the scoring engine."""
+    marks = load_rules()["insignias"]
+    notes = {}
+    for name, rule in marks.items():
+        value = rule.get("value", 0)
+        if name == "morph":
+            pair = ("可被视作任意花色", "counts as any suit")
+        elif name == "chaos":
+            pair = (f"+{value}传闻,无点数无花色", f"+{value} Chips, no rank or suit")
+        elif name == "bind":
+            pair = (f"回合结束时,此传闻还在手牌之中,获得{value}则秘密线索", f"held at round end: +{value} Insider Info")
+        elif name == "lurk":
+            pair = (f"此传闻留在手牌中时,x{value:g}可信度", f"held in hand: x{value:g} Integrity")
+        elif name == "sacrifice":
+            chance = f"{rule['destroy_chance']:.0%}"
+            pair = (f"x{value:g}可信度,此传闻被打出时有{chance}概率被摧毁",
+                    f"x{value:g} Integrity, {chance} chance to be destroyed when played")
+        elif name == "opportunity":
+            p, q = f"{rule['mult_chance']:.0%}", f"{rule['clue_chance']:.0%}"
+            mult, clues = rule["mult_value"], rule["clue_value"]
+            pair = (f"{p}概率+{mult}可信度;{q}概率获得{clues}则秘密线索",
+                    f"{p} +{mult} Integrity; {q} +{clues} Insider Info")
+        elif rule["op"] == "add_chips":
+            pair = (f"+{value}传闻", f"+{value} Chips")
+        else:
+            sign = "x" if rule["op"] == "mul_mult" else "+"
+            pair = (f"{sign}{value:g}可信度", f"{sign}{value:g} Integrity")
+        notes[name] = pair
+    return notes
+
+
+def _seal(text: str) -> list[Effect] | None:
+    m = re.fullmatch(r"秘密线索数量加倍,最高([1-9]\d{0,2})|double insider info \(max \+([1-9]\d{0,2})\)", text, re.I)
+    if m:
+        return [{"trigger": "on_use_immediate", "op": "double_clues", "cap": int(m[1] or m[2]), "targets_needed": 0}]
+    m = re.fullmatch(
+        r"为([1-5])张选定传闻添加([\u4e00-\u9fff]{2})(?:印记|效果)\s*(?:\(?([^()]+)\))?|"
+        r"add (?:a |the )?(\w+)(?: insignia| effect)?(?: \(([^()]+)\))? to ([1-5]) selected cards?", text, re.I,
+    )
+    if m:
+        tag = _MARKS.get(m[2]) if m[2] else m[4].casefold()
+        if tag not in _insignia_notes():
+            return None
+        if note := m[3] or m[5]:
+            zh, en = _insignia_notes()[tag]
+            expected = [m[2] + suffix + ":" + zh for suffix in ("印记", "")] if m[2] else [en]
+            compact = re.sub(r"\s+", "", note).casefold()
+            if not any(compact == re.sub(r"\s+", "", item).casefold() for item in expected):
+                return None
+        return [{"trigger": "on_use_cards", "op": "add_insignia", "insignia": tag, "max_targets": int(m[1] or m[6])}]
+    m = re.fullmatch(r"将最多([1-5])张选定传闻转换为(.+?)花色|convert up to ([1-5]) selected (?:non-face )?cards? to (\w+)(?: suit)?", text, re.I)
+    if m and (suit := suit_name(m[2] or m[4])):
+        return [{"trigger": "on_use_cards", "op": "convert_suit", "suit": suit,
+                 "max_targets": int(m[1] or m[3]), "exclude_face": True}]
+    m = re.fullmatch(r"摧毁最多([1-5])张选定传闻|destroy up to ([1-5]) selected cards?", text, re.I)
+    if m:
+        return [{"trigger": "on_use_cards", "op": "destroy_cards", "max_targets": int(m[1] or m[2])}]
+    return None
 
 
 def parse_generic_card(
@@ -140,345 +276,41 @@ def parse_generic_card(
     rarity: str = "common",
     locales: Sequence[LocalePack] = (),
 ) -> CardDef | None:
-    """Compile an unregistered card's OCR name + effect text into a runnable dynamic `CardDef`.
-
-    Returns `None` if no recognizable mechanical effect can be extracted (preserving unknown-card queueing
-    for genuinely unreadable or empty/noise slots).
-    """
-    body_raw = (effect_body or "").strip()
-    if not body_raw:
+    """Parse a complete printed rule. Uninterpreted mechanics are left for review."""
+    body = normalize_rule(effect_body)
+    if not body or len(body) > 600:
         return None
-    # Normalize multiplication signs and full-width symbols
-    norm_body = (
-        body_raw.replace("×", "x")
-        .replace("X", "x")
-        .replace("＋", "+")
-        .replace("－", "-")
-        .replace("：", ":")
-    )
-
-    # 1. Detect category refinement from body semantics
-    cat = category_hint if category_hint in ("informant", "lager", "seal") else "unknown"
-    is_lager_text = bool(
-        re.search(r"(?:提升.+?等级|upgrade.+?level)", norm_body, re.IGNORECASE)
-        or "拉格" in raw_name
-        or "lager" in raw_name.lower()
-    )
-    is_seal_text = bool(
-        re.search(
-            r"(?:为\s*\d+\s*张选定传闻|将最多\s*\d+\s*张选定传闻|摧毁最多\s*\d+\s*张|"
-            r"selected\s+cards?|add\s+.+?\s+insignia\s+to\s+\d+|秘密线索数量加倍)",
-            norm_body,
-            re.IGNORECASE,
-        )
-    )
-    if cat == "unknown":
-        if is_lager_text:
-            cat = "lager"
-        elif is_seal_text:
-            cat = "seal"
-        else:
-            cat = "informant"
-
-    # 2. Lager compilation (instant hand-type upgrade)
-    if cat == "lager" or is_lager_text:
-        ht = _detect_hand_type(norm_body, locales)
-        if ht:
-            cid = _stable_dynamic_id("lager", raw_name, norm_body)
-            return CardDef(
-                id=cid,
-                category="lager",
-                rarity="none",
-                base_price=price or 3,
-                name={"zh": raw_name, "en": raw_name},
-                ocr_aliases={"zh": [], "en": []},
-                effect_text={"zh": body_raw, "en": body_raw},
-                upgrade_hand_type=ht,
-                effects=[{"trigger": "on_use", "op": "upgrade_hand", "hand_type": ht, "levels": 1}],
-                confirmed={"en": False, "zh": False},
-                notes="auto_parsed_generic",
-            )
-        return None
-
-    # 3. Wax Seal compilation (e.g. 取悦: add Delight x1.5 insignia to 1 selected card)
-    if cat == "seal" or is_seal_text:
-        seal_effs: list[dict[str, Any]] = []
-        if re.search(r"(?:愉悦|delight)", norm_body, re.IGNORECASE):
-            seal_effs.append({"trigger": "on_use", "op": "apply_insignia", "insignia": "delight", "targets": 1})
-        elif re.search(r"(?:献身|sacrifice)", norm_body, re.IGNORECASE):
-            seal_effs.append({"trigger": "on_use", "op": "apply_insignia", "insignia": "sacrifice", "targets": 1})
-        elif re.search(r"(?:混沌|chaos)", norm_body, re.IGNORECASE):
-            seal_effs.append({"trigger": "on_use", "op": "apply_insignia", "insignia": "chaos", "targets": 1})
-        elif re.search(r"(?:潜伏|lurk)", norm_body, re.IGNORECASE):
-            seal_effs.append({"trigger": "on_use", "op": "apply_insignia", "insignia": "lurk", "targets": 1})
-        elif re.search(r"(?:恐惧|fear)", norm_body, re.IGNORECASE):
-            seal_effs.append({"trigger": "on_use", "op": "apply_insignia", "insignia": "fear", "targets": 1})
-        elif re.search(r"(?:狡猾|cunning)", norm_body, re.IGNORECASE):
-            seal_effs.append({"trigger": "on_use", "op": "apply_insignia", "insignia": "cunning", "targets": 1})
-        elif re.search(r"(?:转换为|convert)", norm_body, re.IGNORECASE):
-            seal_effs.append({"trigger": "on_use", "op": "convert_suit", "targets": 3})
-        elif re.search(r"(?:摧毁|destroy)", norm_body, re.IGNORECASE):
-            seal_effs.append({"trigger": "on_use", "op": "destroy_cards", "targets": 2})
-        if seal_effs:
-            cid = _stable_dynamic_id("seal", raw_name, norm_body)
-            return CardDef(
-                id=cid,
-                category="seal",
-                rarity="none",
-                base_price=price or 3,
-                name={"zh": raw_name, "en": raw_name},
-                ocr_aliases={"zh": [], "en": []},
-                effect_text={"zh": body_raw, "en": body_raw},
-                upgrade_hand_type=None,
-                effects=seal_effs,
-                confirmed={"en": False, "zh": False},
-                notes="auto_parsed_generic",
-            )
-        return None
-
-    # 4. Informant compilation (strip trailing edition tag lines first!)
-    core = _strip_informant_editions(norm_body)
-    # Remove current-counter readouts after extracting them so they don't misparse as flat multipliers
-    m_cur_mul = _RX_CURRENT_MUL.search(core)
-    cur_mul_val = float(m_cur_mul.group(1)) if m_cur_mul else 1.0
-    m_cur_mult_add = _RX_CURRENT_MULT_ADD.search(core)
-    cur_mult_add = float(m_cur_mult_add.group(1)) if m_cur_mult_add else 0.0
-    m_cur_chips_add = _RX_CURRENT_CHIPS_ADD.search(core)
-    cur_chips_add = float(m_cur_chips_add.group(1)) if m_cur_chips_add else 0.0
-    core_clean = _RX_CURRENT_MUL.sub(" ", core)
-    core_clean = _RX_CURRENT_MULT_ADD.sub(" ", core_clean)
-    core_clean = _RX_CURRENT_CHIPS_ADD.sub(" ", core_clean)
-    core_clean = re.sub(r"\s+", " ", core_clean).strip()
-
-    effects: list[dict[str, Any]] = []
-
-    # 4a. Passive rules
-    m_hsize = re.search(r"(?:手牌上限|hand\s*size)\s*([+-]\s*\d+)", core_clean, re.IGNORECASE)
-    if m_hsize:
-        val = int(re.sub(r"\s+", "", m_hsize.group(1)))
-        if val != 0:
-            effects.append({"trigger": "passive_rule", "op": "modify_rule", "rule": "hand_size_delta", "value": val})
-
-    m_disc_delta = re.search(r"(?:每回合)?(?:弃牌次数|discards?)\s*([+-]\s*\d+)", core_clean, re.IGNORECASE)
-    if m_disc_delta and "剩余弃牌" not in core_clean and "remaining" not in core_clean.lower():
-        val = int(re.sub(r"\s+", "", m_disc_delta.group(1)))
-        if val != 0:
-            effects.append({"trigger": "passive_rule", "op": "modify_rule", "rule": "discards_delta", "value": val})
-
-    if re.search(r"(?:同族.{0,6}连环.{0,8}4\s*张|flush.{0,12}straight.{0,12}4\s*cards)", core_clean, re.IGNORECASE):
-        effects.append({"trigger": "passive_rule", "op": "modify_rule", "rule": "four_card_flush_straight", "value": True})
-
-    if re.search(r"(?:所有传闻.{0,6}人物传闻|all\s+cards?.{0,12}face\s+cards?)", core_clean, re.IGNORECASE):
-        effects.append({"trigger": "passive_rule", "op": "modify_rule", "rule": "all_cards_are_face", "value": True})
-
-    if re.search(r"(?:每张打出的传闻都会被计分|all\s+played\s+cards?\s+score)", core_clean, re.IGNORECASE):
-        effects.append({"trigger": "passive_rule", "op": "modify_rule", "rule": "all_played_cards_score", "value": True})
-
-    if re.search(r"(?:连环.{0,8}跳过\s*1\s*个点数|straight.{0,12}gap\s*of\s*1)", core_clean, re.IGNORECASE):
-        effects.append({"trigger": "passive_rule", "op": "modify_rule", "rule": "shortcut_straight", "value": True})
-
-    merged_groups, core_clean = _extract_merged_suits(core_clean)
-    if merged_groups:
-        effects.append(
-            {
-                "trigger": "passive_rule",
-                "op": "modify_rule",
-                "rule": "merged_suits",
-                "groups": merged_groups,
-            }
-        )
-
-    # 4b. Round-start deck mutation (e.g. 混沌召唤: 回合开始时，增加1张混沌印记传闻到牌组中)
-    if re.search(r"(?:回合开始时.{0,14}混沌印记|start\s+of\s+round.{0,20}chaos)", core_clean, re.IGNORECASE):
-        effects.append({"trigger": "on_round_start", "op": "add_chaos_to_deck", "value": 1})
-
-    # 4c. Per-card scored triggers (on_card_scored): odd/even/face/suit/unenhanced
-    card_cond: dict[str, Any] = {}
-    if re.search(r"(?:奇数传闻|奇数牌|odd\s+(?:rank|card))", core_clean, re.IGNORECASE):
-        card_cond["is_odd_rank"] = True
-    elif re.search(r"(?:偶数传闻|偶数牌|even\s+(?:rank|card))", core_clean, re.IGNORECASE):
-        card_cond["is_even_rank"] = True
-    elif re.search(r"(?:人物传闻|人头牌|face\s+cards?)", core_clean, re.IGNORECASE) and not re.search(
-        r"(?:所有传闻|弃掉|discard)", core_clean, re.IGNORECASE
-    ):
-        card_cond["is_face_card"] = True
-    elif re.search(r"(?:未强化|unenhanced)", core_clean, re.IGNORECASE):
-        card_cond["is_unenhanced"] = True
-    else:
-        for suit_key, tokens in _SUIT_PATTERNS:
-            if any(tok in core_clean.lower() for tok in tokens) and re.search(
-                r"(?:计分时|scored|花色)", core_clean, re.IGNORECASE
-            ):
-                card_cond["suit"] = suit_key
-                break
-
-    if card_cond:
-        m_retrig = re.search(r"(?:额外触发\s*(\d+)\s*次|retrigger(?:\s*(\d+)\s*times?)?)", core_clean, re.IGNORECASE)
-        if m_retrig:
-            n_tr = int(m_retrig.group(1) or m_retrig.group(2) or 1)
-            effects.append({"trigger": "on_card_scored", "op": "retrigger", "value": n_tr, "condition": dict(card_cond)})
-        m_c_chips = re.search(r"\+\s*(\d+(?:\.\d+)?)\s*(?:传闻|chips?)", core_clean, re.IGNORECASE)
-        if m_c_chips:
-            effects.append(
-                {
-                    "trigger": "on_card_scored",
-                    "op": "add_chips",
-                    "value": float(m_c_chips.group(1)),
-                    "condition": dict(card_cond),
-                }
-            )
-        m_c_mult = re.search(r"\+\s*(\d+(?:\.\d+)?)\s*(?:可信度|mult)", core_clean, re.IGNORECASE)
-        if m_c_mult:
-            effects.append(
-                {
-                    "trigger": "on_card_scored",
-                    "op": "add_mult",
-                    "value": float(m_c_mult.group(1)),
-                    "condition": dict(card_cond),
-                }
-            )
-        m_c_mul = re.search(r"x\s*(\d+(?:\.\d+)?)\s*(?:可信度|mult)", core_clean, re.IGNORECASE)
-        if m_c_mul and float(m_c_mul.group(1)) > 1.0:
-            effects.append(
-                {
-                    "trigger": "on_card_scored",
-                    "op": "mul_mult",
-                    "value": float(m_c_mul.group(1)),
-                    "condition": dict(card_cond),
-                }
-            )
-
-    # 4d. Scaling / deck-based multiplicative informants (e.g. 蛰伏者: 每有2张印记传闻 x0.15可信度; 博爱: 每向牌组中添加1张传闻 x0.2可信度)
-    if not card_cond:
-        is_per_clause = bool(re.search(r"(?:每有|每向|每增加|每使用|每打出|每弃掉|每摧毁|every|per\s+)", core_clean, re.IGNORECASE))
-        m_mul = re.search(r"x\s*(\d+(?:\.\d+)?)\s*(?:可信度|mult)", core_clean, re.IGNORECASE)
-        if m_mul:
-            mv = float(m_mul.group(1))
-            if is_per_clause or mv < 1.0:
-                # Scaling xMult informant (starts at current_mul_val, grows by mv per step)
-                m_step = re.search(r"每(?:有|累计)?\s*(\d+)\s*张", core_clean)
-                step_n = max(1, int(m_step.group(1))) if m_step else 1
-                is_deck_insignia = bool(re.search(r"印记传闻|insignia", core_clean, re.IGNORECASE))
-                is_deck_add = bool(re.search(r"(?:添加|增加).{0,8}牌组|add.{0,12}deck", core_clean, re.IGNORECASE))
-                # Conservative projected per-round growth rate for ShopPlanner valuation
-                if is_deck_insignia:
-                    proj_rate = (mv / step_n) * 1.4
-                elif is_deck_add:
-                    proj_rate = mv * 0.65
-                else:
-                    proj_rate = mv * 0.6
-                effects.append(
-                    {
-                        "trigger": "on_hand_played",
-                        "op": "mul_scaled_mult",
-                        "initial_mul_mult": max(1.0, cur_mul_val),
-                        "scaling_step_value": mv,
-                        "projected_mul_rate": round(proj_rate, 4),
-                    }
-                )
-            elif mv >= 1.1:
-                play_cond = _extract_play_condition(core_clean, locales)
-                eff: dict[str, Any] = {"trigger": "on_hand_played", "op": "mul_mult", "value": mv}
-                if play_cond:
-                    eff["condition"] = play_cond
-                effects.append(eff)
-
-        # 4e. Flat / conditional on_hand_played +Chips / +Mult (e.g. 互斥集: 不少于2张且点数各不相同时 +60传闻)
-        play_cond = _extract_play_condition(core_clean, locales)
-        m_chips = re.search(r"\+\s*(\d+(?:\.\d+)?)\s*(?:传闻|chips?)", core_clean, re.IGNORECASE)
-        if m_chips:
-            cv = float(m_chips.group(1))
-            if is_per_clause and not play_cond:
-                effects.append(
-                    {
-                        "trigger": "on_hand_played",
-                        "op": "add_scaled_chips",
-                        "initial_chips": cur_chips_add,
-                        "projected_chips_rate": round(cv * 0.8, 2),
-                    }
-                )
-            else:
-                eff = {"trigger": "on_hand_played", "op": "add_chips", "value": cv}
-                if play_cond:
-                    eff["condition"] = dict(play_cond)
-                effects.append(eff)
-
-        m_mult = re.search(r"\+\s*(\d+(?:\.\d+)?)\s*(?:可信度|mult)", core_clean, re.IGNORECASE)
-        if m_mult:
-            mv = float(m_mult.group(1))
-            if is_per_clause and not play_cond:
-                effects.append(
-                    {
-                        "trigger": "on_hand_played",
-                        "op": "add_scaled_mult",
-                        "initial_mult": cur_mult_add,
-                        "projected_mult_rate": round(mv * 0.8, 2),
-                    }
-                )
-            else:
-                eff = {"trigger": "on_hand_played", "op": "add_mult", "value": mv}
-                if play_cond:
-                    eff["condition"] = dict(play_cond)
-                effects.append(eff)
-
-        m_clues = re.search(r"(?:获得\s*(\d+)\s*则?秘密线索|\+\s*(\d+)\s*clues?)", core_clean, re.IGNORECASE)
-        if m_clues:
-            clv = int(m_clues.group(1) or m_clues.group(2))
-            eff = {"trigger": "on_hand_played", "op": "grant_clues", "value": clv}
-            if play_cond:
-                eff["condition"] = dict(play_cond)
-            effects.append(eff)
-
+    effects = None
+    category = category_hint
+    if category in ("unknown", "lager"):
+        effects = _lager(body, locales)
+        if effects:
+            category = "lager"
+    if not effects and category in ("unknown", "seal"):
+        effects = _seal(body)
+        if effects:
+            category = "seal"
+    if not effects and category in ("unknown", "informant"):
+        meta = rule_metadata(body)
+        if meta is None or not meta[0]:
+            return None
+        core, _, counter = meta
+        effects = _informant(core, locales, counter)
+        category = "informant"
     if not effects:
         return None
 
-    cid = _stable_dynamic_id("informant", raw_name, norm_body)
+    # Two readings with the same name can have different conditions or operations.
+    # Price, edition and current stacks belong to the instance, not its identity.
+    semantic_key = json.dumps([category, normalize_text(raw_name), effects], sort_keys=True)
+    digest = hashlib.sha256(semantic_key.encode("utf-8")).hexdigest()[:16]
+    prefix = {"informant": "dyn_inf", "lager": "dyn_lag", "seal": "dyn_seal"}[category]
     return CardDef(
-        id=cid,
-        category="informant",
-        rarity=rarity if rarity in ("common", "uncommon", "rare", "supreme") else "common",
-        base_price=price or 6,
-        name={"zh": raw_name, "en": raw_name},
-        ocr_aliases={"zh": [], "en": []},
-        effect_text={"zh": body_raw, "en": body_raw},
-        upgrade_hand_type=None,
-        effects=effects,
-        confirmed={"en": False, "zh": False},
-        notes="auto_parsed_generic",
+        id=f"{prefix}_{digest}", category=category,
+        rarity=rarity if category == "informant" else "none",
+        base_price=price if price is not None else (6 if category == "informant" else 3),
+        name={"zh": raw_name, "en": raw_name}, ocr_aliases={"zh": [], "en": []},
+        effect_text={"zh": effect_body.strip(), "en": effect_body.strip()},
+        upgrade_hand_type=effects[0]["hand_type"] if category == "lager" else None,
+        effects=effects, confirmed={"en": False, "zh": False}, notes="auto_parsed_generic",
     )
-
-
-def _extract_play_condition(text: str, locales: Sequence[LocalePack] = ()) -> dict[str, Any]:
-    cond: dict[str, Any] = {}
-    if re.search(r"(?:点数各不相同|各不相同|distinct\s+ranks?)", text, re.IGNORECASE):
-        m_min = re.search(r"(?:不少于|至少|at\s*least|>=?)\s*(\d+)\s*张?", text, re.IGNORECASE)
-        cond["distinct_scoring_ranks_min"] = int(m_min.group(1)) if m_min else 2
-
-    if re.search(r"(?:最后一次出牌|final\s+play|last\s+play)", text, re.IGNORECASE):
-        cond["is_last_play"] = True
-
-    m_rem_disc = re.search(r"(?:剩余弃牌(?:次数)?(?:大于等于|不少于|>=)\s*(\d+)|remaining\s+discards?\s*>=\s*(\d+))", text, re.IGNORECASE)
-    if m_rem_disc:
-        cond["remaining_discards_gte"] = int(m_rem_disc.group(1) or m_rem_disc.group(2))
-
-    if re.search(r"(?:打出的5张传闻均参与计分|all\s+5\s+played\s+cards?\s+score)", text, re.IGNORECASE):
-        cond["all_five_score"] = True
-
-    m_sc_eq = re.search(r"(?:只有|恰好)\s*(\d+)\s*张(?:参与)?计分", text)
-    if m_sc_eq:
-        cond["scoring_count_eq"] = int(m_sc_eq.group(1))
-
-    m_unsc_eq = re.search(r"(?:恰好|只有)\s*(\d+)\s*张.{0,6}不(?:参与)?计分", text)
-    if m_unsc_eq:
-        cond["unscored_count_eq"] = int(m_unsc_eq.group(1))
-
-    if re.search(r"(?:包含|contains?)", text, re.IGNORECASE):
-        ht = _detect_hand_type(text, locales)
-        if ht:
-            cond["contains_hand"] = ht
-    elif re.search(r"(?:打出.{0,4}类型|if\s+played\s+hand\s+is)", text, re.IGNORECASE):
-        ht = _detect_hand_type(text, locales)
-        if ht:
-            cond["hand_type"] = ht
-
-    return cond

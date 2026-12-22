@@ -8,6 +8,7 @@ import json
 import re
 from dataclasses import dataclass, field
 from datetime import datetime
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -131,6 +132,12 @@ def load_rules(path: Path = DEFAULT_RULES_PATH) -> dict[str, Any]:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+@lru_cache(maxsize=1)
+def edition_markups() -> dict[str, int]:
+    return {name: int(spec["price_markup"]) for name, spec in load_rules()["editions"].items()
+            if spec.get("price_markup", 0) > 0}
+
+
 def load_locale(locale: str = "zh_CN", locales_dir: Path = LOCALES_DIR) -> LocalePack:
     path = locales_dir / f"{locale}.json"
     raw = json.loads(path.read_text(encoding="utf-8"))
@@ -168,6 +175,12 @@ class CardDef:
     effects: list[dict[str, Any]]
     confirmed: dict[str, bool]
     notes: str = ""
+
+    @property
+    def requires_observation(self) -> bool:
+        """A visible counter or deck change cannot be projected as a guaranteed benefit."""
+        return any(effect.get("requires_observation") or effect.get("trigger") == "on_card_added"
+                   for effect in self.effects)
 
     def display_name(self, lang: str = "zh") -> str:
         primary = self.name.get(lang, "")
@@ -270,6 +283,11 @@ class CardDatabase:
     def by_category(self, category: str) -> list[CardDef]:
         return [c for c in self.cards if c.category == category]
 
+    def lookup_exact(self, raw_name: str) -> CardDef | None:
+        """Match only a registered title or its explicit OCR alias."""
+        name = normalize_text(raw_name)
+        return self._exact_index.get(name) or self._alias_index.get(name)
+
     def lookup(
         self,
         raw_name: str,
@@ -280,10 +298,8 @@ class CardDatabase:
         """Resolve a card name (zh or en) using exact -> alias -> conservative fuzzy -> effect text fallback."""
         norm = normalize_text(raw_name)
         if norm:
-            if norm in self._exact_index:
-                return self._exact_index[norm]
-            if norm in self._alias_index:
-                return self._alias_index[norm]
+            if exact := self.lookup_exact(raw_name):
+                return exact
 
             # Conservative fuzzy match against names & aliases (avoid short 2-char false matches)
             if len(norm) >= 3:

@@ -31,6 +31,20 @@ def _win32_error_types() -> tuple[type[BaseException], ...]:
         return (OSError,)
 
 
+def game_viewport(hwnd: int) -> ViewportTransform:
+    """Shared physical game viewport for capture, pointer movement and clicks."""
+    try:
+        import win32gui
+
+        cl, ct, cr, cb = win32gui.GetClientRect(hwnd)
+        left, top = win32gui.ClientToScreen(hwnd, (cl, ct))
+    except _win32_error_types() as exc:
+        raise FocusLost(f"Target window unavailable: {exc}") from exc
+    if cr <= cl or cb <= ct:
+        raise FocusLost("Target window client rect is empty")
+    return ViewportTransform(left, top, int(cr - cl), int(cb - ct))
+
+
 class InputSink(Protocol):
     """Abstract input interface so Runner can be tested end-to-end headlessly."""
 
@@ -357,19 +371,7 @@ class Win32InputDriver:
         self.blocked_inputs: int = 0
 
     def get_viewport(self) -> ViewportTransform:
-        win32_errors = _win32_error_types()
-        try:
-            import win32gui
-
-            cl, ct, cr, cb = win32gui.GetClientRect(self.hwnd)
-            left, top = win32gui.ClientToScreen(self.hwnd, (cl, ct))
-        except win32_errors as exc:
-            raise FocusLost(f"Target window unavailable: {exc}") from exc
-        width = int(cr - cl)
-        height = int(cb - ct)
-        if width <= 0 or height <= 0:
-            raise FocusLost("Target window client rect is empty")
-        return ViewportTransform(left, top, width, height)
+        return game_viewport(self.hwnd)
 
     def check_failsafe(self) -> None:
         if self.stop_event is not None and self.stop_event.is_set():

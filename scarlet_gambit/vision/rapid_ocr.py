@@ -5,14 +5,26 @@ from __future__ import annotations
 import re
 import threading
 import time
+import unicodedata
 from typing import Any, Callable, Sequence
 
 import cv2
 import numpy as np
 
 from scarlet_gambit.vision.cards_vision import normalize_to_logical_1080p
-from scarlet_gambit.vision.coordinates import SHOP_SLOT_BOXES
+from scarlet_gambit.vision.card_text_model import verified_model
+from scarlet_gambit.vision.coordinates import (
+    SHOP_PORTRAIT_REL, SHOP_PRICE_DIGITS_REL, SHOP_SLOT_BOXES, SHOP_TITLE_REL,
+)
 from scarlet_gambit.vision.ocr_worker import OcrResult, PersistentWinRTOcr
+
+_COUNTER_LINE = re.compile(r"(当前可信度|当前传闻|当前秘密线索|currentintegrity|currentmult|currentchips)([a-z¥+*?.0-9]+)")
+_SIGNED_NUMBER = re.compile(r"[x+]\d+(?:\.\d+)?")
+
+
+def _counter_text(line: dict[str, Any]) -> str:
+    text = unicodedata.normalize("NFKC", line.get("text", "")).lower().replace("×", "x")
+    return re.sub(r"\s+", "", text)
 
 # Logical 1920x1080 single-line UI ROIs for fast detection-free batch recognition (~200ms total).
 # Widths are intentionally generous to fit both zh_CN and en_US labels.
@@ -187,10 +199,12 @@ class RapidOcrEngine:
         intra_op_num_threads: int = 4,
         inter_op_num_threads: int = 1,
         engine_factory: Callable[[], Any] | None = None,
+        rec_model_path: str | None = None,
     ):
         self._intra_threads = int(intra_op_num_threads)
         self._inter_threads = int(inter_op_num_threads)
         self._engine_factory = engine_factory
+        self._rec_model_path = rec_model_path
         self._engine: Any = None
         self._init_failed = False
         self._lock = threading.Lock()
@@ -215,6 +229,7 @@ class RapidOcrEngine:
                         use_cls=False,
                         intra_op_num_threads=self._intra_threads,
                         inter_op_num_threads=self._inter_threads,
+                        **({"rec_model_path": self._rec_model_path} if self._rec_model_path else {}),
                     )
             except Exception:
                 self._init_failed = True
@@ -321,6 +336,7 @@ class HybridOcrEngine:
         stop_event: threading.Event | None = None,
         timeout_s: float = 15.0,
         rapid: RapidOcrEngine | None = None,
+        card_reader: RapidOcrEngine | None = None,
         winrt: PersistentWinRTOcr | None = None,
         enable_winrt_fallback: bool = True,
     ):
@@ -328,9 +344,14 @@ class HybridOcrEngine:
         self._stop_event = stop_event
         self._timeout_s = float(timeout_s)
         self.rapid = rapid if rapid is not None else RapidOcrEngine()
+        self.card_reader = card_reader
+        self._chinese_cards = default_lang.lower().startswith("zh")
+        if rapid is None and card_reader is None and default_lang.lower().startswith("zh"):
+            if model := verified_model():
+                self.card_reader = RapidOcrEngine(rec_model_path=str(model))
         self._winrt = winrt
         self._enable_winrt_fallback = bool(enable_winrt_fallback)
-        self._slot_cache: dict[int, tuple[np.ndarray, list[dict[str, Any]]]] = {}
+        self._slot_cache: dict[int, tuple[tuple[np.ndarray, ...], list[dict[str, Any]]]] = {}
         self._shop_hud_cache: dict[str, tuple[np.ndarray, list[dict[str, Any]]]] = {}
 
     def invalidate_shop_cache(self) -> None:
@@ -353,6 +374,46 @@ class HybridOcrEngine:
         if self._stop_event is not None and self._stop_event.is_set():
             raise InterruptedError("OCR cancelled")
 
+    def _card_text_reader(self) -> RapidOcrEngine:
+        if self._chinese_cards and self.card_reader is not None and self.card_reader.is_available():
+            return self.card_reader
+        return self.rapid
+
+    def _read_card_text(self, rgb: np.ndarray, box: tuple[int, int, int, int]) -> list[dict[str, Any]]:
+        """Re-read ambiguous numeric fields and missing subjects from the original pixels."""
+        reader = self._card_text_reader()
+        lines = reader.recognize_crop(rgb, box)
+        if reader is self.rapid:
+            return lines
+        for i, line in enumerate(lines):
+            words = line.get("words", [])
+            if len(words) != 1:
+                continue
+            w = words[0]
+            x, y = int(w["x"]), int(w["y"])
+            raw = line.get("text", "").strip()
+            if re.match(r"^(和|与|且|并且|或者|以及)", raw):
+                region = ("line", (x, y, x + int(w["w"]), y + int(w["h"])))
+                a, b = (model.recognize_lines_batch(rgb, [region]).get("line", {}).get("text", "").strip()
+                        for model in (reader, self.rapid))
+                if a == b and len(a) > len(raw) and a.endswith(raw):
+                    lines[i] = {**line, "text": a, "words": [{**w, "text": a}]}
+                continue
+            match = _COUNTER_LINE.fullmatch(_counter_text(line))
+            if not match or _SIGNED_NUMBER.fullmatch(match[2]):
+                continue
+            region = ("counter", (x - 2, y - 2, x + int(w["w"]) + 2, y + int(w["h"]) + 2))
+            a, b = (_counter_text(model.recognize_lines_batch(rgb, [region]).get("counter", {}))
+                    for model in (reader, self.rapid))
+            candidate = _COUNTER_LINE.fullmatch(a)
+            if not candidate or a != b or candidate[1] != match[1] or not _SIGNED_NUMBER.fullmatch(candidate[2]):
+                continue
+            digits = re.sub(r"[^\d.]", "", match[2])
+            if digits and candidate[2][1:] != digits:
+                continue
+            lines[i] = {**line, "text": a, "words": [{**w, "text": a}]}
+        return lines
+
     def _read_shop_slots_cached(self, rgb1080: np.ndarray) -> list[dict[str, Any]]:
         """Read the 4 shop card text areas via RapidOCR, reusing cached slots whose pixels didn't change."""
         slot_lines: list[dict[str, Any]] = []
@@ -360,12 +421,18 @@ class HybridOcrEngine:
             self._check_cancelled()
             # Focus RapidOCR det+rec on the text/price half of the slot (skip portrait artwork on left)
             text_box = (x0 + 130, y0, x1, y1)
-            sig = _crop_signature(rgb1080, text_box)
+            # A replacement can change only a short name and a suit in an otherwise identical sentence.
+            # Compare identifying regions separately so a large dark background cannot hide the change.
+            regions = [text_box] + [
+                (x0 + left, y0 + top, x0 + right, y0 + bottom)
+                for left, top, right, bottom in (SHOP_PORTRAIT_REL, SHOP_TITLE_REL, SHOP_PRICE_DIGITS_REL)
+            ]
+            sig = tuple(_crop_signature(rgb1080, box) for box in regions)
             cached = self._slot_cache.get(idx)
-            if cached is not None and _sig_similar(cached[0], sig):
+            if cached is not None and all(_sig_similar(a, b) for a, b in zip(cached[0], sig)):
                 slot_lines.extend(cached[1])
             else:
-                fresh = self.rapid.recognize_crop(rgb1080, text_box)
+                fresh = self._read_card_text(rgb1080, text_box)
                 self._slot_cache[idx] = (sig, fresh)
                 slot_lines.extend(fresh)
         return slot_lines
@@ -421,7 +488,7 @@ class HybridOcrEngine:
         # (strictly left of shop slot text at x>=688 so background shop text never bleeds in).
         y0 = max(140, int(slot_cy) + 12)
         y1 = min(1060, int(slot_cy) + 255)
-        return self.rapid.recognize_crop(rgb1080, (415, y0, 676, y1))
+        return self._read_card_text(rgb1080, (415, y0, 676, y1))
 
     def recognize_rgb(self, rgb: np.ndarray, lang: str | None = None) -> OcrResult:
         """Recognize an RGB frame normalized to 1920x1080 with RapidOCR fast paths and WinRT fallback."""
@@ -430,6 +497,10 @@ class HybridOcrEngine:
         rgb1080 = normalize_to_logical_1080p(rgb)
         h, w = rgb1080.shape[:2]
         eff_lang = lang or self.default_lang
+        chinese = eff_lang.lower().startswith("zh")
+        if self._chinese_cards != chinese:
+            self._chinese_cards = chinese
+            self.invalidate_shop_cache()
 
         if self.rapid.is_available():
             roi_map = self.rapid.recognize_lines_batch(rgb1080, FAST_HUD_ROIS)

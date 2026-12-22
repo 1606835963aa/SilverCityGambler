@@ -79,6 +79,7 @@ class OwnedInformant:
     scaled_mul_mult: float = 1.0
     counter: int = 0
     buy_price: int = 4
+    growth_unconfirmed: bool = False
 
     def clone(self) -> "OwnedInformant":
         return OwnedInformant(
@@ -90,6 +91,7 @@ class OwnedInformant:
             scaled_mul_mult=self.scaled_mul_mult,
             counter=self.counter,
             buy_price=self.buy_price,
+            growth_unconfirmed=self.growth_unconfirmed,
         )
 
     @property
@@ -152,6 +154,8 @@ class RoundState:
     deck_chaos_count: int = 0
     deck_insignia_types: int = 0
     score_target_verified: bool = True
+    deck_insignia_count: int | None = None
+    deck_shortfall: int | None = None
 
     @property
     def deficit(self) -> int:
@@ -197,6 +201,19 @@ class ShopOffer:
     sold_out: bool = False
     # A blank or unreadable slot is also excluded from planning, but cannot prove a purchase.
     sold_out_confirmed: bool = False
+    price_conflict: bool = False
+    observed_multiplier: float | None = None
+    observed_chips: float | None = None
+    observed_mult: float | None = None
+
+    def as_informant(self, *, multiplier: float | None = None) -> OwnedInformant:
+        if not self.card_id or self.category != "informant":
+            raise ValueError("An identified Informant is required")
+        value = self.observed_multiplier if multiplier is None else multiplier
+        return OwnedInformant(self.card_id, edition=self.edition, fated=self.fated, buy_price=self.price,
+                              scaled_chips=self.observed_chips or 0.0,
+                              scaled_mult=self.observed_mult or 0.0,
+                              scaled_mul_mult=1.0 if value is None else value)
 
 
 def automated_offers(
@@ -204,12 +221,14 @@ def automated_offers(
     *,
     allow_data_leak: bool = True,
     seals_full: bool = False,
+    rejected_slot: int | None = None,
 ) -> list[ShopOffer]:
-    """Keep slot indices intact, allowing safe Data Leak (unless disabled/full) while disabling target seals."""
+    """Exclude uncertain prices and unavailable seal actions without changing the observed shop."""
     can_buy_data_leak = allow_data_leak and not seals_full
     return [
         replace(o, sold_out=True)
-        if (o.category == "seal" and not (can_buy_data_leak and o.card_id == "seal_data_leak"))
+        if o.price_conflict or o.slot_index == rejected_slot
+        or (o.category == "seal" and not (can_buy_data_leak and o.card_id == "seal_data_leak"))
         else o
         for o in offers
     ]
@@ -234,6 +253,8 @@ class ShopState:
     seals_used: int = 0
     fated_chance: float = 0.0
     max_informant_slots: int | None = None
+    deck_insignia_count: int | None = None
+    deck_shortfall: int | None = None
 
 
 @dataclass(frozen=True)

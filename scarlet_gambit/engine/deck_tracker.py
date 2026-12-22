@@ -42,9 +42,12 @@ class DeckTracker:
 
     def __init__(self, full_deck: list[PlayingCard]):
         self.full_deck: list[PlayingCard] = list(full_deck)
+        self._starting_count = len(full_deck)
         self.remaining: list[PlayingCard] = list(full_deck)
         self.seen_this_round: list[PlayingCard] = []
         self._last_observed_counts: Counter[tuple[str, str]] = Counter()
+        self._visible_chaos = 0
+        self._visible_insignias: set[str] = set()
 
     @classmethod
     def for_opponent(cls, opponent: OpponentConfig) -> "DeckTracker":
@@ -54,6 +57,8 @@ class DeckTracker:
         self.remaining = list(self.full_deck)
         self.seen_this_round = []
         self._last_observed_counts = Counter()
+        self._visible_chaos = 0
+        self._visible_insignias.clear()
         if rng is not None:
             rng.shuffle(self.remaining)
 
@@ -70,9 +75,12 @@ class DeckTracker:
         Uses multiset diff against the previous observed hand so polling the same hand
         multiple times (e.g. dry-run hint mode or Gratia's 2-copy deck) never double-drains cards.
         """
+        # The current hand gives a lower bound even when the deck preset lacks special cards.
+        self._visible_chaos = sum(c.is_chaos for c in hand)
+        self._visible_insignias = {c.insignia for c in hand if c.insignia is not None}
         curr_counts: Counter[tuple[str, str]] = Counter()
         for hc in hand:
-            if hc.suit != "unknown":
+            if not hc.is_chaos and hc.suit != "unknown":
                 curr_counts[(hc.rank, hc.suit)] += 1
         if not curr_counts:
             return
@@ -99,8 +107,18 @@ class DeckTracker:
 
     @property
     def chaos_count(self) -> int:
-        return sum(1 for c in self.full_deck if c.is_chaos)
+        return max(self._visible_chaos, sum(1 for c in self.full_deck if c.is_chaos))
+
+    @property
+    def deck_shortfall(self) -> int:
+        """Drawing, playing and discarding do not remove cards from the full deck."""
+        return max(0, self._starting_count - len(self.full_deck))
+
+    @property
+    def full_deck_insignia_count(self) -> int:
+        """Exact in the simulator only. The live preset does not track hidden changes."""
+        return sum(card.insignia is not None for card in self.full_deck)
 
     @property
     def insignia_type_count(self) -> int:
-        return len({c.insignia for c in self.full_deck if c.insignia is not None})
+        return len(self._visible_insignias | {c.insignia for c in self.full_deck if c.insignia is not None})

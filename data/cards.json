@@ -440,6 +440,43 @@
       "notes": "Base price 6 (live screenshot 006 showed 9 with Cunning +3 edition separated out)."
     },
     {
+      "id": "inf_spy",
+      "category": "informant",
+      "rarity": "supreme",
+      "base_price": 8,
+      "name": { "en": "Spy", "zh": "奸细" },
+      "ocr_aliases": { "zh": [], "en": [] },
+      "effect_text": {
+        "en": "Gains ×0.3 Integrity for each face card destroyed",
+        "zh": "每摧毁一张人物传闻，该知情者获得x0.3可信度"
+      },
+      "upgrade_hand_type": null,
+      "effects": [
+        { "trigger": "on_card_destroyed", "condition": { "is_face_card": true }, "op": "scale_stat", "stat": "mul_mult", "value": 0.3 },
+        { "trigger": "on_hand_played", "op": "mul_scaled_mult" }
+      ],
+      "confirmed": { "en": false, "zh": true },
+      "notes": ""
+    },
+    {
+      "id": "inf_coronation",
+      "category": "informant",
+      "rarity": "supreme",
+      "base_price": 8,
+      "name": { "en": "Coronation", "zh": "加冕" },
+      "ocr_aliases": { "zh": [], "en": [] },
+      "effect_text": {
+        "en": "Each King and Queen gives ×2 Integrity when scored",
+        "zh": "计分时，K与Q x2可信度"
+      },
+      "upgrade_hand_type": null,
+      "effects": [
+        { "trigger": "on_card_scored", "condition": { "rank_in": ["K", "Q"] }, "op": "mul_mult", "value": 2 }
+      ],
+      "confirmed": { "en": false, "zh": true },
+      "notes": ""
+    },
+    {
       "id": "inf_radiation",
       "category": "informant",
       "rarity": "common",
@@ -1174,19 +1211,35 @@
       "notes": "Verified from SilverPalaceMeta."
     },
     {
+      "id": "inf_privilege",
+      "category": "informant",
+      "rarity": "common",
+      "base_price": 4,
+      "name": { "en": "Privilege", "zh": "特权" },
+      "ocr_aliases": { "zh": [], "en": [] },
+      "effect_text": {
+        "en": "Maximum hand size +1",
+        "zh": "手牌上限+1"
+      },
+      "upgrade_hand_type": null,
+      "effects": [{ "trigger": "passive_rule", "op": "modify_rule", "rule": "hand_size_delta", "value": 1 }],
+      "confirmed": { "en": false, "zh": true },
+      "notes": ""
+    },
+    {
       "id": "inf_professional_quaffer",
       "category": "informant",
       "rarity": "uncommon",
       "base_price": 6,
-      "name": { "en": "Professional Quaffer", "zh": "" },
+      "name": { "en": "Professional Quaffer", "zh": "职业酒客" },
       "ocr_aliases": { "zh": [], "en": [] },
       "effect_text": {
         "en": "At end of round, grants 1 Insider Info per Lager consumed this run",
-        "zh": "回合结束时，本局每使用1瓶拉格获得1则秘密线索"
+        "zh": "本局每饮用过1瓶拉格汽水，回合结束时获得1则秘密线索"
       },
       "upgrade_hand_type": null,
       "effects": [{ "trigger": "on_round_end", "op": "grant_clues_per_lager_used", "value": 1 }],
-      "confirmed": { "en": true, "zh": false },
+      "confirmed": { "en": true, "zh": true },
       "notes": "Verified from SilverPalaceMeta."
     },
     {

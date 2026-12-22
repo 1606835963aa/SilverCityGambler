@@ -46,6 +46,10 @@ class ViewportTransform:
         oy = self.client_top + (ch - ah) / 2.0
         return (ox, oy, aw, ah)
 
+    @property
+    def capture_box(self) -> tuple[int, int, int, int]:
+        return self.box_to_physical((0, 0, LOGICAL_W, LOGICAL_H))
+
     def to_physical(self, lx: float, ly: float) -> tuple[int, int]:
         ox, oy, aw, ah = self.active_rect
         px = int(round(ox + (lx / LOGICAL_W) * aw))
@@ -183,6 +187,7 @@ SHOP_PORTRAIT_REL = (5, 4, 136, 195)     # Exact 131x191 card art + frame border
 SHOP_TITLE_REL = (146, 8, 360, 58)       # Left column card title (avoids right-aligned rarity badge!)
 SHOP_RARITY_REL = (360, 8, 505, 54)      # Right-aligned rarity pill
 SHOP_PRICE_BTN_REL = (335, 166, 505, 214)  # Purchase button + price digits
+SHOP_PRICE_DIGITS_REL = (381, 182, 408, 208)  # Between the clue icon and the vertical divider
 SHOP_BUY_CLICK_REL = (445, 190)          # Safe click center on the Purchase button
 
 # Top-left clue balance ROI (logical 1920x1080)
@@ -207,16 +212,17 @@ INFORMANT_SLOT_CENTERS: list[tuple[int, int]] = [
 ]
 
 
+MAX_INFORMANT_SLOTS = 12
+
+
 def get_informant_slot_center(slot_idx: int, total_owned: int) -> tuple[int, int] | None:
-    """Return exact logical (x, y) center for owned Informant `slot_idx` in the shop left panel."""
-    if slot_idx < 0 or slot_idx >= len(INFORMANT_SLOT_CENTERS):
-        return None
-    if total_owned > 0 and slot_idx >= total_owned:
+    """Nominal shop grid. Crowded layouts require visual confirmation before clicking."""
+    if not 0 <= slot_idx < total_owned <= MAX_INFORMANT_SLOTS:
         return None
     if total_owned <= 5:
         return INFORMANT_SLOT_CENTERS[slot_idx]
     # Compressed layout verified from 6/7 live shop capture (slot 0 center y=278, last slot center y=548)
-    span = max(1, min(total_owned, len(INFORMANT_SLOT_CENTERS)) - 1)
+    span = total_owned - 1
     y = int(round(278 + (270.0 * slot_idx) / span))
     return (340, y)
 

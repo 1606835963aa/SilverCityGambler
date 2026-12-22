@@ -590,7 +590,7 @@ class TestAnomalyCollector(unittest.TestCase):
         # Mid-deal 5-card frame to confirm pending score check survives waiting_hand_deal!
         mid_deal_frame = make_readable_hand_frame(hand_8[:5])
 
-        # Shop frame with: slot 0 unknown card, slot 1 known card at base_price+3 (9+3=12) with icon conflict
+        # Slot 0 unknown, slot 1 known at an edition price with conflicting artwork.
         shop_ocr = [
             {"text": "商店", "words": [{"x": 880, "y": 140, "w": 80, "h": 30}]},
             {"text": "下一回合", "words": [{"x": 1160, "y": 950, "w": 110, "h": 30}]},
@@ -598,9 +598,9 @@ class TestAnomalyCollector(unittest.TestCase):
             # Slot 0 (446, 282, 958, 498): unknown card
             {"text": "神秘未知线人", "words": [{"x": 605, "y": 296, "w": 130, "h": 28}]},
             {"text": "6 购买", "words": [{"x": 830, "y": 462, "w": 90, "h": 28}]},
-            # Slot 1 (986, 282, 1498, 498): inf_bandit (base_price=9), priced at 12 without edition text
+            # Bandit at base price 6 + 3, without edition text.
             {"text": "强盗", "words": [{"x": 1145, "y": 296, "w": 70, "h": 28}]},
-            {"text": "12 购买", "words": [{"x": 1370, "y": 462, "w": 90, "h": 28}]},
+            {"text": "9 购买", "words": [{"x": 1370, "y": 462, "w": 90, "h": 28}]},
         ]
         # In-game frames: play a Flush (expected_score=340), then observe actual delta=150 (>=25% drift!)
         in_game_ocr_before = [
@@ -651,6 +651,8 @@ class TestAnomalyCollector(unittest.TestCase):
                 pass
 
         class _FakeIconBank:
+            card_ids = ["inf_bandit", "inf_debut"]
+
             def match(self, portrait_rgb: np.ndarray, category_hint: str | None = None) -> dict[str, Any]:
                 # Only match the blue slot-1 portrait; slot-0 remains unmatched unknown card
                 if float(portrait_rgb[:, :, 2].mean()) > 180:

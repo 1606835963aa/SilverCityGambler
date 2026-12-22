@@ -9,13 +9,16 @@ from typing import Any
 import cv2
 import numpy as np
 
-from scarlet_gambit.data_loader import CardDatabase, LocalePack, normalize_text
+from scarlet_gambit.data_loader import CardDatabase, CardDef, LocalePack, edition_markups, normalize_text
 from scarlet_gambit.engine.models import OwnedInformant, ShopOffer
+from scarlet_gambit.engine.growth import growth_rule
 from .cards_vision import normalize_to_logical_1080p
-from .generic_card_parser import parse_generic_card
+from .generic_card_parser import normalize_rule, parse_generic_card, rule_metadata
 from .coordinates import (
+    MAX_INFORMANT_SLOTS,
     SHOP_PORTRAIT_REL,
     SHOP_PRICE_BTN_REL,
+    SHOP_PRICE_DIGITS_REL,
     SHOP_RARITY_REL,
     SHOP_SLOT_BOXES,
     SHOP_TITLE_REL,
@@ -93,6 +96,21 @@ class HudDigitBank:
             return None
         gray = cv2.cvtColor(patch, cv2.COLOR_RGB2GRAY)
         mask = (gray > threshold).astype(np.uint8)
+        return self._read_mask(mask, min_h, max_h, max_rmse)
+
+    def read_shop_price(self, rgb1080: np.ndarray, sx: int, sy: int) -> int | None:
+        """Read only the numeric part of a price, including red unaffordable prices."""
+        x0, y0, x1, y1 = SHOP_PRICE_DIGITS_REL
+        crop = rgb1080[sy + y0:sy + y1, sx + x0:sx + x1]
+        if not self.labels or not crop.size:
+            return None
+        red, green, blue = cv2.split(crop.astype(np.int16))
+        mask = (crop.min(axis=2) > 135) | ((red > 100) & (red - green > 28) & (green > blue))
+        return self._read_mask(mask.astype(np.uint8), 11, 19, 0.40, require_complete=True)
+
+    def _read_mask(
+        self, mask: np.ndarray, min_h: int, max_h: int, max_rmse: float, *, require_complete: bool = False
+    ) -> int | None:
         n, _, stats, _ = cv2.connectedComponentsWithStats(mask, 8)
         comps: list[tuple[int, int, int, int]] = []
         for j in range(1, n):
@@ -102,6 +120,12 @@ class HudDigitBank:
         if not comps:
             return None
         comps.sort(key=lambda c: c[0])
+        if require_complete:
+            if len(comps) > 2 or comps[0][0] > 9:
+                return None
+            end = comps[-1][0] + comps[-1][2]
+            if np.count_nonzero(mask[:, end:]) >= 10:
+                return None
         # Keep only the first contiguous digit group (avoid grabbing unrelated icons far to the right)
         group = [comps[0]]
         for c in comps[1:]:
@@ -123,6 +147,17 @@ class HudDigitBank:
             return int("".join(digits))
         except ValueError:
             return None
+
+
+def clue_delta_visible(frame_rgb: np.ndarray | None) -> bool:
+    """A red spend or gold gain temporarily replaces the white clue balance."""
+    if frame_rgb is None:
+        return False
+    patch = normalize_to_logical_1080p(frame_rgb)[46:78, 347:415].astype(np.int16)
+    red, green, blue = cv2.split(patch)
+    spend = (red > 100) & (red > green * 1.4) & (red > blue * 1.35)
+    gain = (red > 130) & (green > 113) & (red - blue > 42)
+    return np.count_nonzero(spend | gain) >= 20
 
 
 def read_clue_balance_visual(
@@ -340,20 +375,93 @@ def _extract_price_from_button_text(text: str) -> int | None:
 def _is_rarity_or_noise_line(text: str, locales: list[LocalePack]) -> bool:
     norm = normalize_text(text)
     if not norm:
-        return True
+        return not re.search(r"[?？]", text)
     for loc in locales:
-        if loc.detect_rarity(text) is not None and len(norm) <= 8:
+        if any(norm.strip("0一Oo") == normalize_text(word) for words in loc.rarities.values() for word in words):
             return True
         for prefix in loc.ui.get("seal_counter_prefix", []):
-            if normalize_text(prefix) in norm:
+            if re.fullmatch(re.escape(normalize_text(prefix)) + r"\d*", norm):
                 return True
         for buy_word in loc.ui.get("purchase", []):
-            if normalize_text(buy_word) in norm and len(norm) <= 10:
+            if norm.strip("0123456789") == normalize_text(buy_word):
                 return True
     # Pure punctuation / digits / OCR icon noise like "《0一"
     if re.fullmatch(r"[0-9一二oO《》<>]+", norm):
         return True
     return False
+
+
+def _informant_badges(
+    card: CardDef | None, body: str, locales: list[LocalePack],
+) -> tuple[str | None, bool]:
+    """Read instance modifiers from the description, independently of the title."""
+    if card and card.id.startswith("dyn_"):
+        meta = rule_metadata(normalize_rule(body))
+        badges = meta[1] if meta else frozenset()
+        return next(iter(badges - {"fated"}), None), "fated" in badges
+
+    # For catalog cards the text may omit the colored badge but retain its description.
+    editions = {ed for loc in locales for ed in loc.detect_editions(body)}
+    norm = normalize_text(body)
+    compact = re.sub(r"\s+", "", body)
+    fated = "fated" in editions or any(
+        k in norm for k in ("无法卖出", "无氵去卖出", "卖出或摧毁", "卖出或港毁", "cannotbesold", "cannotbedestroyed")
+    ) or ("卖出" in norm and any(k in norm for k in ("摧毁", "港毁", "无")))
+    if "informantslot" in norm or re.search(r"知情者(?:数量)?上限[+十]1", compact):
+        editions.add("ecstatic")
+    for edition, bonus in (
+        ("delight", r"[×xX]1\.5可信度"),
+        ("cunning", r"[+十]10可信度"),
+        ("fear", r"(?:传[闻闾园][+十]50|[+十]50传[闻闾园])"),
+    ):
+        if re.search(r"[:：]" + bonus, compact):
+            editions.add(edition)
+    return next((e for e in ("ecstatic", "delight", "cunning", "fear") if e in editions), None), fated
+
+
+def _resolve_screen_card(
+    card_db: CardDatabase, locales: list[LocalePack], title: str, body: str,
+    category: str, *, price: int | None = None, artwork_id: str | None = None, owned: bool = False,
+) -> CardDef | None:
+    """Use identical title and rule resolution for offers and owned-card popups."""
+    if known := card_db.lookup_exact(title):
+        if owned and known.category != "informant":
+            return None
+        if body:
+            # A complete conflicting description takes precedence over a familiar title.
+            parsed = parse_generic_card(raw_name=title, effect_body=body, category_hint=known.category, locales=locales)
+            if not parsed or parsed.effects != known.effects:
+                normalized = normalize_rule(body)
+                meta = rule_metadata(normalized) if known.category == "informant" else None
+                core = (meta[0] if meta else normalized).replace(" ", "").casefold()
+                refs = [normalize_rule(ref).replace(" ", "").casefold() for ref in known.effect_text.values() if ref]
+                # The shop may omit the bracketed starting balance shown in the catalog.
+                if parsed:
+                    if not any(re.sub(r"\(初始\+\d+(?:传闻|可信度)\)$", "", ref) == core for ref in refs):
+                        return None
+                elif any(expected and expected in core and expected != core for expected in refs):
+                    return None
+        return known
+    readable = re.search(r"[\u4e00-\u9fff]{2}|[a-zA-Z]{3}", normalize_text(title))
+    if not readable:
+        if artwork_id:
+            return card_db.get(artwork_id)
+        if body:
+            # Fuzzy matches are suggestions, never an authority for the effect on an unseen card.
+            normalized = normalize_rule(body).casefold()
+            matches = [c for c in card_db.cards if category in ("unknown", c.category)
+                       and any(normalize_rule(ref).casefold() == normalized for ref in c.effect_text.values() if ref)]
+            if len(matches) == 1:
+                return matches[0]
+    if not body:
+        return None
+    rarity = next((r for loc in locales if (r := loc.detect_rarity(f"{title} {body}"))), "common")
+    compiled = parse_generic_card(
+        raw_name=title, effect_body=body, category_hint=category, price=price, rarity=rarity, locales=locales,
+    )
+    if compiled is None or (compiled.requires_observation and not owned and not growth_rule(compiled)):
+        return None
+    return card_db.register_dynamic(compiled)
 
 
 def parse_shop_offers(
@@ -362,6 +470,7 @@ def parse_shop_offers(
     locales: list[LocalePack],
     frame_rgb: np.ndarray | None = None,
     icon_bank: CardIconBank | None = None,
+    digit_bank: HudDigitBank | None = None,
 ) -> list[ShopOffer]:
     """Parse the 4 shop slots using hybrid OCR + border color + optional RGB artwork matching.
 
@@ -455,6 +564,8 @@ def parse_shop_offers(
             price = _extract_price_from_button_text(bt)
             if price is not None:
                 break
+        if price is None and button_texts and rgb1080 is not None and digit_bank is not None:
+            price = digit_bank.read_shop_price(rgb1080, sx0, sy0)
 
         raw_title = title_candidates[0][1] if title_candidates else ""
         if len(title_candidates) > 1:
@@ -470,34 +581,10 @@ def parse_shop_offers(
         full_body = " ".join(body_texts)
         full_slot_text = " ".join([raw_title, full_body])
 
-        # Resolve card identity BEFORE edition description fallbacks so Wax Seals don't false-trigger edition tags
-        # 1. Exact/alias/fuzzy lookup on title + effect text
-        card_def = card_db.lookup(
-            raw_title,
-            effect_text=full_body,
-            category_hint=border_cat if border_cat != "unknown" else None,
+        card_def = _resolve_screen_card(
+            card_db, locales, raw_title, full_body, border_cat, price=price,
+            artwork_id=icon_match["card_id"] if icon_match and icon_match["ok"] else None,
         )
-        # 2. If OCR missed title or failed lookup, use RGB artwork icon bank!
-        if card_def is None and icon_match and icon_match["ok"]:
-            card_def = card_db.get(icon_match["card_id"])
-        # 3. Generic bilingual rule compiler: auto-parse unseen cards directly from effect text
-        if card_def is None and full_body:
-            det_rarity = "common"
-            for loc in locales:
-                r = loc.detect_rarity(full_slot_text)
-                if r:
-                    det_rarity = r
-                    break
-            dyn_card = parse_generic_card(
-                raw_name=raw_title,
-                effect_body=full_body,
-                category_hint=border_cat,
-                price=price,
-                rarity=det_rarity,
-                locales=locales,
-            )
-            if dyn_card is not None:
-                card_def = card_db.register_dynamic(dyn_card)
 
         category = card_def.category if card_def else border_cat
         if category == "unknown":
@@ -512,74 +599,32 @@ def parse_shop_offers(
             elif any(k in full_slot_text for k in ("之冠", "知情者", "Crown", "Informant")):
                 category = "informant"
 
-        # Detect editions & Fated tag across all locales (+ description fallbacks when WinRT drops colored keywords)
-        editions: list[str] = []
-        for loc in locales:
-            for ed in loc.detect_editions(full_slot_text):
-                if ed not in editions:
-                    editions.append(ed)
+        scoring_edition, fated = _informant_badges(card_def, full_body, locales) if category == "informant" else (None, False)
 
-        slot_norm = normalize_text(full_slot_text)
-        body_compact = re.sub(r"\s+", "", full_body)
-        fated = "fated" in editions
-        if not fated and (
-            any(
-                k in slot_norm
-                for k in (
-                    "无法卖出或摧毁",
-                    "无法卖出",
-                    "无氵去卖出",
-                    "卖出或摧毁",
-                    "卖出或港毁",
-                    "cannotbesold",
-                    "cannotbedestroyed",
-                )
-            )
-            or ("卖出" in slot_norm and ("摧毁" in slot_norm or "港毁" in slot_norm or "无" in slot_norm))
-        ):
-            fated = True
-
-        if "ecstatic" not in editions and (
-            any(
-                k in slot_norm
-                for k in ("知情者上限+1", "知情者数量上限+1", "informantslot", "+1informantslot")
-            )
-            or bool(re.search(r"知情者(?:数量)?上限[+十]\s*1", body_compact))
-        ):
-            editions.append("ecstatic")
-
-        if category != "seal":
-            if "delight" not in editions and (
-                "愉悦" in slot_norm
-                or bool(re.search(r"[:：]\s*[×xX]\s*1\.5\s*可信度", body_compact))
-            ):
-                editions.append("delight")
-            if "cunning" not in editions and (
-                "狡猾" in slot_norm
-                or bool(re.search(r"[:：]\s*[+十]\s*10\s*可信度", body_compact))
-            ):
-                editions.append("cunning")
-            if "fear" not in editions and (
-                "恐惧" in slot_norm
-                or bool(re.search(r"[:：]\s*(?:传[闻闾园][+十]\s*50|[+十]\s*50\s*传[闻闾园])", body_compact))
-            ):
-                editions.append("fear")
-
-        scoring_edition = next(
-            (e for e in ("ecstatic", "delight", "cunning", "fear") if e in editions),
-            None,
-        )
-        if category == "seal":
-            # Wax Seals cannot carry Informant editions or Fated tags (e.g. Pretense's own effect mentions '狡猾')
-            scoring_edition = None
-            fated = False
-
-        # Price sanity validation against known base_price + edition markup
+        # Read the live instance, never a previously cached description for a matching card.
+        observed_multiplier = observed_chips = observed_mult = None
+        rule = growth_rule(card_def)
+        if rule:
+            meta = rule_metadata(normalize_rule(full_body))
+            if meta:
+                observed_multiplier = meta[2].get("mul_mult")
+                observed_chips = meta[2].get("chips")
+                observed_mult = meta[2].get("mult")
+            if not rule.accepts(observed_multiplier, observed_chips, observed_mult):
+                card_def = None
+        price_conflict = price is None and card_def is not None and card_def.id.startswith("dyn_")
         if card_def is not None and card_def.base_price is not None:
-            markup = {"fear": 2, "cunning": 3, "delight": 5, "ecstatic": 5}.get(scoring_edition or "", 0)
+            markup = edition_markups().get(scoring_edition or "", 0)
             expected_price = card_def.base_price + markup
+            if price != expected_price and rgb1080 is not None and digit_bank is not None:
+                visual_price = digit_bank.read_shop_price(rgb1080, sx0, sy0)
+                if visual_price == expected_price:
+                    price = visual_price
             if price is None:
                 price = expected_price
+            elif category in ("lager", "seal"):
+                # Preserve the reading for review. Neither the stored price nor OCR proves the other wrong.
+                price_conflict = price_conflict or price != expected_price
             elif expected_price >= 8 and price <= 2:
                 # Guard against 2-digit OCR truncation (e.g., "11" misread as "1" on 孤行之冠!)
                 price = expected_price
@@ -598,6 +643,10 @@ def parse_shop_offers(
                 fated=fated,
                 raw_name=raw_title or (card_def.display_name("zh") if card_def else ""),
                 sold_out=sold_out,
+                price_conflict=price_conflict,
+                observed_multiplier=observed_multiplier,
+                observed_chips=observed_chips,
+                observed_mult=observed_mult,
             )
         )
 
@@ -621,6 +670,90 @@ _RX_CUR_ADD_CHIPS = re.compile(
 )
 
 
+def informant_centers(
+    frame_rgb: np.ndarray | None, total_owned: int, *, in_shop: bool = True
+) -> list[tuple[int, int]]:
+    """Use the ticket rims, requiring a regular stack with exactly the observed number of rows."""
+    if not 1 <= total_owned <= MAX_INFORMANT_SLOTS:
+        return []
+    shift = 0 if in_shop else _COMBAT_INFORMANT_Y_OFFSET
+    if frame_rgb is not None:
+        y0 = 238 + shift
+        roi = normalize_to_logical_1080p(frame_rgb)[y0:650 + shift, 282:398]
+        rims = np.concatenate((roi[:, 1:11], roi[:, -12:-4]), axis=1)
+        bright = (np.ptp(rims, axis=2) < 35) & (rims.min(axis=2) > 85)
+        rows = bright.mean(axis=1) > 0.30
+        spans = np.flatnonzero(np.diff(np.r_[False, rows, False])).reshape(-1, 2)
+        for max_gap in (1, 4, 10):
+            merged: list[tuple[int, int]] = []
+            for start, end in spans:
+                if merged and start - merged[-1][1] <= max_gap:
+                    merged[-1] = (merged[-1][0], int(end))
+                else:
+                    merged.append((int(start), int(end)))
+            centers = [(340, y0 + (start + end - 1) // 2) for start, end in merged if 14 <= end - start <= 65]
+            if len(centers) != total_owned or abs(centers[0][1] - 278 - shift) > 30:
+                continue
+            pitch = np.diff([y for _, y in centers])
+            if not len(pitch) or (pitch.min() >= 18 and pitch.max() <= 76 and np.ptp(pitch) <= 10):
+                return centers
+    # The fixed grid is calibrated only up to eight. Never guess a ninth sell/drag target.
+    if total_owned > 8:
+        return []
+    return [(p[0], p[1] + shift) for i in range(total_owned)
+            if (p := get_informant_slot_center(i, total_owned)) is not None]
+
+
+def locate_informant_after_drag(
+    before: np.ndarray | None, after: np.ndarray | None, centers: list[tuple[int, int]], src: int, dst: int
+) -> int | None:
+    """Return a verified landing slot, the original slot if unchanged, or None for an ambiguous drag."""
+    if before is None or after is None or src == dst or not 0 <= min(src, dst) <= max(src, dst) < len(centers):
+        return None
+    radius = min(22, min(b[1] - a[1] for a, b in zip(centers, centers[1:])) // 2 - 1)
+    if radius < 7:
+        return None
+
+    def tiles(image: np.ndarray) -> list[np.ndarray]:
+        rgb = normalize_to_logical_1080p(image)
+        return [rgb[y - radius:y + radius, x - 35:x + 35] for x, y in centers]
+
+    def similarity(reference: np.ndarray, observed: np.ndarray) -> float:
+        # Plain-color tiles contain no spatial detail for normalized correlation.
+        if reference.std(axis=(0, 1)).max() < 3:
+            return 1.0 - float(cv2.absdiff(reference, observed).mean()) / 80
+        template = reference[3:-3, 3:-3]
+        return float(cv2.matchTemplate(observed, template, cv2.TM_CCOEFF_NORMED).max())
+
+    original, current = tiles(before), tiles(after)
+    span = range(min(src, dst), max(src, dst) + 1)
+    same = {i: similarity(original[i], current[i]) for i in span}
+    candidates = []
+    for landed in span:
+        if landed == src:
+            continue
+        order = list(range(len(centers)))
+        order.insert(landed, order.pop(src))
+        improvement = 0.0
+        for i in span:
+            if order[i] == i:
+                if same[i] < 0.65:
+                    break
+                continue
+            match = similarity(original[order[i]], current[i])
+            if match < 0.65 or match < same[i] + 0.08:
+                break
+            improvement += match - same[i]
+        else:
+            candidates.append((improvement, landed))
+    candidates.sort(reverse=True)
+    if candidates and (len(candidates) == 1 or candidates[0][0] - candidates[1][0] >= 0.08):
+        return candidates[0][1]
+    if not candidates and min(same.values()) >= 0.85:
+        return src
+    return None
+
+
 def detect_fated_informant_slots(
     frame_rgb: np.ndarray | None,
     total_owned: int,
@@ -640,14 +773,11 @@ def detect_fated_informant_slots(
     if h < 600 or w < 400:
         return {}
     hsv = cv2.cvtColor(rgb1080, cv2.COLOR_RGB2HSV)
-    y_shift = 0 if in_shop else _COMBAT_INFORMANT_Y_OFFSET
     out: dict[int, bool] = {}
-    for idx in range(total_owned):
-        center = get_informant_slot_center(idx, total_owned)
-        if center is None:
-            continue
-        cy = center[1] + y_shift
-        y0, y1 = max(0, cy - 20), min(h, cy + 20)
+    centers = informant_centers(rgb1080, total_owned, in_shop=in_shop)
+    radius = min([20] + [(b[1] - a[1]) // 2 for a, b in zip(centers, centers[1:])])
+    for idx, (_, cy) in enumerate(centers):
+        y0, y1 = max(0, cy - radius), min(h, cy + radius)
         x0, x1 = 254, 284
         if y1 <= y0 or x1 <= x0:
             continue
@@ -693,7 +823,7 @@ def parse_informant_popup(
     cleaned: list[str] = []
     for _, txt in positioned:
         norm = normalize_text(txt)
-        if not norm or norm in ("出售", "sell") or re.fullmatch(r"\d+", norm):
+        if (not norm and not re.search(r"[?？]", txt)) or norm in ("出售", "sell") or re.fullmatch(r"\d+", norm):
             continue
         cleaned.append(txt)
     if not cleaned:
@@ -713,57 +843,21 @@ def parse_informant_popup(
         return None
 
     full_body = " ".join(body_lines)
-    full_text = " ".join([raw_title, full_body])
-    card_def = card_db.lookup(raw_title, effect_text=full_body, category_hint="informant")
-    if card_def is None and full_body:
-        det_rarity = "common"
-        for loc in locales:
-            r = loc.detect_rarity(full_text)
-            if r:
-                det_rarity = r
-                break
-        dyn = parse_generic_card(
-            raw_name=raw_title,
-            effect_body=full_body,
-            category_hint="informant",
-            price=None,
-            rarity=det_rarity,
-            locales=locales,
-        )
-        if dyn is not None:
-            card_def = card_db.register_dynamic(dyn)
+    card_def = _resolve_screen_card(card_db, locales, raw_title, full_body, "informant", owned=True)
     if card_def is None:
         return None
 
-    # Editions & Fated detection
-    editions: list[str] = []
-    for loc in locales:
-        for ed in loc.detect_editions(full_text):
-            if ed not in editions:
-                editions.append(ed)
-    slot_norm = normalize_text(full_text)
-    body_compact = re.sub(r"\s+", "", full_body)
-    fated = "fated" in editions or any(
-        k in slot_norm
-        for k in ("无法卖出或摧毁", "无法卖出", "cannotbesold", "cannotbedestroyed")
-    )
-    if "ecstatic" not in editions and (
-        "知情者上限+1" in slot_norm or "informantslot" in slot_norm
-    ):
-        editions.append("ecstatic")
-    if "delight" not in editions and (
-        "愉悦" in slot_norm or bool(re.search(r"[:：]\s*[×xX]\s*1\.5\s*可信度", body_compact))
-    ):
-        editions.append("delight")
-    if "cunning" not in editions and (
-        "狡猾" in slot_norm or bool(re.search(r"[:：]\s*[+十]\s*10\s*可信度", body_compact))
-    ):
-        editions.append("cunning")
-    if "fear" not in editions and (
-        "恐惧" in slot_norm or bool(re.search(r"[:：]\s*(?:传[闻闾园][+十]\s*50|[+十]\s*50\s*传[闻闾园])", body_compact))
-    ):
-        editions.append("fear")
-    scoring_edition = next((e for e in ("ecstatic", "delight", "cunning", "fear") if e in editions), None)
+    scoring_edition, fated = _informant_badges(card_def, full_body, locales)
+    if rule := growth_rule(card_def):
+        meta = rule_metadata(normalize_rule(full_body))
+        if not meta or not rule.accepts(meta[2].get("mul_mult"), meta[2].get("chips"), meta[2].get("mult")):
+            return None
+        return OwnedInformant(card_id=card_def.id, edition=scoring_edition, fated=fated,
+                              scaled_mul_mult=meta[2].get("mul_mult", 1.0), scaled_chips=meta[2].get("chips", 0.0),
+                              scaled_mult=meta[2].get("mult", 0.0),
+                              buy_price=int(card_def.base_price or 4))
+    if card_def.id.startswith("dyn_"):
+        full_body = normalize_rule(full_body)
 
     # Current live scaled stacks (e.g. "当前传闻 +45", "当前可信度 +16", "当前可信度 ×1.6")
     scaled_chips = 0.0
@@ -788,6 +882,19 @@ def parse_informant_popup(
             scaled_chips = max(0.0, float(m_add_c.group(1)))
         except ValueError:
             pass
+
+    # The popup reports the total. A fixed bonus is already applied by the scoring rules.
+    for stat in ("chips", "mult"):
+        if not any(e.get("op") == f"add_scaled_{stat}" for e in card_def.effects):
+            continue
+        base = sum(
+            float(e["value"]) for e in card_def.effects
+            if e.get("trigger") == "on_hand_played" and e.get("op") == f"add_{stat}" and not e.get("condition")
+        )
+        if stat == "chips":
+            scaled_chips = max(0.0, scaled_chips - base)
+        else:
+            scaled_mult = max(0.0, scaled_mult - base)
 
     return OwnedInformant(
         card_id=card_def.id,

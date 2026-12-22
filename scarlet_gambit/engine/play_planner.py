@@ -230,6 +230,8 @@ class PlayPlanner:
                     consecutive_high_card=state.consecutive_high_card,
                     deck_chaos_count=state.deck_chaos_count,
                     deck_insignia_types=state.deck_insignia_types,
+                    deck_insignia_count=state.deck_insignia_count,
+                    deck_shortfall=state.deck_shortfall,
                 )
                 all_results.append((combo, br))
                 sec = self._subset_priority_score(br, played, held, state, owned_ids)
@@ -298,6 +300,8 @@ class PlayPlanner:
                 consecutive_high_card=state.consecutive_high_card,
                 deck_chaos_count=state.deck_chaos_count,
                 deck_insignia_types=state.deck_insignia_types,
+                deck_insignia_count=state.deck_insignia_count,
+                deck_shortfall=state.deck_shortfall,
             )
             val = br.total_score + br.scaling_mult_gained * 35.0 + br.scaling_chips_gained * 10.0
             if val > best_val:

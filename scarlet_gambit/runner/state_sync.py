@@ -12,10 +12,11 @@ from typing import Any, Callable, Sequence
 import numpy as np
 
 from scarlet_gambit.data_loader import CardDatabase, LocalePack
+from scarlet_gambit.engine.growth import growth_rule
 from scarlet_gambit.engine.models import OwnedInformant
-from scarlet_gambit.vision.coordinates import get_informant_slot_center
 from scarlet_gambit.vision.shop_vision import (
     detect_fated_informant_slots,
+    informant_centers,
     parse_informant_popup,
 )
 
@@ -40,14 +41,17 @@ class InformantSyncTracker:
         self.resync_reason: str = ""
         self.score_drift_streak: int = 0
         self.shop_resync_attempted: bool = False
+        self.growth_due = True
 
     def reset_run(self) -> None:
+        self.growth_due = True
         self.needs_shop_resync = False
         self.resync_reason = ""
         self.score_drift_streak = 0
         self.shop_resync_attempted = False
 
     def on_enter_shop(self) -> None:
+        self.growth_due = True
         self.shop_resync_attempted = False
 
     def record_score_observation(
@@ -137,6 +141,76 @@ def apply_visual_fated_badges(
     return marked
 
 
+def _read_owned_slot(
+    *, y: int, input_sink: Any, capture: Callable[[], np.ndarray | None],
+    read: Callable[[np.ndarray, int], list[dict[str, Any]]],
+    card_db: CardDatabase, locales: list[LocalePack],
+    existing: OwnedInformant | None, targeted: bool,
+) -> OwnedInformant | None:
+    """Accept counter-dependent cards only after consecutive matching captures."""
+    previous = None
+    for attempt in range(3):
+        if attempt:
+            input_sink.sleep(0.12)
+        frame = capture()
+        seen = parse_informant_popup(read(frame, y), card_db, locales) if frame is not None else None
+        if not targeted and seen is None:
+            return None
+        same = seen and existing and seen.card_id == existing.card_id
+        if not seen or (targeted and not same):
+            previous = None
+            continue
+        rule = growth_rule(card_db.get(seen.card_id))
+        if not rule:
+            return seen if attempt == 0 else None
+        sample = (seen.card_id, seen.edition, seen.scaled_mul_mult, seen.scaled_chips, seen.scaled_mult)
+        if sample == previous:
+            if not same or rule.basis not in ("insignia_triggers", "card_additions") or seen.scaled_mul_mult >= existing.scaled_mul_mult:
+                return seen
+        previous = sample
+    return None
+
+
+def refresh_growth_totals(
+    *, informants: list[OwnedInformant], hud_owned: int | None, in_shop: bool,
+    input_sink: Any, frame_source: Any, card_db: CardDatabase, locales: list[LocalePack],
+    park_cursor: Callable[[], None], initial_frame_rgb: np.ndarray | None,
+    log: Callable[[str], None] = lambda _: None,
+) -> str | None:
+    """Check only live counters. Never replay a probability as an event or replace the slot."""
+    targets = [(i, inst, rule) for i, inst in enumerate(informants)
+               if (rule := growth_rule(card_db.get(inst.card_id)))]
+    if not targets:
+        return None
+    capture = getattr(frame_source, "capture_rgb", None)
+    read = getattr(frame_source, "recognize_informant_popup", None)
+    for _, inst, _ in targets:
+        inst.growth_unconfirmed = True
+    if hud_owned != len(informants) or initial_frame_rgb is None or not callable(capture) or not callable(read):
+        return None
+    centers = informant_centers(initial_frame_rgb, hud_owned, in_shop=in_shop)
+    if len(centers) != hud_owned:
+        return None
+    for i, inst, rule in targets:
+        x, y = centers[i]
+        input_sink.click(x, y, reason=f"growth_inspect_{i}")
+        input_sink.sleep(0.28)
+        seen = _read_owned_slot(y=y, input_sink=input_sink, capture=capture, read=read, card_db=card_db,
+                                locales=locales, existing=inst, targeted=True)
+        if seen:
+            log(f"[growth] 位置 {i + 1} {rule.basis} ×{inst.scaled_mul_mult:g} → ×{seen.scaled_mul_mult:g}")
+            inst.scaled_mul_mult = seen.scaled_mul_mult
+            inst.scaled_chips = seen.scaled_chips
+            inst.scaled_mult = seen.scaled_mult
+            inst.growth_unconfirmed = False
+        if inst.growth_unconfirmed:
+            log(f"[growth] 位置 {i + 1} 暂无一致读数，保留已确认记录")
+    input_sink.click(*SHOP_POPUP_DISMISS_POS, reason="dismiss_informant_popup")
+    input_sink.sleep(0.18)
+    park_cursor()
+    return "growth_unconfirmed" if any(inst.growth_unconfirmed for _, inst, _ in targets) else "growth_refreshed"
+
+
 def inspect_owned_informants_in_shop(
     *,
     hud_owned: int,
@@ -155,47 +229,36 @@ def inspect_owned_informants_in_shop(
     Restores exact card IDs, editions, Fated flags, and live scaling stacks (e.g. +45 chips, x1.6 mult)
     even after mid-run takeover or open-loop drift.
     """
-    if hud_owned <= 0 or hud_owned > 10:
+    centers = informant_centers(initial_frame_rgb, hud_owned)
+    if not centers:
         return None
 
     visual_fated = detect_fated_informant_slots(initial_frame_rgb, hud_owned, in_shop=True)
     rebuilt: list[OwnedInformant] = []
-    parsed_ok = 0
-
-    for idx in range(hud_owned):
-        center = get_informant_slot_center(idx, hud_owned)
-        if center is None:
-            break
-        sx, sy = center
+    for idx, (sx, sy) in enumerate(centers):
         input_sink.click(sx, sy, reason=f"sync_inspect_informant_{idx}")
         input_sink.sleep(0.24)
-        frame = capture_rgb()
-        inst: OwnedInformant | None = None
-        if frame is not None:
-            pop_lines = recognize_popup(frame, sy)
-            inst = parse_informant_popup(pop_lines, card_db, locales)
+        inst = _read_owned_slot(
+            y=sy, input_sink=input_sink, capture=capture_rgb, read=recognize_popup, card_db=card_db,
+            locales=locales, existing=existing_informants[idx] if idx < len(existing_informants) else None,
+            targeted=False,
+        )
         if inst is not None:
-            parsed_ok += 1
             if visual_fated.get(idx):
                 inst.fated = True
+            if idx < len(existing_informants) and existing_informants[idx].card_id == inst.card_id:
+                inst.buy_price = existing_informants[idx].buy_price
+                inst.counter = existing_informants[idx].counter
             rebuilt.append(inst)
-        elif idx < len(existing_informants):
-            kept = existing_informants[idx].clone()
-            if visual_fated.get(idx):
-                kept.fated = True
-            rebuilt.append(kept)
 
     # Dismiss the last opened tooltip safely on a blank top-bar spot, then park cursor neutral
     input_sink.click(SHOP_POPUP_DISMISS_POS[0], SHOP_POPUP_DISMISS_POS[1], reason="dismiss_informant_popup")
     input_sink.sleep(0.18)
     park_cursor()
 
-    if parsed_ok <= 0:
-        log(f"[sync] 商店知情者弹窗校准未读到有效卡片（hud={hud_owned}），保持现有列表")
+    if len(rebuilt) != hud_owned:
+        log(f"[sync] 知情者读取不完整（{len(rebuilt)}/{hud_owned}），保留原顺序")
         return None
-
-    # Trim to exact hud_owned count so ghost slots can never survive
-    rebuilt = rebuilt[:hud_owned]
     summary = ", ".join(
         f"{x.card_id}{'(宿命)' if x.fated else ''}"
         + (f"[+{x.scaled_chips:.0f}c]" if x.scaled_chips > 0 else "")
@@ -203,5 +266,5 @@ def inspect_owned_informants_in_shop(
         + (f"[x{x.scaled_mul_mult:.2f}]" if x.scaled_mul_mult > 1.0 else "")
         for x in rebuilt
     )
-    log(f"[sync] 商店闭环校准完成 ({parsed_ok}/{hud_owned}): [{summary}]")
+    log(f"[sync] 已核对 {len(rebuilt)} 张知情者 [{summary}]")
     return rebuilt

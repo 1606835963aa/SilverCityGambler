@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 from collections import Counter
+from random import Random
 from typing import Any, Sequence
 
 from scarlet_gambit.data_loader import CardDatabase, load_rules
+from .growth import growth_rule
 from .models import (
     EVEN_RANKS,
     HAND_TYPE_ORDER,
@@ -17,6 +19,14 @@ from .models import (
 
 
 ALL_SUITS: tuple[str, ...] = ("moon", "rose", "snowflake", "feather")
+_CARD_PREDICATES = frozenset({
+    "rank_in", "is_face_card", "is_unenhanced", "is_odd_rank", "is_even_rank", "suit", "suits",
+})
+_HAND_PREDICATES = frozenset({
+    "contains_hand", "hand_type", "min_same_suit_cards", "distinct_scoring_ranks_min",
+    "all_five_score", "scoring_count_eq", "unscored_count_eq", "is_last_play",
+    "remaining_discards_gte", "consecutive_hand",
+})
 _DEFAULT_SUIT_GROUPS: tuple[frozenset[str], ...] = tuple(frozenset((s,)) for s in ALL_SUITS)
 
 
@@ -339,6 +349,98 @@ class ScoringEngine:
 
         return best, frozenset(contained), final_scoring
 
+    def _event_effects(self, informants: Sequence[OwnedInformant], trigger: str):
+        for inst in informants:
+            definition = self.card_db.get(inst.card_id)
+            if definition:
+                for effect in definition.effects:
+                    if effect.get("trigger") == trigger:
+                        yield inst, effect
+
+    @staticmethod
+    def _grow(inst: OwnedInformant, effect: dict[str, Any], times: int = 1) -> None:
+        if effect.get("op") != "scale_stat" or not times:
+            return
+        delta = float(effect["value"]) * times
+        if effect["stat"] == "chips":
+            inst.scaled_chips += delta
+        elif effect["stat"] == "mult":
+            inst.scaled_mult += delta
+        elif effect["stat"] == "mul_mult":
+            inst.scaled_mul_mult = round(inst.scaled_mul_mult + delta, 8)
+
+    def _apply_card_event(
+        self, trigger: str, cards: Sequence[PlayingCard], informants: Sequence[OwnedInformant],
+    ) -> None:
+        rules = self.active_rules(informants)
+        for inst, effect in self._event_effects(informants, trigger):
+            matches = sum(self._matches_card_condition(
+                card, effect.get("condition"), all_cards_are_face=rules["all_cards_are_face"],
+                merged_suits=rules["merged_suits"],
+            ) for card in cards)
+            self._grow(inst, effect, matches)
+
+    def apply_card_destroyed(self, card: PlayingCard, informants: Sequence[OwnedInformant]) -> None:
+        self._apply_card_event("on_card_destroyed", [card], informants)
+
+    def apply_discard(self, cards: Sequence[PlayingCard], informants: Sequence[OwnedInformant]) -> int:
+        """Apply per-card growth and count batch rewards once, after a confirmed discard."""
+        self._apply_card_event("on_discard", cards, informants)
+        marked = sum(c.insignia is not None for c in cards)
+        grant = 0
+        for _, effect in self._event_effects(informants, "on_discard_batch"):
+            condition = effect.get("condition", {})
+            if set(condition) != {"insignia_count_gte"} or marked < condition["insignia_count_gte"]:
+                continue
+            if effect.get("op") == "grant_clues":
+                grant += int(effect["value"])
+        return grant
+
+    def apply_seal_used(self, informants: Sequence[OwnedInformant]) -> None:
+        for inst, effect in self._event_effects(informants, "on_seal_used"):
+            if not effect.get("condition"):
+                self._grow(inst, effect)
+
+    def apply_shop_reroll(self, informants: Sequence[OwnedInformant]) -> None:
+        """A confirmed reroll updates both counters together, independent of shop polling."""
+        for inst in informants:
+            rule = growth_rule(self.card_db.get(inst.card_id))
+            if rule and rule.basis == "shop_rerolls":
+                inst.scaled_chips += rule.chips_step
+                inst.scaled_mul_mult = round(inst.scaled_mul_mult + rule.step, 8)
+
+    def apply_insignia_triggered(
+        self, informants: Sequence[OwnedInformant], insignia: str, successes: int,
+    ) -> None:
+        """Apply resolved successes only. An expected payoff or a played card is not a success."""
+        if not isinstance(successes, int) or successes <= 0:
+            return
+        for inst in informants:
+            rule = growth_rule(self.card_db.get(inst.card_id))
+            if rule and rule.basis == "insignia_triggers" and rule.insignia == insignia:
+                inst.scaled_mul_mult = round(inst.scaled_mul_mult + successes * rule.step, 8)
+
+    def apply_round_end(
+        self, informants: Sequence[OwnedInformant], *, plays_used: int, discards_left: int, lagers_used: int,
+    ) -> int:
+        """Apply end-of-round growth and return the income credited by the game."""
+        grant = 0
+        for inst, effect in self._event_effects(informants, "on_round_end"):
+            condition = effect.get("condition", {})
+            if condition.keys() - {"remaining_discards_gte", "plays_used_eq", "plays_used_gt"}:
+                continue
+            if discards_left < condition.get("remaining_discards_gte", 0):
+                continue
+            if plays_used != condition.get("plays_used_eq", plays_used) or plays_used <= condition.get("plays_used_gt", -1):
+                continue
+            if effect["op"] == "grant_clues":
+                grant += int(effect["value"])
+            elif effect["op"] == "grant_clues_per_lager_used":
+                grant += lagers_used * int(effect["value"])
+            else:
+                self._grow(inst, effect)
+        return grant
+
     def _matches_card_condition(
         self,
         card: PlayingCard,
@@ -349,6 +451,10 @@ class ScoringEngine:
     ) -> bool:
         if not cond:
             return True
+        if not _CARD_PREDICATES.issuperset(cond):
+            return False
+        if cond.get("rank_in") and (card.is_chaos or card.rank not in cond["rank_in"]):
+            return False
         if cond.get("is_face_card"):
             is_face = (not card.is_chaos) if all_cards_are_face else card.is_face
             if not is_face:
@@ -393,6 +499,8 @@ class ScoringEngine:
     ) -> bool:
         if not cond:
             return True
+        if not _HAND_PREDICATES.issuperset(cond):
+            return False
         if "contains_hand" in cond and cond["contains_hand"] not in contained:
             return False
         if "hand_type" in cond and cond["hand_type"] != hand_type:
@@ -429,8 +537,11 @@ class ScoringEngine:
         consecutive_high_card: int = 0,
         deck_chaos_count: int = 0,
         deck_insignia_types: int = 0,
+        deck_insignia_count: int | None = None,
+        deck_shortfall: int | None = None,
         mutate_informants: bool = False,
         expected_value_mode: bool = True,
+        chance_rng: Random | None = None,
     ) -> ScoreBreakdown:
         """Compute exact top-to-bottom score for playing `played` cards.
 
@@ -511,9 +622,20 @@ class ScoringEngine:
                             mult += float(ins["value"])
                         elif op == "mul_mult":
                             mult *= float(ins["value"])
-                        elif op == "chance_bonus" and expected_value_mode:
-                            mult += float(ins["mult_chance"]) * float(ins["mult_value"])
-                            clues_gained += float(ins["clue_chance"]) * float(ins["clue_value"])
+                        elif op == "chance_bonus":
+                            if mutate_informants and chance_rng is not None:
+                                # Simulation only. Sample both rewards, counting a successful card trigger once.
+                                mult_hit = chance_rng.random() < ins["mult_chance"]
+                                clue_hit = chance_rng.random() < ins["clue_chance"]
+                                if mult_hit:
+                                    mult += float(ins["mult_value"])
+                                if clue_hit:
+                                    clues_gained += float(ins["clue_value"])
+                                if mult_hit or clue_hit:
+                                    self.apply_insignia_triggered(infs, card.insignia, 1)
+                            elif expected_value_mode:
+                                mult += float(ins["mult_chance"]) * float(ins["mult_value"])
+                                clues_gained += float(ins["clue_chance"]) * float(ins["clue_value"])
 
                 # On-card-scored Informants (top-to-bottom)
                 for _, cdef in inf_defs:
@@ -637,11 +759,28 @@ class ScoringEngine:
                     elif op == "add_scaled_chips":
                         chips += cur_scaled_chips
                     elif op == "add_scaled_mult":
-                        mult += cur_scaled_mult
+                        bonus = cur_scaled_mult
+                        if eff.get("basis") == "deck_shortfall":
+                            rule = growth_rule(cdef)
+                            if rule and deck_shortfall is not None:
+                                bonus = rule.from_count(deck_shortfall)
+                            elif inst.growth_unconfirmed:
+                                bonus = 0
+                        mult += bonus
                     elif op == "mul_scaled_mult":
-                        mult *= max(1.0, cur_scaled_mul)
+                        multiplier = cur_scaled_mul
+                        if deck_insignia_count is not None and eff.get("basis") == "deck_insignias":
+                            rule = growth_rule(cdef)
+                            if rule:
+                                multiplier = rule.from_count(deck_insignia_count)
+                        elif inst.growth_unconfirmed and eff.get("basis") == "deck_insignias":
+                            # The deck can shrink. A previous reading does not bound its current size.
+                            multiplier = 1.0
+                        mult *= max(1.0, multiplier)
                     elif op == "add_chips_per_played_hand_level":
                         chips += float(eff["value"]) * played_hand_level
+                    elif op == "add_chips_per_remaining_discard":
+                        chips += float(eff["value"]) * discards_left
                     elif op == "add_mult_per_total_hand_upgrades":
                         mult += float(eff["value"]) * total_upgrades
                     elif op == "add_chips_per_deck_insignia":
@@ -685,7 +824,8 @@ class ScoringEngine:
                 inst.scaled_mul_mult = cur_scaled_mul
                 inst.counter = cur_counter
 
-        total = int(round(chips * mult))
+        # The scoreboard drops fractional points. Remove floating-point noise at integer boundaries.
+        total = int(round(chips * mult, 8))
         return ScoreBreakdown(
             total_score=total,
             chips=chips,

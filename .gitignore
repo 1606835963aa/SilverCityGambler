@@ -10,6 +10,9 @@ dist/
 build/
 *.egg-info/
 
+# Optional local OCR weights
+/ocr_models/ch_PP-OCRv5_rec_mobile.onnx
+
 # Local virtual environments & IDE settings
 .venv/
 venv/

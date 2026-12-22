@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import random
+from dataclasses import replace
 from typing import Any
 
 from scarlet_gambit.data_loader import CardDatabase, load_rules
 from scarlet_gambit.vision.coordinates import resolve_effective_difficulty_tier
 from .deck_tracker import build_initial_deck
+from .growth import candidate_for_offer, growth_rule
 from .models import (
     OwnedInformant,
     PlayingCard,
@@ -190,30 +192,12 @@ class ShopPlanner:
             proj.scaled_chips = max(proj.scaled_chips, 20.0 * min(horizon, 2))
         elif inst.card_id == "inf_wax_collector":
             proj.scaled_mul_mult = max(proj.scaled_mul_mult, 1.0 + 0.1 * min(horizon, 4))
-        elif inst.card_id == "inf_the_benevolent":
-            proj.scaled_mul_mult = max(proj.scaled_mul_mult, 1.0 + 0.2 * min(horizon, 3))
         elif inst.card_id == "inf_devouring_crown":
             has_unicorn = any(i.card_id == "inf_unicorn_crown" for i in all_informants)
             rate = 0.85 if has_unicorn else (0.45 if deck_insignia_types > 0 else 0.15)
             proj.scaled_mul_mult = max(proj.scaled_mul_mult, 1.0 + 0.1 * horizon * rate)
         elif inst.card_id == "inf_double_dealer":
             proj.scaled_mul_mult = max(proj.scaled_mul_mult, 1.0 + 0.1 * horizon * 0.5)
-        else:
-            # Generic scaling projection for auto-parsed dynamic cards (no hardcoded card_id needed)
-            for eff in cdef.effects:
-                op = eff.get("op")
-                if op == "mul_scaled_mult":
-                    init_mul = float(eff.get("initial_mul_mult", 1.0))
-                    rate = float(eff.get("projected_mul_rate", 0.0))
-                    proj.scaled_mul_mult = max(proj.scaled_mul_mult, init_mul + rate * horizon)
-                elif op == "add_scaled_mult":
-                    init_m = float(eff.get("initial_mult", 0.0))
-                    rate = float(eff.get("projected_mult_rate", 0.0))
-                    proj.scaled_mult = max(proj.scaled_mult, init_m + rate * horizon)
-                elif op == "add_scaled_chips":
-                    init_c = float(eff.get("initial_chips", 0.0))
-                    rate = float(eff.get("projected_chips_rate", 0.0))
-                    proj.scaled_chips = max(proj.scaled_chips, init_c + rate * horizon)
         return proj
 
     def evaluate_build_power(
@@ -341,6 +325,17 @@ class ShopPlanner:
                     )
 
         deck = state.deck_cards or build_initial_deck(state.opponent)
+        if state.deck_insignia_count is not None or state.deck_shortfall is not None:
+            copies = [i.clone() for i in state.informants]
+            for inst in copies:
+                rule = growth_rule(self.card_db.get(inst.card_id))
+                if rule and rule.basis == "deck_insignias" and state.deck_insignia_count is not None:
+                    inst.scaled_mul_mult = rule.from_count(state.deck_insignia_count)
+                    inst.growth_unconfirmed = False
+                elif rule and rule.basis == "deck_shortfall" and state.deck_shortfall is not None:
+                    inst.scaled_mult = rule.from_count(state.deck_shortfall)
+                    inst.growth_unconfirmed = False
+            state = replace(state, informants=copies)
         deck_insignia_types = len({c.insignia for c in deck if c.insignia is not None})
         mods = self.scoring.active_rules(state.informants)
         hand_size = max(5, state.opponent.hand_size + mods["hand_size_delta"])
@@ -387,7 +382,7 @@ class ShopPlanner:
         weakest_refund = 0
         if slots_full:
             for idx, inst in enumerate(state.informants):
-                if inst.fated or inst.edition == "ecstatic":
+                if inst.fated or inst.edition == "ecstatic" or inst.growth_unconfirmed:
                     continue
                 without = [x for i, x in enumerate(state.informants) if i != idx]
                 p_without = self.evaluate_build_power(
@@ -413,7 +408,7 @@ class ShopPlanner:
             if offer.sold_out or offer.card_id is None:
                 continue
             cdef = self.card_db.get(offer.card_id)
-            if not cdef:
+            if not cdef or offer.price_conflict:
                 continue
 
             if offer.category == "lager" and cdef.upgrade_hand_type:
@@ -453,12 +448,10 @@ class ShopPlanner:
                 ):
                     continue
 
-                cand_inst = OwnedInformant(
-                    card_id=offer.card_id,
-                    edition=offer.edition,
-                    fated=offer.fated,
-                    buy_price=offer.price,
-                )
+                cand_inst = candidate_for_offer(cdef, offer, deck_insignia_count=state.deck_insignia_count,
+                                                deck_shortfall=state.deck_shortfall)
+                if cand_inst is None:
+                    continue
                 offer_is_ecstatic = offer.edition == "ecstatic"
 
                 if (not slots_full) or offer_is_ecstatic:

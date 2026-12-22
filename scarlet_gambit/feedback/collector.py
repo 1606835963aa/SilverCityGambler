@@ -19,7 +19,7 @@ import cv2
 import numpy as np
 
 from scarlet_gambit import __version__
-from scarlet_gambit.data_loader import CardDatabase, LocalePack, normalize_text
+from scarlet_gambit.data_loader import CardDatabase, LocalePack, edition_markups, normalize_text
 from scarlet_gambit.engine.models import ShopOffer
 from scarlet_gambit.settings_store import default_app_data_dir
 from scarlet_gambit.vision.cards_vision import normalize_to_logical_1080p
@@ -52,9 +52,11 @@ SCORE_DRIFT_MIN_RATIO = 0.25
 ANOMALY_KINDS: tuple[str, ...] = (
     "unknown_shop_card",
     "edition_price_mismatch",
+    "shop_price_mismatch",
     "icon_ocr_conflict",
     "score_prediction_drift",
     "ui_stuck_unknown",
+    "hand_stalled",
 )
 
 _SAFE_ITEM_ID_RE = re.compile(r"^[A-Za-z0-9_-]{4,64}\Z")
@@ -494,15 +496,20 @@ class AnomalyCollector:
         round_num: int | None = None,
         locale: str = "zh_CN",
     ) -> dict[str, Any] | None:
-        """Detect known card with `edition is None` yet `offer.price >= base_price + 2`."""
+        """Distinguish conflicting observed prices from possible Informant edition markups."""
         with self._lock:
             if not self._enabled:
                 return None
             if offer.sold_out or not offer.card_id or base_price is None:
                 return None
-            if offer.edition is not None:
-                return None
-            if offer.price < int(base_price) + 2:
+            delta = offer.price - int(base_price)
+            if offer.price_conflict:
+                kind = "shop_price_mismatch"
+                summary = f"价格待核对: {offer.card_id} 识别价 {offer.price} vs 基础价 {base_price}"
+            elif offer.category == "informant" and offer.edition is None and delta in edition_markups().values():
+                kind = "edition_price_mismatch"
+                summary = f"疑似漏识别版本: {offer.card_id} 实测价 {offer.price} vs 基础价 {base_price} (+{delta})"
+            else:
                 return None
 
             crop = crop_shop_slot(frame_rgb, offer.slot_index) if frame_rgb is not None else None
@@ -513,12 +520,11 @@ class AnomalyCollector:
                 if por.size > 0:
                     phash = compute_color_phash(por)
 
-            dedup_key = f"edition_price_mismatch:{offer.card_id}:{offer.price}:{int(base_price)}"
-            delta = offer.price - int(base_price)
+            dedup_key = f"{kind}:{offer.card_id}:{offer.price}:{int(base_price)}"
             return self._enqueue_locked(
-                kind="edition_price_mismatch",
+                kind=kind,
                 dedup_key=dedup_key,
-                summary=f"疑似漏识别版本: {offer.card_id} 实测价 {offer.price} vs 基础价 {base_price} (+{delta})",
+                summary=summary,
                 image_rgb=crop,
                 phash=phash,
                 locale=locale,
@@ -665,7 +671,11 @@ class AnomalyCollector:
                     effect_text=body_text,
                     category_hint=border_cat if border_cat != "unknown" else None,
                 )
-                if ocr_card is not None and ocr_card.id != icon_match.get("card_id"):
+                # A nearest-neighbor search cannot contradict an answer absent from its candidates.
+                if (ocr_card is not None and icon_bank is not None
+                        and ocr_card.id in icon_bank.card_ids
+                        and border_cat in ("unknown", ocr_card.category)
+                        and ocr_card.id != icon_match.get("card_id")):
                     rec = self.record_icon_ocr_conflict(
                         slot_index=offer.slot_index,
                         ocr_card_id=ocr_card.id,
@@ -698,6 +708,8 @@ class AnomalyCollector:
         hand_type: str = "",
         informant_ids: list[str] | None = None,
         cards_summary: list[str] | None = None,
+        score_factors: str = "",
+        informant_state: list[str] | None = None,
         locale: str = "zh_CN",
     ) -> dict[str, Any] | None:
         """Detect large prediction drift after a played hand finishes scoring."""
@@ -714,7 +726,7 @@ class AnomalyCollector:
 
             redacted = redact_fullscreen_uid(frame_rgb) if frame_rgb is not None else None
             phash = compute_color_phash(redacted) if redacted is not None else ""
-            infs = sorted(str(x) for x in (informant_ids or []))
+            infs = [str(x) for x in (informant_ids or [])]
             exp_bucket = int(round(exp_val / 50.0))
             dedup_key = f"score_prediction_drift:r{round_num}:{hand_type}:{','.join(infs)}:{exp_bucket}"
 
@@ -737,7 +749,22 @@ class AnomalyCollector:
                     "hand_type": hand_type,
                     "informants": infs,
                     "cards": list(cards_summary or []),
+                    "score_factors": score_factors,
+                    "informant_state": list(informant_state or []),
                 },
+            )
+
+    def record_hand_stall(self, *, reason: str, frame_rgb: np.ndarray | None, round_num: int,
+                          hand_count: int | None, locale: str) -> dict[str, Any] | None:
+        with self._lock:
+            if not self._enabled:
+                return None
+            redacted = redact_fullscreen_uid(frame_rgb) if frame_rgb is not None else None
+            return self._enqueue_locked(
+                kind="hand_stalled", dedup_key=f"hand_stalled:{round_num}:{reason}:{hand_count}",
+                summary=f"R{round_num} · {reason} · n={hand_count if hand_count is not None else '?'}",
+                round_num=round_num, image_rgb=redacted, locale=locale,
+                details={"reason": reason, "hand_count": hand_count},
             )
 
     # ------------------------------------------------------------------
@@ -918,6 +945,7 @@ class AnomalyCollector:
         *,
         app_version: str | None = None,
         locale: str = "zh_CN",
+        window_size: tuple[int, int] | None = None,
     ) -> str:
         """Build a pre-filled, URL-encoded GitHub Issue URL strictly <= 6000 chars."""
         ver = str(app_version or self.app_version or __version__)
@@ -970,6 +998,10 @@ class AnomalyCollector:
                 f"|---|---|---|---|---|\n"
             )
 
+        if window_size and all(isinstance(v, int) and 0 < v < 65536 for v in window_size):
+            label = "Current game client" if is_en else "当前游戏窗口"
+            header = header.replace("\n\n", f"\n- {label} `{window_size[0]}×{window_size[1]}`\n\n", 1)
+
         def _encode_url(body_text: str) -> str:
             qs = urllib.parse.urlencode(
                 {
@@ -993,9 +1025,19 @@ class AnomalyCollector:
             ocr_snippet = it.get("raw_name") or it.get("card_id") or it.get("ocr_text") or ""
             if it.get("ocr_text") and it.get("raw_name") and it["raw_name"] not in str(it["ocr_text"]):
                 ocr_snippet = f"{it['raw_name']} / {it['ocr_text']}"
+            snippet_limit = 48
+            if it.get("kind") == "score_prediction_drift":
+                details = it.get("details") or {}
+                cards = ", ".join(map(str, details.get("cards") or []))
+                owned = ", ".join(map(str, details.get("informant_state") or details.get("informants") or []))
+                factors = details.get("score_factors")
+                parts = [f"R{it.get('round_num') or '?'}", cards, factors, owned]
+                if cards or owned or factors:
+                    ocr_snippet = " · ".join(str(p) for p in parts if p)
+                    snippet_limit = 510
             row = (
                 f"| {idx} | `{_cell(it.get('kind'), 28)}` "
-                f"| {_cell(ocr_snippet, 48)} "
+                f"| {_cell(ocr_snippet, snippet_limit)} "
                 f"| {_cell(it.get('summary'), 64)} "
                 f"| `{_cell(it.get('image_filename') or 'none', 32)}` |\n"
             )

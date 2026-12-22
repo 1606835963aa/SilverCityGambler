@@ -258,6 +258,29 @@ class GenericCardCompilerTests(unittest.TestCase):
         self.assertEqual(br_st.chips, br_st_base.chips + 60)
         self.assertEqual(br_pr.chips, br_pr_base.chips)
 
+    def test_wrapped_condition_and_edition_cannot_become_flat_bonuses(self) -> None:
+        body = "若打出的可计分传闻不少于2张且点数各不相同时 +60传闻 狡猾：可信度+10"
+        for split in range(1, len(body)):
+            with self.subTest(split=split):
+                rule = parse_generic_card(raw_name="互斥集", effect_body=body[:split] + " " + body[split:],
+                                          category_hint="informant", locales=self.locale_list)
+                self.assertIsNotNone(rule)
+                self.assertEqual(len(rule.effects), 1)
+                self.assertEqual(rule.effects[0].get("condition"), {"distinct_scoring_ranks_min": 2})
+                self.assertEqual(rule.effects[0]["value"], 60)
+        self.card_db.register_dynamic(rule)
+        owned = [OwnedInformant(rule.id, edition="cunning"), OwnedInformant("inf_privilege")]
+        pairs = [PlayingCard(r, s) for r in ("10", "8") for s in ("rose", "moon")]
+        ace = [PlayingCard("A", "feather")]
+        self.assertEqual(self.scoring.score_play(pairs, informants=owned).total_score, 912)
+        self.assertEqual(self.scoring.score_play(ace, informants=owned).total_score, 231)
+
+    def test_unreadable_play_condition_never_defaults_to_unconditional_scoring(self) -> None:
+        for body in ("打出的传闻包含未知类型 +60传闻", "若传闻满足…时 x2可信度", "If ??? +10 Mult"):
+            with self.subTest(body=body):
+                self.assertIsNone(parse_generic_card(raw_name="未知条件", effect_body=body,
+                                                     category_hint="informant", locales=self.locale_list))
+
     def test_compile_privilege_lurker_chaos_summon_and_delight_seal(self) -> None:
         """Verify all other unseen cards from live run compile cleanly without manual ingestion."""
         priv = parse_generic_card(
@@ -284,14 +307,15 @@ class GenericCardCompilerTests(unittest.TestCase):
         self.assertIsNotNone(lurker)
         assert lurker is not None
         self.assertEqual(lurker.effects[0]["op"], "mul_scaled_mult")
-        self.assertGreater(lurker.effects[0]["projected_mul_rate"], 0.0)
+        self.assertTrue(lurker.requires_observation)
+        self.assertEqual(lurker.effects[0]["every"], 2)
         self.card_db.register_dynamic(lurker)
 
-        # ShopPlanner should project >1.0x multiplier for dynamic scaling card and order it after +Mult cards
+        # No evidence of new marked cards means there is no additional multiplier to credit.
         proj = self.shop_planner._project_informant_for_valuation(
             OwnedInformant(lurker.id, edition="cunning"), remaining_rounds=5, all_informants=[]
         )
-        self.assertGreater(proj.scaled_mul_mult, 1.2)
+        self.assertEqual(proj.scaled_mul_mult, 1.0)
 
         chaos = parse_generic_card(
             raw_name="混沌召唤",
@@ -408,6 +432,23 @@ class HybridOcrEngineTests(unittest.TestCase):
         _ = eng.recognize_rgb(rgb_changed)
         self.assertEqual(fake_rapid.recognize_crop.call_count, first_calls * 2 + 1)
         fake_winrt.recognize_rgb.assert_not_called()
+
+    def test_shop_cache_checks_portrait_short_title_and_price_separately(self) -> None:
+        from scarlet_gambit.vision.coordinates import SHOP_SLOT_BOXES
+
+        rapid = mock.MagicMock(spec=RapidOcrEngine)
+        rapid.recognize_crop.return_value = []
+        eng = HybridOcrEngine(rapid=rapid, enable_winrt_fallback=False)
+        frame = np.full((1080, 1920, 3), 30, dtype=np.uint8)
+        x, y = SHOP_SLOT_BOXES[3][:2]
+        eng._read_shop_slots_cached(frame)
+        self.assertEqual(rapid.recognize_crop.call_count, 4)
+        for dx, dy, w, h in [(34, 70, 40, 40), (165, 24, 5, 14), (387, 188, 6, 14)]:
+            rapid.recognize_crop.reset_mock()
+            frame[y+dy:y+dy+h, x+dx:x+dx+w] = 200
+            eng._read_shop_slots_cached(frame)
+            eng._read_shop_slots_cached(frame)
+            self.assertEqual(rapid.recognize_crop.call_count, 1)
 
     def test_menu_screen_falls_back_to_winrt_and_merges_rapid_hud(self) -> None:
         fake_rapid = mock.MagicMock(spec=RapidOcrEngine)

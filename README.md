@@ -50,7 +50,7 @@
     <td width="50%" align="center">
       <img src="docs/images/preview_catalog_dark.webp" alt="Silver City Gambler Dark Mode Card Catalog" />
       <br />
-      <sub><b>深色外观 · 双语卡牌图鉴</b>（80 张双语卡牌 · 49 张无 UID 局部立绘）</sub>
+      <sub><b>深色外观 · 双语卡牌图鉴</b>（83 张双语卡牌 · 54 张无 UID 局部立绘）</sub>
     </td>
   </tr>
 </table>
@@ -68,7 +68,7 @@
 
 无需安装 Python，直接下载独立桌面软件即可使用：
 
-1. 前往 **[GitHub Releases 最新版本](https://github.com/1606835963aa/SilverCityGambler/releases/latest)** 下载 `SilverCityGambler-v1.0.5-win64.zip`。
+1. 前往 **[GitHub Releases 最新版本](https://github.com/1606835963aa/SilverCityGambler/releases/latest)** 下载 `SilverCityGambler-v1.0.6-win64.zip`。
 2. **完整解压**到任意目录（支持中文路径，请勿在压缩包内直接双击），双击 **`SilverCityGambler.exe`** 启动独立桌面窗口（不弹浏览器、不弹黑框）。
 3. 打开《白银之城》任意 **16:9** 窗口或全屏并进入「红藤秘弈」，点击 **开始运行** 或按 **`F9`** 即可自动推关。
 
@@ -88,8 +88,9 @@
 | :--- | :--- |
 | 🎯 **一键顺序推关（I → VIII）** | 纯像素扫描绿色已通对勾 `✓`、未通挑战项 `○` 与未解锁锁标 `×`；自动跳过已通关卡，一路连推至 `已通关 8/8` 自动停机，内置连败熔断与全流程结算托管。 |
 | 🧠 **零 UI 策略引擎** | 精确建模知情者结算顺序、附魔（恐惧/狡猾/愉悦/宿命）、印记与规则改写；结合记牌器与蒙特卡洛（概率抽样）弃牌评估，商店自动吃满 5 线索利息、防宿命卡卖出死循环并自动拖拽重排站位。 |
+| 📖 **新卡规则识别** | 商店和持有卡弹窗共用一套中英文规则，分别判断触发时机、条件、作用对象和加成顺序。未收录卡的说明读不完整，或成长所需的数据无法确认时，助手会跳过自动购买。 |
 | 👁️ **双语视觉混合识别 & 防漏点自检** | 手牌点数与 4 种花色（月牙/蔷薇/雪花/羽毛）纯视觉跨中英识别；内置发牌稳定等待、选牌后视觉校验与自动补点纠错，搭配立绘特征匹配 + 常驻 WinRT OCR 双保险，自适应 720p / 1080p / 2K / 4K 任意 16:9 画面。 |
-| 🍎 **现代苹果风独立桌面端** | 原生 Edge WebView2 桌面壳，支持浅/深双主题与中英双语实时切换；内置控制台、80 张双语卡牌图鉴、无 UID 未知新卡入队审核、离线压测沙盒、迷你置顶胶囊，以及 **SHA-256 安全自动更新**与**默认关闭的隐私脱敏异常反馈队列**。 |
+| 🍎 **现代苹果风独立桌面端** | 原生 Edge WebView2 桌面壳，支持浅/深双主题与中英双语实时切换；内置控制台、83 张双语卡牌图鉴、无 UID 未知新卡入队审核、离线压测沙盒、迷你置顶胶囊，以及 **SHA-256 安全自动更新**与**默认关闭的隐私脱敏异常反馈队列**。 |
 
 ---
 
@@ -155,13 +156,16 @@
 
 <br />
 
-**环境要求**：Windows 10 / 11 + Python 3.10+（仅依赖系统内置 WinRT OCR 与 Edge WebView2，无需 PyTorch / CUDA）。
+**环境要求**为 Windows 10 / 11、Python 3.10+、Windows OCR 和 Edge WebView2。RapidOCR 在本机运行，无需 PyTorch 或 CUDA。
 
 ```powershell
 # 1. 克隆并安装依赖
 git clone https://github.com/1606835963aa/SilverCityGambler.git
 cd SilverCityGambler
 pip install -r requirements.txt
+
+# 可选。安装中文卡面识别模型，下载后校验文件。没有此文件时沿用内置模型。
+python -X utf8 tools/prepare_card_ocr.py
 
 # 2. 启动独立桌面窗口（或直接双击 launch_gui.bat）
 python -X utf8 -m scarlet_gambit.gui.app
@@ -170,8 +174,8 @@ python -X utf8 -m scarlet_gambit.gui.app
 python -X utf8 -m scarlet_gambit.runner.assistant --locale auto --opponent red_rose --auto-shop --auto-progress
 python -X utf8 -m scarlet_gambit.runner.assistant --dry-run
 
-# 4. 自行打包免安装 Windows 独立桌面版（输出至 dist/SilverCityGambler-v1.0.5-win64.zip）
-python -X utf8 tools/build_release.py --version v1.0.5
+# 4. 自行打包免安装 Windows 独立桌面版（输出至 dist/SilverCityGambler-v1.0.6-win64.zip）
+python -X utf8 tools/build_release.py --version v1.0.6
 ```
 
 </details>
@@ -210,7 +214,7 @@ python -X utf8 tools/benchmark_sim.py --difficulties II IV VI VIII --opponent re
 ├── docs/images/               # 无 UID 浅/深双主题桌面端预览图
 ├── launch_gui.bat             # Windows 桌面端一键启动器
 ├── launch_admin.bat           # Windows 管理员命令行一键推关启动器
-├── data/                      # V2 双语卡库 (80 张)、对手与难度规则、49 张立绘小图、视觉模板
+├── data/                      # V2 双语卡库 (83 张)、对手与难度规则、54 张立绘小图、视觉模板
 ├── locales/                   # 简体中文 (zh_CN.json) 与英文 (en_US.json) 词表
 ├── packaging/                 # PyInstaller 独立桌面软件入口
 ├── scarlet_gambit/

@@ -113,6 +113,8 @@ def classify_screen_state(
     ocr_or_lines: Any,
     locales: Sequence[LocalePack],
     has_hand_cards: bool = False,
+    *,
+    confirmed_clear: bool = False,
 ) -> str:
     """Classify the current Scarlet Gambit screen state across zh_CN and en_US clients.
 
@@ -177,8 +179,12 @@ def classify_screen_state(
     if has_ui("tally") and has_ui("scarlet_finale"):
         return "finale_choice"
 
-    # 2. Failure / Defeat settlement (including 3-button defeat rewards screen: Exit | Rechallenge | Claim)
-    if has_ui("failure_markers") or (has_ui("rechallenge") and has_ui("claim_rewards") and has_ui("exit")):
+    # Both a completed finale and a defeat can offer Exit, Rechallenge and Claim.
+    if has_ui("failure_markers"):
+        return "failure"
+    if has_ui("rechallenge") and has_ui("claim_rewards") and has_ui("exit"):
+        if confirmed_clear or any(k in full_norm for k in ("竞秘成功", "窥秘成功", "完美通关", "perfectclear", "victory")):
+            return "clear_rewards"
         return "failure"
 
     # 3. Clear rewards (Free Time Contention page — never auto-spend!)
@@ -272,6 +278,12 @@ def classify_screen_state(
     # 11. Round victory banner (after ruling out finale_choice, clear_summary & round_start)
     if has_ui("victory_clues") or has_ui("victory_reward") or "竞秘成功" in full_norm or "success" in full_norm:
         return "victory"
+
+    # During scoring both action buttons disappear, but the player's HUD remains.
+    if parse_round(lines) is not None and re.search(
+        r"(?:我方|Your\s*Score|Player)\s*[:：]?\s*\d", raw_text, re.IGNORECASE
+    ):
+        return "in_game"
 
     # 12. Other round transition banner
     if has_ui("continue_prompt") or parse_round(lines) is not None:
@@ -482,13 +494,9 @@ def detect_lounge_tier_from_ocr(ocr_or_lines: Any) -> str | None:
 
 
 def parse_round(ocr_or_lines: Any) -> tuple[int, int] | None:
-    """Parse (current_round, total_rounds) per-line, immune to '下一回合' + '52/52' bug.
-
-    Fixes legacy bug where cross-line concatenation turned '下一回合' + '52/52' into round=52.
-    Enforces strict bounds: 1 <= round <= total <= 20 and rejects Next Round lines.
-    """
+    """Read a labelled round counter on one line, including the extended Scarlet Finale."""
     lines = _extract_lines(ocr_or_lines)
-    rx = re.compile(r"(?:回合|Round)\s*(\d{1,2})\s*/\s*(\d{1,2})", re.IGNORECASE)
+    rx = re.compile(r"(?:回合|Round)\s*(\d{1,2})\s*/\s*(\d{1,2})(?!\d)", re.IGNORECASE)
     for ln in lines:
         txt = _compact_cjk(ln.get("text") or "")
         if not txt:
@@ -499,7 +507,8 @@ def parse_round(ocr_or_lines: Any) -> tuple[int, int] | None:
         m = rx.search(txt)
         if m:
             r, tot = int(m.group(1)), int(m.group(2))
-            if 1 <= r <= tot <= 20:
+            # Accept extended counts such as 13/22 while keeping deck-sized ratios out.
+            if 1 <= r <= tot < 40:
                 return (r, tot)
     return None
 

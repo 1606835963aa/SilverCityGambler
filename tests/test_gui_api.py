@@ -140,7 +140,8 @@ class TestGuiServerAndController(unittest.TestCase):
     def test_state_meta_cards_and_icons(self) -> None:
         code, state = _http_json(f"{self.base_url}/api/state")
         self.assertEqual(code, 200)
-        self.assertEqual(state["counts"]["cards_total"], 80)
+        official_count = len(json.loads(self.cards_copy.read_bytes())["cards"])
+        self.assertEqual(state["counts"]["cards_total"], official_count)
 
         code, meta = _http_json(f"{self.base_url}/api/meta")
         self.assertEqual(code, 200)
@@ -153,7 +154,7 @@ class TestGuiServerAndController(unittest.TestCase):
 
         code, catalog = _http_json(f"{self.base_url}/api/cards")
         self.assertEqual(code, 200)
-        self.assertEqual(catalog["total"], 80)
+        self.assertEqual(catalog["total"], official_count)
         self.assertGreaterEqual(catalog["with_icons"], 40)
 
         with urllib.request.urlopen(f"{self.base_url}/api/card-icon/lager_solo.png", timeout=5) as resp:
@@ -1362,7 +1363,7 @@ console.log(JSON.stringify({ whenActive, whenIdle }));
                 feedback_queue_dir=root / "f1",
             )
             try:
-                self.assertEqual(len(ctrl1.card_db.cards), 80)
+                self.assertEqual(len(ctrl1.card_db.cards), len(json.loads(base_bytes)["cards"]))
                 self.assertTrue(any(e["level"] == "warning" for e in ctrl1.get_state_snapshot()["logs"]))
             finally:
                 ctrl1.shutdown()
@@ -1382,7 +1383,7 @@ console.log(JSON.stringify({ whenActive, whenIdle }));
                 feedback_queue_dir=root / "f2",
             )
             try:
-                self.assertEqual(len(ctrl2.card_db.cards), 80)
+                self.assertEqual(len(ctrl2.card_db.cards), len(json.loads(base_bytes)["cards"]))
                 self.assertTrue(any(e["level"] == "warning" for e in ctrl2.get_state_snapshot()["logs"]))
             finally:
                 ctrl2.shutdown()

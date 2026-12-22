@@ -1277,10 +1277,13 @@ class GuiController:
         open_browser: bool = False,
     ) -> dict[str, Any]:
         eff_locale = str(locale or self._telemetry.get("locale") or "zh_CN")
+        with self._lock:
+            window_size = (self._game_window.get("width"), self._game_window.get("height"))
         url = self.anomaly_collector.build_github_issue_url(
             item_ids=item_ids,
             app_version=__version__,
             locale=eff_locale,
+            window_size=window_size if all(window_size) else None,
         )
         items_now = self.anomaly_collector.list_items()
         if item_ids is not None:

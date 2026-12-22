@@ -18,6 +18,10 @@ import zipfile
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from scarlet_gambit.vision.card_text_model import MODEL_NAME, verified_model
 APP_NAME = "SilverCityGambler"
 
 QUICKSTART_TXT = """============================================================
@@ -92,6 +96,7 @@ def build_release(
             shutil.rmtree(build_dir)
 
         sep = ";" if sys.platform == "win32" else ":"
+        card_model = verified_model(REPO_ROOT / "ocr_models" / MODEL_NAME)
         cmd = [
             sys.executable,
             "-X",
@@ -115,6 +120,7 @@ def build_release(
             # Bundle runtime data, locales, logo/ico, GUI web assets, and OCR PowerShell worker
             "--add-data",
             f"{REPO_ROOT / 'data'}{sep}data",
+            *(["--add-data", f"{card_model}{sep}ocr_models"] if card_model else []),
             "--add-data",
             f"{REPO_ROOT / 'locales'}{sep}locales",
             "--add-data",

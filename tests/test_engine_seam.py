@@ -30,6 +30,62 @@ class TestEngineSeam(unittest.TestCase):
         cls.play_planner = PlayPlanner(cls.scoring, mc_samples=60)
         cls.shop_planner = ShopPlanner(cls.scoring, cls.db, cls.rules)
 
+    def test_fractional_totals_and_slot_order_match_argos_scores(self) -> None:
+        levels = {"straight": 2, "flush": 2}
+        succession = OwnedInformant("inf_succession_crown", edition="fear")
+        dealer = OwnedInformant("inf_double_dealer", scaled_mul_mult=1.1)
+        straight = [PlayingCard(rank, "snowflake" if rank == "J" else "rose")
+                    for rank in ("A", "K", "Q", "J", "10")]
+        result = self.scoring.score_play(straight, informants=[dealer, succession], hand_levels=levels)
+        self.assertEqual(result.total_score, 1778)
+        debut, joy = OwnedInformant("inf_debut"), OwnedInformant("inf_shared_joy_crown")
+        dealer.scaled_mul_mult = 1.4
+        flush = [PlayingCard(rank, "feather") for rank in ("J", "8", "7", "6", "3")]
+        before = self.scoring.score_play(flush, informants=[dealer, succession, debut, joy], hand_levels=levels)
+        after = self.scoring.score_play(flush, informants=[succession, debut, joy, dealer], hand_levels=levels)
+        self.assertEqual((before.total_score, after.total_score), (4619, 5215))
+        dealer.scaled_mul_mult = 1.5000000000000004
+        roses = [PlayingCard(rank, "rose") for rank in ("A", "K", "J", "10", "9")]
+        score = self.scoring.score_play(roses, informants=[dealer, succession, debut, joy], hand_levels=levels)
+        self.assertEqual(score.total_score, 6847)
+
+    def test_rank_multiplier_applies_to_each_scored_king_and_queen_in_order(self):
+        from scarlet_gambit.vision.generic_card_parser import parse_generic_card
+        from scarlet_gambit.data_loader import CardDatabase
+
+        db = CardDatabase.load()
+        card = db.lookup("加冕")
+        self.assertIsNotNone(card)
+        self.assertEqual(card.base_price, 8)
+        generic = parse_generic_card(raw_name="新线人", effect_body="计分时，K与Q x2可信度", category_hint="informant")
+        self.assertIsNotNone(generic)
+        db.register_dynamic(generic)
+        engine = ScoringEngine(db)
+        for cid in (card.id, generic.id):
+            with self.subTest(cid=cid):
+                dealer = OwnedInformant("inf_double_dealer", scaled_mul_mult=1.6)
+                debut = OwnedInformant("inf_debut")
+                crown = OwnedInformant("inf_succession_crown", edition="fear")
+                powers = [crown, debut, dealer, OwnedInformant(cid)]
+                hand = [PlayingCard(r, s) for r, s in zip(["A","K","Q","J","10"], ["moon","rose","moon","snowflake","feather"])]
+                self.assertEqual(engine.score_play(hand, hand_levels={"straight": 2}, informants=powers).total_score, 25872)
+                dealer.scaled_mul_mult = 1.7
+                kings = [PlayingCard(r, "moon") for r in ("K", "K", "10", "10", "10")]
+                powers = [debut, OwnedInformant("inf_cornered_crown"), dealer, OwnedInformant(cid)]
+                score = engine.score_play(kings, hand_levels={"full_house": 3}, informants=powers, discards_left=3)
+                self.assertEqual(score.total_score, 26928)
+                self.assertEqual(engine.score_play([PlayingCard("A","moon")], informants=[OwnedInformant(cid)]).total_score, 21)
+
+    def test_spy_and_bandit_have_distinct_prices_and_destruction_conditions(self):
+        spy = self.db.lookup("奸细")
+        self.assertIsNotNone(spy)
+        self.assertEqual((spy.id, spy.base_price), ("inf_spy", 8))
+        powers = [OwnedInformant(spy.id), OwnedInformant("inf_bandit")]
+        self.scoring.apply_card_destroyed(PlayingCard("7", "moon"), powers)
+        self.assertEqual((powers[0].scaled_mul_mult, powers[1].scaled_chips), (1.0, 20))
+        self.scoring.apply_card_destroyed(PlayingCard("K", "snowflake"), powers)
+        self.assertEqual((powers[0].scaled_mul_mult, powers[1].scaled_chips), (1.3, 40))
+
     def test_top_to_bottom_scoring_order_and_delight_edition(self) -> None:
         """Placing +Mult above xMult (Delight) yields strictly higher score."""
         played = [
@@ -516,7 +572,7 @@ class TestEngineSeam(unittest.TestCase):
         self.assertEqual((br_4.hand_type, br_4.total_score), ("straight", 316))
 
     def test_completionist_exact_worked_score_tier3_order_and_tracker_insignia_dedup(self) -> None:
-        """Completionist (全成就者) scales x(1+0.3*types) with exact score 198, sorts bottom, and DeckTracker dedups insignias."""
+        """Completionist scales x(1+0.3*types), sorts bottom, and DeckTracker deduplicates insignias."""
         alf = OpponentConfig.from_rules(self.rules, "alf")
         self.assertEqual(DeckTracker.for_opponent(alf).insignia_type_count, 0)
         tracker = DeckTracker(
@@ -540,7 +596,7 @@ class TestEngineSeam(unittest.TestCase):
         br3 = self.scoring.score_play(two_pair_low, informants=[comp], deck_insignia_types=3)
         self.assertEqual((br0.chips, br0.mult, br0.total_score), (52.0, 2.0, 104))
         self.assertAlmostEqual(br3.mult, 3.8, places=4)
-        self.assertEqual(br3.total_score, 198)  # round(52 * 3.8) == 198
+        self.assertEqual(br3.total_score, 197)  # 52 * 3.8 = 197.6
         self.assertEqual(
             self.scoring.optimal_informant_order([comp, OwnedInformant("inf_mirror_crown")]),
             [1, 0],
@@ -753,18 +809,18 @@ class TestEngineSeam(unittest.TestCase):
             PlayingCard("2", "feather", insignia="delight", uid=3),  # unscored -> NOT devoured!
         ]
         # Side-effect-free lookahead: One Pair base 30c/2m + A(11) + A(11) = 52c; seize(+30c) & bellow(+4m) stripped;
-        # Devouring Crown scales 1.0 -> 1.2x => round(52 * (2 * 1.2)) = round(124.8) = 125!
+        # 52 * (2 * 1.2) = 124.8, with 124 credited points.
         br_plan = self.scoring.score_play(pair_ins, informants=[devour], mutate_informants=False)
         self.assertEqual(br_plan.hand_type, "one_pair")
         self.assertEqual(br_plan.devoured_indices, (0, 1))
         self.assertAlmostEqual(br_plan.chips, 52.0, places=5)
         self.assertAlmostEqual(br_plan.mult, 2.4, places=5)
-        self.assertEqual(br_plan.total_score, 125)
+        self.assertEqual(br_plan.total_score, 124)
         self.assertAlmostEqual(devour.scaled_mul_mult, 1.0, places=5)
 
         # Committed play mutates scaled_mul_mult permanently
         br_live = self.scoring.score_play(pair_ins, informants=[devour], mutate_informants=True)
-        self.assertEqual(br_live.total_score, 125)
+        self.assertEqual(br_live.total_score, 124)
         self.assertAlmostEqual(devour.scaled_mul_mult, 1.2, places=5)
 
         # Two Devouring Crowns do NOT double-devour the same scoring insignia
