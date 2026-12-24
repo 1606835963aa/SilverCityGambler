@@ -71,6 +71,7 @@ from scarlet_gambit.vision.coordinates import (
     normalize_opponent_difficulty,
     resolve_effective_difficulty_tier,
 )
+from scarlet_gambit.vision.generic_card_parser import normalize_rule, rule_metadata
 from scarlet_gambit.vision.ocr_worker import OcrResult, PersistentWinRTOcr
 from scarlet_gambit.vision.rapid_ocr import HybridOcrEngine
 from scarlet_gambit.vision.shop_vision import (
@@ -235,7 +236,7 @@ class ScarletGambitAssistant:
         )
         self._round_target_cache: int | None = None
         self._round_score_max: int = 0
-        self._round_plays_left: int = self.opponent.plays_per_round
+        self._round_plays_left: int = self._default_round_plays()
         self._no_plays_since: float | None = None
         self._round_plays_used: int = 0
         self._round_discards_left: int = self._default_round_discards()
@@ -340,11 +341,14 @@ class ScarletGambitAssistant:
         inf_delta = int(self.scoring.active_rules(self.informants).get("discards_delta", 0))
         return max(0, self.opponent.discards_per_round + delta + inf_delta)
 
+    def _default_round_plays(self) -> int:
+        return max(1, self.opponent.plays_per_round + self.scoring.active_rules(self.informants)["plays_delta"])
+
     def _reset_round_trackers(self) -> None:
         self.sync_tracker.growth_due = "all"
         self._round_target_cache = None
         self._round_score_max = 0
-        self._round_plays_left = self.opponent.plays_per_round
+        self._round_plays_left = self._default_round_plays()
         self._no_plays_since = None
         self._round_plays_used = 0
         self._round_discards_left = self._default_round_discards()
@@ -485,7 +489,7 @@ class ScarletGambitAssistant:
             opp_changed = True
             if state == "level_select" or self.current_round <= 1:
                 self.tracker = DeckTracker.for_opponent(self.opponent)
-                self._round_plays_left = self.opponent.plays_per_round
+                self._round_plays_left = self._default_round_plays()
                 self._round_discards_left = self._default_round_discards()
             self.log(
                 f"[nav] 自动识别到当前对手为 {det_opp}（出牌={self.opponent.plays_per_round}, "
@@ -578,7 +582,7 @@ class ScarletGambitAssistant:
         if self._round_end_mutated_round == self.current_round:
             return
         self._round_end_mutated_round = self.current_round
-        plays_used = max(self._round_plays_used, self.opponent.plays_per_round - self._round_plays_left)
+        plays_used = max(self._round_plays_used, self._default_round_plays() - self._round_plays_left)
         # The live balance already includes income when the victory panel reports it.
         self.scoring.apply_round_end(
             self.informants, plays_used=plays_used, discards_left=self._round_discards_left, lagers_used=self.lagers_used,
@@ -1785,11 +1789,17 @@ class ScarletGambitAssistant:
             return
 
         infs = [inf.card_id for inf in self.informants]
+        levels = ", ".join(f"{ht}={lv}" for ht, lv in self.hand_levels.items() if lv != 1)
         inf_state = []
         for inf in self.informants:
             state = inf.card_id + (f"/{inf.edition}" if inf.edition else "")
             if inf.scaled_chips or inf.scaled_mult or inf.scaled_mul_mult != 1:
                 state += f"({inf.scaled_chips:g},{inf.scaled_mult:g},x{inf.scaled_mul_mult:g})"
+            if inf.card_id.startswith("dyn_") and (card := self.card_db.get(inf.card_id)):
+                # The cached description may include balances from a different instance.
+                meta = rule_metadata(normalize_rule(card.effect_text.get("zh") or card.effect_text.get("en", "")))
+                if meta:
+                    state += f" [{card.display_name('zh')[:32]} {meta[0][:100]}]"
             inf_state.append(state)
         br = self.scoring.score_play(
             list(action.played), held=list(action.held), hand_levels=self.hand_levels, informants=self.informants,
@@ -1811,7 +1821,7 @@ class ScarletGambitAssistant:
             "hand_type": br.hand_type, "round_num": self.current_round, "informants": infs,
             "cards": [f"{c.rank}:{c.suit[0]}" if not c.insignia else f"{c.rank}:{c.suit[0]}:{c.insignia}"
                       for c in action.played],
-            "score_factors": f"Lv{level} {br.chips:g}×{br.mult:g}",
+            "score_factors": f"Lv{level} {br.chips:g}×{br.mult:g}" + (f" [{levels}]" if levels else ""),
             "informant_state": inf_state,
         }
 

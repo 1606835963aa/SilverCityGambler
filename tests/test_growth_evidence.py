@@ -51,6 +51,62 @@ class GrowthEvidence(unittest.TestCase):
         return ShopState(offers=[offer], clues=20, informants=[], hand_levels=default_hand_levels(),
                          round_completed=1, total_rounds=6, next_round_target=300, reroll_cost=30)
 
+    def test_public_trust_counts_all_level_ones_even_with_a_partial_level_map(self):
+        crown = OwnedInformant("inf_public_trust_crown")
+        ace = [PlayingCard("A", "moon")]
+        for levels, bonus in (({}, 18), ({"flush": 2}, 20), ({"straight": 3, "flush": 2}, 24)):
+            self.assertEqual(self.engine.score_play(ace, hand_levels=levels, informants=[crown]).mult, 1 + bonus)
+        for title, description, current in (
+            ("新知情者", "将当前传闻类型等级总和×2增加至可信度", "当前可信度+0"),
+            ("Goodwill Crown", "Adds the level sum of the current cards × 2 to Integrity.", "Current Integrity +0"),
+        ):
+            card = self.offer(description, current, title)
+            self.assertIsNotNone(card.card_id)
+            self.assertEqual(self.engine.score_play(ace, informants=[card.as_informant()]).mult, 19)
+        self.assertEqual(self.db.lookup_exact("Goodwill Crown").id, "inf_public_trust_crown")
+
+    def test_public_trust_and_double_dealer_reproduce_five_scoreboard_totals(self):
+        # Distribute the inferred upgrades outside the played hand across another hand type.
+        suits = dict(m="moon", r="rose", f="feather", s="snowflake")
+        for ranks, marks, kind, level, upgrades, factor, solitary, actual in (
+            ("7 7 7 4 4", "msfrf", "full_house", 2, 7, 1.4, False, 12283),
+            ("Q J 10 8 4", "rrrrr", "flush", 1, 10, 1.5, False, 12672),
+            ("10 9 8 7 6", "mrsmr", "straight", 2, 10, 1.6, False, 15120),
+            ("K J 9 6 4", "sssss", "flush", 2, 10, 1.7, False, 16299),
+            ("A K Q J 10", "frfmr", "straight", 3, 7, 1.8, True, 21234),
+        ):
+            with self.subTest(actual=actual):
+                cards = [PlayingCard(r, suits[s]) for r, s in zip(ranks.split(), marks)]
+                levels = {kind: level, "high_card": 1 + upgrades - (level - 1)}
+                owned = [OwnedInformant("inf_public_trust_crown", edition="fear")]
+                if solitary:
+                    owned.append(OwnedInformant("inf_solitary_crown"))
+                owned.extend([OwnedInformant("inf_double_dealer", edition="fear", scaled_mul_mult=factor),
+                              OwnedInformant("inf_wax_collector")])
+                result = self.engine.score_play(cards, hand_levels=levels, informants=owned)
+                self.assertEqual((result.hand_type, result.total_score), (kind, actual))
+
+    def test_shop_and_popup_accept_printed_counter_separators_and_ocr_plus(self):
+        rhythm = self.db.get("inf_rhythm_crown").effect_text["zh"]
+        for title, body, current, chips, multiplier in (
+            ("节律之冠", rhythm, "当前传闻十0", 0, 1),
+            ("节律之冠", rhythm, "当前传闻：+15", 15, 1),
+            ("好事之徒", REROLL, "当前传闻：+20 当前可信度：×1", 20, 1),
+            ("好事之徒", REROLL, "当前传闻十40，当前可信度×1.1", 40, 1.1),
+            ("Refreshing Approach", "For each refresh in Table Service, this Informant gains +20 Chips and 0.1× Integrity.",
+             "Current Chips: +40 Current Integrity: ×1.1", 40, 1.1),
+        ):
+            with self.subTest(current=current):
+                offer = self.offer(body, current, title=title)
+                self.assertIsNotNone(offer.card_id)
+                popup = parse_informant_popup(popup_lines(title, body, current), self.db, self.locales)
+                self.assertIsNotNone(popup)
+                self.assertEqual(popup.card_id, offer.card_id)
+                for inst in (popup, offer.as_informant()):
+                    self.assertEqual((inst.scaled_chips, inst.scaled_mul_mult), (chips, multiplier))
+        for bad in ("当前传闻：-15", "当前传闻十", "当前传闻：×15", "当前传闻：+15 当前传闻+0"):
+            self.assertIsNone(self.offer(rhythm, bad, title="节律之冠").card_id)
+
     def test_solitary_crown_starting_total_and_per_unscored_card_growth(self):
         fixture = Path(__file__).parent / "fixtures" / "shop_ocr_trace3" / "120_shop.ocr.json"
         lines = json.loads(fixture.read_text(encoding="utf-8"))["lines"]

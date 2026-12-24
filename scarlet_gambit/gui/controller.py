@@ -1284,18 +1284,13 @@ class GuiController:
         eff_locale = str(locale or self._telemetry.get("locale") or "zh_CN")
         with self._lock:
             window_size = (self._game_window.get("width"), self._game_window.get("height"))
-        url = self.anomaly_collector.build_github_issue_url(
+        draft = self.anomaly_collector.build_github_issue_draft(
             item_ids=item_ids,
             app_version=__version__,
             locale=eff_locale,
             window_size=window_size if all(window_size) else None,
         )
-        items_now = self.anomaly_collector.list_items()
-        if item_ids is not None:
-            wanted = set(item_ids)
-            selected_count = sum(1 for it in items_now if it.get("id") in wanted)
-        else:
-            selected_count = len(items_now)
+        url = draft.url
         opened = False
         if open_browser and is_allowed_external_url(url):
             try:
@@ -1306,7 +1301,9 @@ class GuiController:
         return {
             "ok": True,
             "url": url,
-            "count": selected_count,
+            "count": draft.count,
+            "omitted": draft.omitted,
+            "full_body": draft.full_body if draft.omitted else "",
             "opened": opened,
             "queue_dir": str(self.anomaly_collector.queue_dir),
         }

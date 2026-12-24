@@ -242,7 +242,8 @@ class ShopPlanner:
         ]
         avg_hand = sum(scores) / len(scores)
         # With discards & plays, a player typically lands ~plays_per_round * 0.88 strong hands
-        effective_plays = max(1.0, plays_per_round * 0.88)
+        plays_delta = self.scoring.active_rules(ordered)["plays_delta"]
+        effective_plays = max(1.0, (plays_per_round + plays_delta) * 0.88)
         if has_last_stand:
             # Final play triples!
             round_score = avg_hand * (effective_plays - 1.0 + 3.0)

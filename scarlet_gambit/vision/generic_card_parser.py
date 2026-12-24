@@ -26,6 +26,8 @@ def normalize_rule(text: str) -> str:
     text = re.sub(r"\s*:\s*", ":", text)
     text = re.sub(r"\s*,\s*(?=[\u4e00-\u9fff])", ",", text)
     text = re.sub(r"(?<=[\u4e00-\u9fff]) (?=[\u4e00-\u9fff0-9])|(?<=\d) (?=[\u4e00-\u9fff0-9])", "", text)
+    # Chinese OCR can read a printed plus as 十. Only disambiguate a labelled numeric balance.
+    text = re.sub(r"(当前(?:传闻|可信度|秘密线索)):?\s*十\s*(?=\d)", r"\1+", text)
     return text.strip(" 。.;")
 
 
@@ -39,7 +41,7 @@ _TAGS = {
 }
 _TAG_ENDS = {key: re.compile(pattern + r"$", re.I) for key, pattern in _TAGS.items()}
 _COUNTER = re.compile(
-    r"(当前可信度|当前传闻|当前秘密线索|Current (?:Chips|Mult|Integrity|Insider Info))\s*([+x])\s*(\d{1,7}(?:\.\d{1,4})?)$", re.I,
+    r"(当前可信度|当前传闻|当前秘密线索|Current (?:Chips|Mult|Integrity|Insider Info)):?\s*([+x])\s*(\d{1,7}(?:\.\d{1,4})?)$", re.I,
 )
 
 
@@ -79,10 +81,16 @@ def _passive(text: str) -> list[Effect] | None:
 
     deltas = []
     for part in re.split(r"\s*,\s*", text):
-        m = re.fullmatch(r"(手牌上限|(?:每回合)?弃牌次数|(?:maximum )?hand size|discards?(?: per round)?)\s*([+-])\s*([1-9])", part, re.I)
+        m = re.fullmatch(r"(手牌上限|(?:每回合)?[弃出]牌次数|(?:maximum )?hand size|discards?(?: per round)?|plays per round)"
+                         r"\s*([+-])\s*([1-9])", part, re.I)
         if not m:
             break
-        kind = "hand_size_delta" if ("手牌" in m[1] or "hand" in m[1].lower()) else "discards_delta"
+        if "手牌" in m[1] or "hand" in m[1].lower():
+            kind = "hand_size_delta"
+        elif "出牌" in m[1] or "plays" in m[1].lower():
+            kind = "plays_delta"
+        else:
+            kind = "discards_delta"
         deltas.append(modify(kind, int(m[2] + m[3])))
     else:
         return deltas
@@ -101,7 +109,9 @@ def _passive(text: str) -> list[Effect] | None:
     for rule, pattern in rules.items():
         if re.fullmatch(pattern, text, re.I):
             return [modify(rule)]
-    if re.fullmatch(r"回合开始时,?增加1张混沌印记传闻到牌组中|at (?:the )?start of (?:the )?round,? add (?:one|1) chaos card to (?:the |your )?deck", text, re.I):
+    if re.fullmatch(r"回合开始时,?增加1张混沌印记传闻到牌组中|"
+                    r"at (?:the )?start of (?:the )?round,? add (?:one|1) chaos card to (?:the |your )?deck|"
+                    r"add 1 chaos card to your deck at the start of the round", text, re.I):
         return [{"trigger": "on_round_start", "op": "add_chaos_to_deck", "value": 1, "requires_observation": True}]
     return None
 
@@ -131,8 +141,9 @@ def _informant(text: str, locales: Sequence[LocalePack], counters: Mapping[str, 
         r"每成功触发1次契机印记,?(?:这名|该)知情者获得\s*x\s*(0\.\d{1,4})\s*可信度|"
         r"(?:gains )?x(0\.\d{1,4}) integrity each time an opportunity insignia successfully triggers", text, re.I)
     reroll = re.fullmatch(
-        r"每在桌边服务中更换(?:一|1)次商品,这名知情者获得\s*\+([1-9]\d{0,3})传闻\s*x(0\.\d{1,4})可信度|"
-        r"(?:this informant )?gains \+([1-9]\d{0,3}) chips and x(0\.\d{1,4}) integrity (?:for )?each time you reroll the shop",
+        r"每在桌边服务中更换(?:一|1)次商品,这名知情者获得\s*\+\s*([1-9]\d{0,3})传闻\s*x\s*(0\.\d{1,4})\s*可信度|"
+        r"(?:this informant )?gains \+([1-9]\d{0,3}) chips and x(0\.\d{1,4}) integrity (?:for )?each time you reroll the shop|"
+        r"for each refresh in table service, this informant gains \+([1-9]\d{0,3}) chips and (0\.\d{1,4})x integrity",
         text, re.I)
     shortfall = re.fullmatch(
         r"当前牌组每比完整牌组少([1-9]\d?)张\s*\+([1-9]\d{0,3})可信度|"
@@ -143,7 +154,8 @@ def _informant(text: str, locales: Sequence[LocalePack], counters: Mapping[str, 
         elif shortfall:
             rule = GrowthRule("deck_shortfall", int(shortfall[2] or shortfall[3]), int(shortfall[1] or 1))
         elif reroll:
-            rule = GrowthRule("shop_rerolls", float(reroll[2] or reroll[4]), chips_step=int(reroll[1] or reroll[3]))
+            chips, factor = (value for value in reroll.groups() if value is not None)
+            rule = GrowthRule("shop_rerolls", float(factor), chips_step=int(chips))
         else:
             rule = GrowthRule("insignia_triggers", float(proc[1] or proc[2]), insignia="opportunity")
         if counters.keys() - {"mul_mult", "chips", "mult"} or not rule.accepts(
@@ -174,6 +186,7 @@ def _informant(text: str, locales: Sequence[LocalePack], counters: Mapping[str, 
          and e.get("stat") == counter[0])
         or (e.get("op") == "add_chips_per_remaining_discard" and counter[0] == "chips")
         or (e.get("op") == "add_mult_per_owned_informant" and counter[0] == "mult")
+        or (e.get("op") == "add_mult_per_total_hand_levels" and counter[0] == "mult")
         or (e.get("op") == "grant_clues_per_lager_used" and counter[0] == "clues")
         for e in effects
     ):

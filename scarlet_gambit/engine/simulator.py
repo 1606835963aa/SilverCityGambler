@@ -204,7 +204,7 @@ class HeadlessSimulator:
             target = thresholds[r_idx] if r_idx < len(thresholds) else int(thresholds[-1] * 1.35)
             mods = self.scoring.active_rules(informants)
             hand_size = max(5, opp.hand_size + mods["hand_size_delta"])
-            plays_left = opp.plays_per_round
+            plays_left = max(1, opp.plays_per_round + mods["plays_delta"])
             discards_left = max(1, opp.discards_per_round + discard_delta + mods["discards_delta"])
 
             self.scoring.reset_round_counters(informants)

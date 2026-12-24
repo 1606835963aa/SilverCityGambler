@@ -620,6 +620,13 @@
                 </button>
               </div>
             </div>
+            <div id="feedback-overflow" hidden>
+              <div class="feedback-toolbar">
+                <span class="card-caption" id="feedback-overflow-count"></span>
+                <button class="btn btn-secondary btn-sm" id="btn-feedback-copy" data-i18n="btn_fb_copy">复制完整报告</button>
+              </div>
+              <textarea class="textarea mono" id="feedback-full-body" aria-labelledby="feedback-overflow-count" rows="5" readonly></textarea>
+            </div>
           </div>
 
           <div id="feedback-empty" class="card empty-state">

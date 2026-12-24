@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import itertools
+from random import Random
 import unittest
 
 from scarlet_gambit.data_loader import CardDatabase, load_all_locales
+from scarlet_gambit.engine.growth import candidate_for_offer
 from scarlet_gambit.engine.models import OwnedInformant, PlayingCard, automated_offers
 from scarlet_gambit.engine.scoring import ScoringEngine
 from scarlet_gambit.vision.coordinates import SHOP_SLOT_BOXES
@@ -48,6 +50,52 @@ class RuleContract(unittest.TestCase):
             ("23456", [0,0,1,2,3], 240),
         ]:
             self.assertEqual(self.engine.score_play(hand(ranks, suits), informants=[inst]).total_score, total)
+
+    def test_high_stability_has_one_identity_and_no_permanent_growth(self):
+        body = "计分时，若恰好仅有2张传闻不参与计分，这名知情者获得+10可信度"
+        offer = self.offer(body, name="稳定结构")
+        self.assertEqual(offer.card_id, "inf_high_stability")
+        self.assertEqual(self.db.lookup_exact("High Stability").id, offer.card_id)
+        self.assertEqual(self.parse(body).effects, self.db.get(offer.card_id).effects)
+        inst = offer.as_informant()
+        for ranks, expected in (("AAKQ", 12), ("AAK", 2), ("AAKQ9", 2), ("AAKQ", 12)):
+            result = self.engine.score_play(hand(ranks, [0,1,2,3,0]), informants=[inst], mutate_informants=True)
+            self.assertEqual(result.mult, expected)
+        self.assertIsNone(self.offer(body.replace("+10", "+100"), name="稳定结构").card_id)
+
+    def test_miser_adds_two_slots_and_costs_one_play(self):
+        for name, body in (("守财奴", "手牌上限+2，每回合出牌次数-1"),
+                           ("Miser", "Maximum hand size +2. Plays per round -1.")):
+            with self.subTest(name=name):
+                offer = self.offer(body, name=name)
+                self.assertIsNotNone(offer.card_id)
+                rules = self.engine.active_rules([offer.as_informant()])
+                self.assertEqual((rules["hand_size_delta"], rules["plays_delta"], rules["discards_delta"]), (2, -1, 0))
+        self.assertIsNone(self.offer("手牌上限+2，每回合出牌次数-?", name="守财奴").card_id)
+
+    def test_recognition_does_not_assume_unobserved_deck_or_level_changes(self):
+        for name, text, op in (
+            ("混沌召唤", "回合开始时，增加1张混沌印记传闻到牌组中", "add_chaos_to_deck"),
+            ("Chaos Summoner", "Add 1 Chaos card to your deck at the start of the round.", "add_chaos_to_deck"),
+            ("幸运之冠", "有25%概率提升打出的传闻类型等级", "chance_upgrade_hand"),
+            ("Fortune Crown", "25% chance to increase the levels of cards played.", "chance_upgrade_hand"),
+        ):
+            with self.subTest(name=name):
+                offer = self.offer(text, name=name)
+                self.assertIsNotNone(offer.card_id)
+                definition = self.db.get(offer.card_id)
+                self.assertEqual(definition.effects[0]["op"], op)
+                self.assertIsNone(candidate_for_offer(definition, offer))
+                popup = parse_informant_popup([line(name, 150, 16), line(text, 150, 62)], self.db, self.locales)
+                self.assertEqual(popup.card_id, offer.card_id)
+                if op == "chance_upgrade_hand":
+                    for rng, simulate, upgrade in ((None, True, None), (Random(1), False, None),
+                                                   (Random(1), True, "one_pair"), (Random(2), True, None)):
+                        result = self.engine.score_play(hand("AA", [0,1]), informants=[popup],
+                                                        chance_rng=rng, mutate_informants=simulate)
+                        self.assertEqual(result.hand_upgrade_triggered, upgrade)
+        for bad in ("有125%概率提升打出的传闻类型等级", "有25%概率提升", "手牌上限+2，仅首回合"):
+            self.assertIsNone(self.offer(bad).card_id)
 
     def test_same_suit_and_hand_are_separate_predicates_in_both_languages(self):
         for body in (

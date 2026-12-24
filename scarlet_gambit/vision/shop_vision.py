@@ -461,7 +461,8 @@ def _resolve_screen_card(
     compiled = parse_generic_card(
         raw_name=title, effect_body=body, category_hint=category, price=price, rarity=rarity, locales=locales,
     )
-    if compiled is None or (compiled.requires_observation and not owned and not growth_rule(compiled)):
+    # A readable rule can still be ineligible for purchase. candidate_for_offer checks that separately.
+    if compiled is None:
         return None
     return card_db.register_dynamic(compiled)
 

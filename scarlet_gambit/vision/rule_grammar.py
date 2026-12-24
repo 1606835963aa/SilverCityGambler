@@ -179,7 +179,10 @@ def _quantified(text: str, locales: Sequence[LocalePack]) -> list[Effect] | None
     for pattern, op, fields in (
         (r"打出的传闻类型每有1级,?(?:这名知情者)?\s*\+(\d+)传闻|\+(\d+) chips per level of the played hand type",
          "add_chips_per_played_hand_level", {}),
-        (r"将当前传闻类型等级总和x(\d+)增加至可信度|adds \(total level upgrades across hand types x (\d+)\) to integrity",
+        (r"将当前传闻类型等级总和\s*x\s*(\d+)增加至可信度|adds \(sum of all hand levels x (\d+)\) to integrity|"
+         r"adds the level sum of the current cards x\s*(\d+) to integrity",
+         "add_mult_per_total_hand_levels", {}),
+        (r"adds \(total level upgrades across hand types x (\d+)\) to integrity",
          "add_mult_per_total_hand_upgrades", {}),
         (r"牌组中每有1张混沌印记传闻\s*\+(\d+)传闻|\+(\d+) chips per chaos insignia card in deck",
          "add_chips_per_deck_insignia", {"insignia": "chaos"}),
@@ -191,7 +194,20 @@ def _quantified(text: str, locales: Sequence[LocalePack]) -> list[Effect] | None
          "mul_mult_per_deck_insignia_type", {}),
     ):
         if m := re.fullmatch(pattern, text, re.I):
-            return [{"trigger": trigger, "op": op, "value": float(m[1] or m[2]), **fields}]
+            value = next(group for group in m.groups() if group is not None)
+            return [{"trigger": trigger, "op": op, "value": float(value), **fields}]
+    # A count of unscored cards is a condition here, not a permanent increase.
+    m = re.fullmatch(r"计分时,?若恰好仅有([0-5])张传闻不参与计分,这名知情者获得\s*\+(\d+)可信度|"
+                     r"this informant gains \+(\d+) integrity during scoring if exactly \+?([0-5]) cards are not included in scoring",
+                     text, re.I)
+    if m:
+        return [{"trigger": trigger, "op": "add_mult", "condition": {"unscored_count_eq": int(m[1] or m[4])},
+                 "value": int(m[2] or m[3])}]
+    m = re.fullmatch(r"有([1-9]\d?)%\s*概率提升打出的传闻类型等级|"
+                     r"([1-9]\d?)% chance to increase the levels of cards played", text, re.I)
+    if m:
+        return [{"trigger": trigger, "op": "chance_upgrade_hand", "chance": int(m[1] or m[2]) / 100,
+                 "requires_observation": True}]
     m = re.fullmatch(r"本回合内,?每累计打出([1-9])张印记传闻\s*剩余弃牌次数\+([1-9])|"
                      r"every ([1-9]) insignia cards played this round grants \+([1-9]) discards?", text, re.I)
     if m:

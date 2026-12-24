@@ -445,6 +445,50 @@ class TestAnomalyCollector(unittest.TestCase):
         raw_json = (self.queue_dir / "items.json").read_text(encoding="utf-8")
         self.assertNotIn(self.alt_uid, raw_json)
 
+    def test_recurring_card_after_update_keeps_both_versions_and_printed_text(self) -> None:
+        offer = ShopOffer(0, None, "informant", 5, raw_name="节律之冠")
+        for version in ("1.0.6", "1.0.7"):
+            collector = AnomalyCollector(queue_dir=self.queue_dir, enabled=True, app_version=version)
+            text = f"节律之冠 普通 当前传闻十0 UID: {self.synthetic_uid}"
+            self.assertIsNotNone(collector.record_unknown_shop_card(offer, ocr_text=text))
+            self.assertIsNone(collector.record_unknown_shop_card(offer, ocr_text=text))
+        self.assertEqual(collector.count(), 2)
+        for locale in ("zh_CN", "en_US"):
+            url = collector.build_github_issue_url(locale=locale)
+            params = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
+            body = params["body"][0]
+            self.assertNotIn("v1.0.7", params["title"][0])
+            self.assertEqual(body.count("当前传闻十0"), 2)
+            self.assertNotIn(self.synthetic_uid, body)
+            for v in ("1.0.6", "1.0.7"):
+                self.assertTrue(any("v" + v in row and "节律之冠" in row for row in body.splitlines()))
+            old = collector.build_github_issue_url(item_ids=[collector.list_items()[-1]["id"]], locale=locale)
+            self.assertIn("v1.0.6", urllib.parse.parse_qs(urllib.parse.urlsplit(old).query)["title"][0])
+
+    def test_long_draft_keeps_all_records_for_copy_and_only_whole_rows_in_link(self) -> None:
+        collector = AnomalyCollector(queue_dir=self.queue_dir, enabled=True)
+        for n in range(14):
+            collector.record_score_prediction_drift(
+                expected_score=11286, actual_delta=82566, round_num=n + 1, hand_type="straight",
+                cards_summary=["8:m", "7:r", "6:f", "5:r", "4:m"], score_factors="Lv1 132×85.5",
+                informant_state=[f"dyn_inf_{n:02d}/fear 双射之冠", "inf_acquaintances", "inf_bijection_crown",
+                                 "inf_wax_collector", f"UID: {self.synthetic_uid}"])
+        for locale in ("zh_CN", "en_US"):
+            draft = collector.build_github_issue_draft(locale=locale)
+            self.assertEqual(draft.count, 14)
+            self.assertGreater(draft.omitted, 0)
+            self.assertLessEqual(len(draft.url), 6000)
+            body = urllib.parse.parse_qs(urllib.parse.urlsplit(draft.url).query)["body"][0]
+            self.assertEqual(body.count("132×85.5"), 14 - draft.omitted)
+            self.assertIn(str(draft.omitted), body.splitlines()[-1])
+            self.assertEqual(draft.full_body.count("132×85.5"), 14)
+            self.assertIn("dyn_inf_13", draft.full_body)
+            self.assertNotIn(self.synthetic_uid, draft.full_body)
+            for row in body.splitlines():
+                if "dyn_inf_" in row:
+                    self.assertTrue(row.endswith("|"))
+                    self.assertIn(row, draft.full_body)
+
     def test_issue_url_variants_length_cap_and_zero_auth_tokens(self) -> None:
         collector = AnomalyCollector(queue_dir=self.queue_dir, enabled=True, max_items=50, app_version="1.0.0")
         # Empty queue produces valid Scheme-C GitHub Issue URL
@@ -1616,6 +1660,20 @@ class TestGuiNewEndpointsAndSecurity(unittest.TestCase):
         finally:
             ctrl.shutdown()
             srv.stop()
+
+    def test_overflow_returns_copyable_body_from_the_same_selection(self) -> None:
+        self.controller.toggle_feedback_collect(True)
+        for n in range(14):
+            self.controller.anomaly_collector.record_unknown_shop_card(
+                ShopOffer(n % 4, None, "informant", 5, raw_name=f"卡面{n}"),
+                ocr_text="这名知情者获得+15传闻 当前传闻+0 " * 4)
+        code, result = _http_json(f"{self.base_url}/api/feedback/issue-url", method="POST",
+                                  payload={"locale": "zh_CN", "open": False}, headers=self.auth_headers)
+        self.assertEqual(code, 200)
+        self.assertEqual(result["count"], 14)
+        self.assertGreater(result["omitted"], 0)
+        self.assertIn("卡面13", result["full_body"])
+        self.assertLessEqual(len(result["url"]), 6000)
 
     def test_feedback_endpoints_toggle_list_image_open_folder_issue_delete_clear(self) -> None:
         code_t, res_t = _http_json(

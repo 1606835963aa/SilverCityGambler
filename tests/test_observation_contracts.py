@@ -363,6 +363,28 @@ class HandEvidence(unittest.TestCase):
         self.assertEqual(bot.step_once(), "in_game_play")
         self.assertEqual(bot.informants[0].scaled_mult, 8)
 
+    def test_score_drift_identifies_dynamic_rules_and_levels_before_play(self):
+        src = Frames(combat(table()))
+        bot = runner(src)
+        x, y = SHOP_SLOT_BOXES[0][:2]
+        text = "手牌上限+2，每回合出牌次数-1"
+        offer = parse_shop_offers([line("守财奴", x+150, y+15), line(text, x+150, y+70),
+                                   line("6购买", x+355, y+175)], bot.card_db, bot.locale_list)[0]
+        bot.informants = [offer.as_informant(), OwnedInformant("inf_public_trust_crown")]
+        bot.hand_levels["one_pair"] = 3
+        with tempfile.TemporaryDirectory() as tmpdir, patch("time.monotonic", return_value=1.0) as clock:
+            collector = AnomalyCollector(queue_dir=Path(tmpdir), enabled=True)
+            bot.anomaly_collector = collector
+            self.assertEqual(bot.step_once(), "in_game_play")
+            src.frame = combat(table(), plays=3, score=20000)
+            for now in (2.0, 4.0):
+                clock.return_value = now
+                bot.step_once()
+            self.assertEqual(collector.count(), 1)
+            report = collector.build_github_issue_draft().full_body
+            for part in ("守财奴", "每回合出牌次数-1", "one_pair=3", "inf_public_trust_crown"):
+                self.assertIn(part, report)
+
     def test_stall_generates_a_single_report_with_card_count_and_no_real_input(self):
         src = Frames(combat(np.zeros((1080, 1920, 3), dtype=np.uint8)))
         bot = runner(src, post_play_timeout_s=4)

@@ -11,6 +11,7 @@ import tempfile
 import threading
 import time
 import urllib.parse
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -62,6 +63,14 @@ ANOMALY_KINDS: tuple[str, ...] = (
 _SAFE_ITEM_ID_RE = re.compile(r"^[A-Za-z0-9_-]{4,64}\Z")
 _UID_TAG_RE = re.compile(r"U\s*[I丨l|1]\s*D\s*[:：._\-\s]*\d(?:[\s\-]*\d){4,}", re.IGNORECASE)
 _UID_10DIGIT_RE = re.compile(r"(?<!\d)100\d{7}(?!\d)")
+
+
+@dataclass(frozen=True)
+class IssueDraft:
+    url: str
+    full_body: str
+    count: int
+    omitted: int
 
 
 def default_feedback_queue_dir() -> Path:
@@ -331,7 +340,7 @@ class AnomalyCollector:
 
     def _is_duplicate_locked(self, kind: str, dedup_key: str, phash: str = "", *, fuzzy_phash: bool = False) -> bool:
         for existing in self._items:
-            if existing.get("kind") != kind:
+            if existing.get("kind") != kind or existing.get("app_version") != self.app_version:
                 continue
             if dedup_key and existing.get("dedup_key") == dedup_key:
                 return True
@@ -947,9 +956,22 @@ class AnomalyCollector:
         locale: str = "zh_CN",
         window_size: tuple[int, int] | None = None,
     ) -> str:
-        """Build a pre-filled, URL-encoded GitHub Issue URL strictly <= 6000 chars."""
-        ver = str(app_version or self.app_version or __version__)
-        loc = str(locale or "zh_CN")
+        """Build a pre-filled GitHub link within the browser length limit."""
+        return self.build_github_issue_draft(
+            item_ids, app_version=app_version, locale=locale, window_size=window_size,
+        ).url
+
+    def build_github_issue_draft(
+        self,
+        item_ids: list[str] | None = None,
+        *,
+        app_version: str | None = None,
+        locale: str = "zh_CN",
+        window_size: tuple[int, int] | None = None,
+    ) -> IssueDraft:
+        """Build the link and a copyable report from one snapshot of the redacted queue."""
+        ver = str(app_version or self.app_version or __version__)[:32]
+        loc = str(locale or "zh_CN")[:16]
         with self._lock:
             if item_ids is not None:
                 wanted = {self.validate_item_id(x) for x in item_ids}
@@ -960,42 +982,44 @@ class AnomalyCollector:
 
         is_en = loc.lower().startswith("en")
         count = len(selected)
-        kinds_present = sorted({str(it.get("kind") or "unknown") for it in selected})
+        kinds_present = sorted({it["kind"] if it.get("kind") in ANOMALY_KINDS else "unknown" for it in selected})
+        versions = [f"v{it['app_version']}" if it.get("app_version") else "?" for it in selected]
+        version_label = versions[0][:32] if count and len(set(versions)) == 1 else ("multiple versions" if is_en else "多版本")
         if is_en:
             title = (
-                f"[Feedback] {count} card/recognition anomaly report(s) (v{ver})"
+                f"[Feedback] {count} card/recognition anomaly report(s) ({version_label})"
                 if count
                 else f"[Feedback] Card / recognition anomaly report (v{ver})"
             )
             header = (
                 f"### Environment\n"
-                f"- App Version: `v{ver}`\n"
+                f"- Exported with: `v{ver}`\n"
                 f"- Locale: `{loc}`\n"
                 f"- Anomalies Attached: `{count}` ({', '.join(kinds_present) or 'manual'})\n\n"
                 f"### How to attach redacted screenshots\n"
                 f"1. Click **Open Redacted Folder** in the app (UID is already cropped/blacked out).\n"
                 f"2. Drag & drop the PNG files from `images/` directly into this issue box.\n\n"
                 f"### Anomaly Summary\n"
-                f"| # | Type | Card / OCR | Details | PNG |\n"
-                f"|---|---|---|---|---|\n"
+                f"| # | Capture version | Type | Card / OCR | Details | PNG |\n"
+                f"|---|---|---|---|---|---|\n"
             )
         else:
             title = (
-                f"[异常反馈] {count} 条卡牌/识别异常报告 (v{ver})"
+                f"[异常反馈] {count} 条卡牌/识别异常报告 ({version_label})"
                 if count
                 else f"[异常反馈] 卡牌/识别异常反馈 (v{ver})"
             )
             header = (
                 f"### 环境信息\n"
-                f"- 软件版本：`v{ver}`\n"
+                f"- 导出版本：`v{ver}`\n"
                 f"- 语言环境：`{loc}`\n"
                 f"- 异常条目数：`{count}`（{', '.join(kinds_present) or '手动反馈'}）\n\n"
                 f"### 附上脱敏截图步骤\n"
                 f"1. 在软件「异常反馈」页点击 **打开脱敏目录**（截图已自动裁剪或抹黑左下角 UID）。\n"
                 f"2. 将 `images/` 中的 PNG 图片直接拖拽到下方即可上传。\n\n"
                 f"### 异常清单\n"
-                f"| # | 类型 | 卡牌 / OCR 原文 | 摘要 | 截图文件 |\n"
-                f"|---|---|---|---|---|\n"
+                f"| # | 采集版本 | 类型 | 卡牌 / OCR 原文 | 摘要 | 截图文件 |\n"
+                f"|---|---|---|---|---|---|\n"
             )
 
         if window_size and all(isinstance(v, int) and 0 < v < 65536 for v in window_size):
@@ -1020,12 +1044,14 @@ class AnomalyCollector:
             return s or "—"
 
         rows: list[str] = []
-        omitted = 0
-        for idx, it in enumerate(selected, start=1):
+        for idx, (it, version) in enumerate(zip(selected, versions), start=1):
             ocr_snippet = it.get("raw_name") or it.get("card_id") or it.get("ocr_text") or ""
-            if it.get("ocr_text") and it.get("raw_name") and it["raw_name"] not in str(it["ocr_text"]):
-                ocr_snippet = f"{it['raw_name']} / {it['ocr_text']}"
             snippet_limit = 48
+            if it.get("ocr_text") and it.get("raw_name"):
+                ocr_snippet = str(it["ocr_text"])
+                if it["raw_name"] not in ocr_snippet:
+                    ocr_snippet = f"{it['raw_name']} / {ocr_snippet}"
+                snippet_limit = 240
             if it.get("kind") == "score_prediction_drift":
                 details = it.get("details") or {}
                 cards = ", ".join(map(str, details.get("cards") or []))
@@ -1034,50 +1060,36 @@ class AnomalyCollector:
                 parts = [f"R{it.get('round_num') or '?'}", cards, factors, owned]
                 if cards or owned or factors:
                     ocr_snippet = " · ".join(str(p) for p in parts if p)
-                    snippet_limit = 510
+                    snippet_limit = 900
             row = (
-                f"| {idx} | `{_cell(it.get('kind'), 28)}` "
+                f"| {idx} | {_cell(version, 32)} | `{_cell(it.get('kind'), 28)}` "
                 f"| {_cell(ocr_snippet, snippet_limit)} "
                 f"| {_cell(it.get('summary'), 64)} "
                 f"| `{_cell(it.get('image_filename') or 'none', 32)}` |\n"
             )
-            remaining = len(selected) - idx
-            footer_probe = (
-                f"\n*(+ {remaining} more omitted due to URL length limit; please drag PNGs from local folder)*\n"
-                if remaining > 0
-                else ""
-            )
-            candidate_body = header + "".join(rows) + row + footer_probe
-            if len(_encode_url(candidate_body)) <= MAX_ISSUE_URL_LEN:
-                rows.append(row)
-            else:
-                omitted = len(selected) - len(rows)
-                break
+            rows.append(row)
 
         if not selected:
-            rows.append("| — | — | — | (请在此补充遇到的问题) | — |\n" if not is_en else "| — | — | — | (Describe the issue here) | — |\n")
+            message = "Describe the issue here" if is_en else "请在此补充遇到的问题"
+            rows.append(f"| — | — | — | — | ({message}) | — |\n")
 
-        body = header + "".join(rows)
-        if omitted > 0:
-            note = (
-                f"\n*(+{omitted} more item(s) omitted due to URL length limit; please attach their PNG crops from the local feedback folder.)*\n"
-                if is_en
-                else f"\n*（受浏览器 URL 长度限制，已省略其余 {omitted} 条；可直接将本地脱敏目录中的 PNG 截图拖入本页。）*\n"
-            )
-            body += note
+        full_body = scrub_uid_text(header + "".join(rows))
+        url = _encode_url(full_body)
+        if len(url) <= MAX_ISSUE_URL_LEN:
+            return IssueDraft(url, full_body, count, 0)
 
-        url = _encode_url(body)
-        if len(url) > MAX_ISSUE_URL_LEN:
-            # Hard fallback trim in case extreme Unicode expansion still exceeded limit
-            lo, hi = 0, len(body)
-            best = _encode_url("")
-            while lo <= hi:
-                mid = (lo + hi) // 2
-                cand = _encode_url(body[:mid] + "\n…")
-                if len(cand) <= MAX_ISSUE_URL_LEN:
-                    best = cand
-                    lo = mid + 1
-                else:
-                    hi = mid - 1
-            return best
-        return url
+        # Reserve the actual localized footer before admitting any whole table row.
+        def shortened_url(visible: int) -> str:
+            omitted = count - visible
+            note = (f"{omitted} more records. Use Copy full report in the app to replace this description."
+                    if is_en else f"还有 {omitted} 条未显示。请在软件中点击「复制完整报告」，粘贴替换本页正文。")
+            return _encode_url(header + "".join(rows[:visible]) + "\n" + note)
+
+        lo, hi = 0, count
+        while lo + 1 < hi:
+            mid = (lo + hi) // 2
+            if len(shortened_url(mid)) <= MAX_ISSUE_URL_LEN:
+                lo = mid
+            else:
+                hi = mid
+        return IssueDraft(shortened_url(lo), full_body, count, count - lo)

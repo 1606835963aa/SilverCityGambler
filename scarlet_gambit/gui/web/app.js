@@ -56,6 +56,7 @@ const I18N = {
     btn_fb_clear: "清空全部",
     btn_fb_open_folder: "打开脱敏目录",
     btn_fb_submit: "一键前往 GitHub 提交反馈",
+    btn_fb_copy: "复制完整报告",
     fb_empty_title: "暂无待反馈的识别异常",
     fb_empty_desc: "开启上方开关后，助手会自动静默捕获 5 类真实异常（未知商店卡、疑似漏识别版本、图文冲突、计分大幅偏差、未知界面卡住），自动裁剪或抹黑左下角 UID 并去重，方便你随时一键反馈帮助完善卡库。",
     fb_state_on: "已开启本地脱敏收集",
@@ -278,6 +279,7 @@ const I18N = {
     btn_fb_clear: "Clear All",
     btn_fb_open_folder: "Open Redacted Folder",
     btn_fb_submit: "Submit Feedback on GitHub",
+    btn_fb_copy: "Copy full report",
     fb_empty_title: "No anomalies queued",
     fb_empty_desc: "When enabled above, the assistant silently logs 5 real anomaly types (unknown shop card, missed edition price mismatch, icon-OCR conflict, score drift, unrecognized UI) with automatic UID redaction & dedup.",
     fb_state_on: "Local Redacted Collection On",
@@ -1517,6 +1519,8 @@ function renderUpdateBanner(upd) {
 async function loadFeedback() {
   try {
     state.feedbackData = await apiGet("/api/feedback/list");
+    $("#feedback-overflow").hidden = true;
+    $("#feedback-full-body").value = "";
     renderFeedbackView();
   } catch (err) {
     showToast(String(err));
@@ -1563,6 +1567,7 @@ function renderFeedbackView() {
       const kCls = kindClass[it.kind] || "info";
       const kLabel = kindLabels[it.kind] || it.kind;
       const metaBits = [];
+      if (it.app_version) metaBits.push(`v${it.app_version}`);
       if (it.round_num != null) metaBits.push(`R${it.round_num}`);
       if (it.slot_index != null) metaBits.push(`S${it.slot_index}`);
       if (it.created_at) metaBits.push(String(it.created_at).slice(11, 19));
@@ -1984,13 +1989,35 @@ function bindEvents() {
       showToast(String(err.message || err));
     }
   });
+  $("#btn-feedback-copy")?.addEventListener("click", async () => {
+    const report = $("#feedback-full-body");
+    if (!report.value) return;
+    try {
+      await navigator.clipboard.writeText(report.value);
+      showToast(state.lang === "zh" ? "已复制，请替换 GitHub 正文" : "Copied. Replace the GitHub description.");
+    } catch {
+      report.focus();
+      report.select();
+      showToast(state.lang === "zh" ? "已选中完整报告，按 Ctrl+C 复制" : "Report selected. Press Ctrl+C to copy.");
+    }
+  });
+
   $("#btn-feedback-submit")?.addEventListener("click", async () => {
     try {
       const res = await apiPost("/api/feedback/issue-url", {
         locale: state.lang === "en" ? "en_US" : "zh_CN",
         open: true,
       });
-      if (res.ok && res.opened) {
+      $("#feedback-overflow").hidden = !res.full_body;
+      $("#feedback-full-body").value = res.full_body || "";
+      if (res.full_body) {
+        $("#feedback-overflow-count").textContent = state.lang === "zh"
+          ? `链接未包含 ${res.omitted} 条，请复制全部 ${res.count} 条替换 GitHub 正文。`
+          : `The link omits ${res.omitted} records. Copy all ${res.count} to replace the GitHub description.`;
+      }
+      if (res.ok && res.opened && res.full_body) {
+        showToast($("#feedback-overflow-count").textContent);
+      } else if (res.ok && res.opened) {
         showToast(
           state.lang === "zh"
             ? "已打开预填 GitHub 反馈页，可将脱敏目录中的 PNG 拖入附图"

@@ -126,6 +126,7 @@ class ScoringEngine:
             "all_cards_are_face": False,
             "shortcut_straight": False,
             "hand_size_delta": 0,
+            "plays_delta": 0,
             "discards_delta": 0,
             "informant_slots_delta": 0,
             "merged_suits": [],
@@ -147,7 +148,7 @@ class ScoringEngine:
                         "shortcut_straight",
                     ):
                         mods[rname] = True
-                    elif rname in ("hand_size_delta", "discards_delta", "informant_slots_delta"):
+                    elif rname in ("hand_size_delta", "plays_delta", "discards_delta", "informant_slots_delta"):
                         mods[rname] += int(eff.get("value", 0))
                     elif rname == "merged_suits":
                         groups = eff.get("groups") or eff.get("value") or []
@@ -667,7 +668,6 @@ class ScoringEngine:
                 mult *= 1.5
 
         # 3. Informant on_hand_played effects + editions strictly TOP TO BOTTOM
-        total_upgrades = sum(max(0, lvl - 1) for lvl in levels.values())
         played_hand_level = levels.get(hand_type, 1)
         owned_count = len(infs)
         remaining_devour_count = len(devoured_indices)
@@ -781,8 +781,10 @@ class ScoringEngine:
                         chips += float(eff["value"]) * played_hand_level
                     elif op == "add_chips_per_remaining_discard":
                         chips += float(eff["value"]) * discards_left
+                    elif op == "add_mult_per_total_hand_levels":
+                        mult += float(eff["value"]) * sum(max(1, levels.get(ht, 1)) for ht in self.hand_table)
                     elif op == "add_mult_per_total_hand_upgrades":
-                        mult += float(eff["value"]) * total_upgrades
+                        mult += float(eff["value"]) * sum(max(0, lvl - 1) for lvl in levels.values())
                     elif op == "add_chips_per_deck_insignia":
                         chips += float(eff["value"]) * deck_chaos_count
                     elif op == "mul_mult_per_deck_insignia_type":
@@ -800,6 +802,9 @@ class ScoringEngine:
                         discards_gained += batches * int(eff["value"])
                     elif op == "add_random_insignia_to_scoring":
                         random_insignia_indices = tuple(i for i in scoring_indices if played[i].insignia is None)
+                    elif op == "chance_upgrade_hand":
+                        if mutate_informants and chance_rng is not None and chance_rng.random() < eff["chance"]:
+                            hand_upgrade_triggered = hand_type
                     elif op == "periodic_upgrade_hand":
                         cur_counter += 1
                         every = int(eff.get("every", 4))
@@ -862,6 +867,7 @@ class ScoringEngine:
                     elif op in (
                         "add_mult",
                         "add_scaled_mult",
+                        "add_mult_per_total_hand_levels",
                         "add_mult_per_total_hand_upgrades",
                         "add_mult_per_owned_informant",
                     ):

@@ -654,15 +654,15 @@
       "rarity": "uncommon",
       "base_price": 6,
       "name": { "en": "Crown of Credibility", "zh": "公信之冠" },
-      "ocr_aliases": { "zh": [], "en": [] },
+      "ocr_aliases": { "zh": [], "en": ["Goodwill Crown"] },
       "effect_text": {
-        "en": "Adds (total level upgrades across hand types x 2) to Integrity",
+        "en": "Adds (sum of all hand levels x 2) to Integrity",
         "zh": "将当前传闻类型等级总和×2增加至可信度"
       },
       "upgrade_hand_type": null,
-      "effects": [{ "trigger": "on_hand_played", "op": "add_mult_per_total_hand_upgrades", "value": 2 }],
+      "effects": [{ "trigger": "on_hand_played", "op": "add_mult_per_total_hand_levels", "value": 2 }],
       "confirmed": { "en": false, "zh": true },
-      "notes": "Verified from screenshot 014 (base Lv1 starts at +0 -> counts levels above Lv1)."
+      "notes": "Each hand type contributes its full level, including level 1."
     },
     {
       "id": "inf_crescent_crown",
@@ -1130,16 +1130,16 @@
       "category": "informant",
       "rarity": "uncommon",
       "base_price": 6,
-      "name": { "en": "High Stability", "zh": "" },
+      "name": { "en": "High Stability", "zh": "稳定结构" },
       "ocr_aliases": { "zh": [], "en": [] },
       "effect_text": {
         "en": "+10 Integrity if exactly 2 played cards do not score",
-        "zh": "恰好2张打出的传闻不参与计分时 +10可信度"
+        "zh": "计分时，若恰好仅有2张传闻不参与计分，这名知情者获得+10可信度"
       },
       "upgrade_hand_type": null,
       "effects": [{ "trigger": "on_hand_played", "condition": { "unscored_count_eq": 2 }, "op": "add_mult", "value": 10 }],
-      "confirmed": { "en": true, "zh": false },
-      "notes": "Verified from AllThingsHow/NerdsChalk."
+      "confirmed": { "en": true, "zh": true },
+      "notes": "The bonus applies to this hand only."
     },
     {
       "id": "inf_clemency",
