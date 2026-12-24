@@ -568,22 +568,30 @@ class TestGuiServerAndController(unittest.TestCase):
             ctrl.shutdown()
             srv.stop()
 
-    def test_config_panel_opponent_and_difficulty_hints_html_css_and_i18n_parity(self) -> None:
-        """Seam 8: LocalGuiServer serves contextual hint markup, CSS rules, and bilingual I18N keys for Opponent & Difficulty."""
+    def test_gambit_menu_assets_accessible_controls_and_i18n_parity(self) -> None:
+        """The desktop menu exposes each target and reward mode in both languages."""
         import re
         import subprocess
 
         with urllib.request.urlopen(f"{self.base_url}/", timeout=5) as resp:
             self.assertEqual(resp.status, 200)
             html = resp.read().decode("utf-8")
-        with urllib.request.urlopen(f"{self.base_url}/styles.css", timeout=5) as resp:
+        with urllib.request.urlopen(f"{self.base_url}/gambit.css", timeout=5) as resp:
             self.assertEqual(resp.status, 200)
             css = resp.read().decode("utf-8")
         with urllib.request.urlopen(f"{self.base_url}/app.js", timeout=5) as resp:
             self.assertEqual(resp.status, 200)
             js = resp.read().decode("utf-8")
 
-        # Accessible HTML hint bindings on #cfg-opponent and #cfg-difficulty
+        self.assertIn('href="/gambit.css"', html)
+        self.assertIn('<fieldset id="cfg-opponent"', html)
+        self.assertIn('<fieldset id="cfg-difficulty"', html)
+        self.assertIn('id="cfg-auto-progress"', html)
+        self.assertIn('id="gambit-stages"', html)
+        self.assertEqual(html.count('id="btn-start-stop"'), 1)
+        self.assertEqual(html.count('id="cfg-claim-limit"'), 1)
+        for mode in ("off", "count", "drain"):
+            self.assertIn(f'data-claim="{mode}"', html)
         self.assertIn('id="cfg-opponent-hint"', html)
         self.assertIn('id="cfg-difficulty-hint"', html)
         self.assertIn('aria-describedby="cfg-opponent-hint"', html)
@@ -591,10 +599,15 @@ class TestGuiServerAndController(unittest.TestCase):
         self.assertIn('data-i18n="cfg_opponent_hint"', html)
         self.assertIn('data-i18n="cfg_difficulty_hint_auto"', html)
 
-        # Styling for hint copy and disabled select/input controls
-        self.assertRegex(css, r"\.field-hint\s*\{")
-        self.assertRegex(css, r"\.field-hint\.is-locked\s*\{")
-        self.assertRegex(css, r"\.select:disabled\b")
+        self.assertIn('[aria-pressed="true"]', css)
+        self.assertIn(':focus-visible', css)
+        _, meta = _http_json(f"{self.base_url}/api/meta")
+        self.assertEqual([o["name"]["zh"] for o in meta["opponents"]],
+                         ["红蔷薇", "阿芙", "劳伦", "边沁", "尔阁", "库拉蒂"])
+        with urllib.request.urlopen(f"{self.base_url}/gambit.svg", timeout=5) as resp:
+            symbols = resp.read().decode("utf-8")
+        for opponent in meta["opponents"]:
+            self.assertIn(f'id="{opponent["id"]}"', symbols)
 
         # All 4 contextual hint keys exist and are non-empty in BOTH I18N.zh and I18N.en
         node_bin = shutil.which("node")
@@ -622,9 +635,12 @@ class TestGuiServerAndController(unittest.TestCase):
             self.assertTrue(i18n["zh"][key].strip(), f"Empty zh key {key}")
             self.assertTrue(i18n["en"][key].strip(), f"Empty en key {key}")
         self.assertEqual(set(i18n["zh"].keys()), set(i18n["en"].keys()))
+        for lang in ("zh", "en"):
+            for opponent in meta["opponents"]:
+                self.assertTrue(i18n[lang]["gambit_abilities"][opponent["ability"]])
 
     def test_config_hints_update_dynamically_for_auto_progress_runner_state_and_locale(self) -> None:
-        """Seam 8: Real app.js updateConfigFieldHints() toggles disabled state, copy, and is-locked across all states & locales."""
+        """A stage can be picked directly in auto mode. Both selectors lock while running."""
         import subprocess
 
         with urllib.request.urlopen(f"{self.base_url}/app.js", timeout=5) as resp:
@@ -721,17 +737,17 @@ console.log(JSON.stringify(results));
         for row in rows:
             with self.subTest(lang=row["lang"], auto_progress=row["auto_progress"], active=row["active"]):
                 self.assertEqual(row["oppDisabled"], row["active"])
-                self.assertEqual(row["diffDisabled"], row["auto_progress"])
+                self.assertEqual(row["diffDisabled"], row["active"])
                 self.assertEqual(row["oppHint"], row["expOppHint"])
                 self.assertEqual(row["oppLocked"], row["active"])
                 self.assertEqual(row["diffHint"], row["expDiffHint"])
-                self.assertEqual(row["diffLocked"], row["auto_progress"])
+                self.assertEqual(row["diffLocked"], row["active"])
                 if row["lang"] == "zh":
                     self.assertIn("锁定" if row["active"] else "自动识别", row["oppHint"])
-                    self.assertIn("自动顺序推关" if row["auto_progress"] else "手动指定", row["diffHint"])
+                    self.assertIn("未通关" if row["auto_progress"] else "指定", row["diffHint"])
                 else:
                     self.assertIn("Locked" if row["active"] else "Targets", row["oppHint"])
-                    self.assertIn("Auto Progression" if row["auto_progress"] else "Fixed stage", row["diffHint"])
+                    self.assertIn("uncleared" if row["auto_progress"] else "selected stage", row["diffHint"])
 
     def test_single_run_done_i18n_screen_label_and_nav_safe_stop_success_log(self) -> None:
         """Seam 8: single_run_done exists in both ZH/EN screen_labels and [nav] 安全停机 logs with level='success'."""
@@ -1966,8 +1982,8 @@ console.log(JSON.stringify({ whenActive, whenIdle }));
         finally:
             ctrl2.shutdown()
 
-    def test_auto_focus_game_web_ui_switch_i18n_and_config_sync(self) -> None:
-        """index.html and app.js render, localize, sync, and persist #cfg-auto-focus-game."""
+    def test_console_controls_sync_focus_opponent_stage_and_rewards(self) -> None:
+        """Exercise the console's event handlers and the configuration they send to the runner."""
         import subprocess
 
         with urllib.request.urlopen(f"{self.base_url}/", timeout=5) as resp:
@@ -1985,13 +2001,14 @@ console.log(JSON.stringify({ whenActive, whenIdle }));
         self.assertIn('data-i18n="cfg_auto_focus_game"', html)
         self.assertIn('data-i18n="cfg_auto_focus_game_desc"', html)
 
-        # 2. Node VM verification of I18N, renderSnapshot sync, and bindEvents POST payload
+        _, meta = _http_json(f"{self.base_url}/api/meta")
         node_bin = shutil.which("node")
         self.assertIsNotNone(node_bin, "node is required for JS verification")
         driver = r"""
 const vm = require("vm");
 const fs = require("fs");
-const jsSrc = fs.readFileSync(0, "utf8").replace(/\bbootstrap\(\);\s*$/, "");
+const { source, meta } = JSON.parse(fs.readFileSync(0, "utf8"));
+const jsSrc = source.replace(/\bbootstrap\(\);\s*$/, "");
 
 const elements = new Map();
 function makeEl(sel) {
@@ -2007,6 +2024,8 @@ function makeEl(sel) {
     placeholder: "",
     style: {},
     dataset: {},
+    children: [],
+    setAttribute(key, value) { this[key] = value; },
     scrollTop: 0,
     scrollHeight: 0,
     classList: {
@@ -2034,13 +2053,21 @@ function getEl(sel) {
 }
 
 const fetchCalls = [];
+const claims = ["off", "count", "drain"].map((claim) => ({...makeEl(claim), dataset: {claim}}));
+const modes = ["true", "false"].map((dry) => ({...makeEl(dry), dataset: {dry}}));
+const config = {activity: "cards", opponent_id: "red_rose", difficulty: "VIII", auto_progress: true,
+                claim_rewards_mode: "off", claim_rewards_limit: 1, dry_run: false};
 const sandbox = {
   document: {
     querySelector(sel) {
       if (sel === 'meta[name="sg-token"]') return { content: "tok" };
       return getEl(sel);
     },
-    querySelectorAll() { return []; },
+    querySelectorAll(sel) {
+      if (sel === "#cfg-claim-mode button") return claims;
+      if (sel === "#seg-run-mode button") return modes;
+      return [];
+    },
     addEventListener() {},
     activeElement: null,
     documentElement: { setAttribute() {}, lang: "zh-CN" },
@@ -2049,7 +2076,8 @@ const sandbox = {
   localStorage: { getItem() { return null; }, setItem() {} },
   fetch: async (path, opts) => {
     fetchCalls.push({ path, method: opts?.method || "GET", body: opts?.body ? JSON.parse(opts.body) : null });
-    return { ok: true, json: async () => ({ ok: true }) };
+    Object.assign(config, JSON.parse(opts.body));
+    return { ok: true, json: async () => ({ ok: true, config: {...config} }) };
   },
   window: {},
   console,
@@ -2057,8 +2085,8 @@ const sandbox = {
   clearTimeout,
 };
 
-vm.runInNewContext(jsSrc + "\nthis.__exports = { I18N, renderSnapshot, bindEvents };", sandbox);
-const { I18N, renderSnapshot, bindEvents } = sandbox.__exports;
+vm.runInNewContext(jsSrc + "\nthis.__exports = { I18N, renderSnapshot, bindEvents, state };", sandbox);
+const { I18N, renderSnapshot, bindEvents, state } = sandbox.__exports;
 
 bindEvents();
 renderSnapshot({ config: {} });
@@ -2073,7 +2101,24 @@ getEl("#cfg-auto-focus-game").dispatch("change", { target: getEl("#cfg-auto-focu
 getEl("#cfg-auto-focus-game").checked = true;
 getEl("#cfg-auto-focus-game").dispatch("change", { target: getEl("#cfg-auto-focus-game") });
 
+(async () => {
+state.meta = meta;
+renderSnapshot({ config: {...config}, runner: {status: "idle"} });
+const click = async (el, dataset = {}) => {
+  el.dispatch("click", { target: {closest: () => ({dataset, matches: () => false})} });
+  await new Promise(resolve => setImmediate(resolve));
+};
+const rose = getEl("#gambit-stages").innerHTML;
+await click(getEl("#gambit-roster"), {opponent: "alf"});
+const alf = getEl("#gambit-stages").innerHTML;
+await click(getEl("#gambit-stages"), {stageId: "II"});
+const detail = getEl("#gambit-detail").textContent;
+await click(claims[1]);
+const showLimit = !getEl("#cfg-claim-limit-wrap").hidden;
+await click(getEl("#cfg-auto-progress"));
+await click(modes[0]);
 console.log(JSON.stringify({
+  rose, alf, detail, showLimit, lockedRewards: claims.every(c => c.disabled),
   zhTitle: I18N.zh.cfg_auto_focus_game || "",
   zhDesc: I18N.zh.cfg_auto_focus_game_desc || "",
   enTitle: I18N.en.cfg_auto_focus_game || "",
@@ -2083,10 +2128,11 @@ console.log(JSON.stringify({
   checkedWhenTrue,
   fetchCalls,
 }));
+})().catch(err => { console.error(err); process.exitCode = 1; });
 """
         proc = subprocess.run(
             [str(node_bin), "-e", driver],
-            input=js_src,
+            input=json.dumps({"source": js_src, "meta": meta}),
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -2100,11 +2146,21 @@ console.log(JSON.stringify({
         self.assertTrue(out["checkedWhenOmitted"])
         self.assertFalse(out["checkedWhenFalse"])
         self.assertTrue(out["checkedWhenTrue"])
+        self.assertEqual(out["rose"].count("data-stage-id="), 8)
+        self.assertEqual(out["alf"].count("data-stage-id="), 3)
+        self.assertEqual(out["detail"], "II · 烛光高台 · 14 回合")
+        self.assertTrue(out["showLimit"])
+        self.assertTrue(out["lockedRewards"])
         self.assertEqual(
             out["fetchCalls"],
             [
                 {"path": "/api/runner/config", "method": "POST", "body": {"auto_focus_game": False}},
                 {"path": "/api/runner/config", "method": "POST", "body": {"auto_focus_game": True}},
+                {"path": "/api/runner/config", "method": "POST", "body": {"opponent_id": "alf", "difficulty": "I"}},
+                {"path": "/api/runner/config", "method": "POST", "body": {"difficulty": "II", "auto_progress": False}},
+                {"path": "/api/runner/config", "method": "POST", "body": {"claim_rewards_mode": "count"}},
+                {"path": "/api/runner/config", "method": "POST", "body": {"auto_progress": True}},
+                {"path": "/api/runner/config", "method": "POST", "body": {"dry_run": True, "claim_rewards_mode": "off"}},
             ],
         )
 

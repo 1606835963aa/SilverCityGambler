@@ -1,0 +1,305 @@
+/* The opponent deck leads to stage and reward choices, then one start/stop action.
+   Groups use space-4, controls space-2 and labels text-xs through text-lg. */
+.gambit {
+  --serif: Georgia, "STZhongsong", "Songti SC", SimSun, serif;
+  --gold: #e9c584;
+  --cream: #fff4df;
+  --pale: #e1cfbd;
+  --ink: #321820;
+  --rule: #c7ab744a;
+  --paper: linear-gradient(115deg, #efd1a0, #fff2d4 49%, #eac27b);
+  container-type: inline-size;
+  margin-bottom: var(--space-4);
+  overflow: hidden;
+  border-radius: var(--radius-lg);
+  background:
+    radial-gradient(ellipse at 4% 32%, #68233370, transparent 54%),
+    repeating-linear-gradient(54deg, #fff1c903 0 1px, transparent 1px 4px),
+    linear-gradient(116deg, #25171f, #19181d 60%, #22161c);
+  color: var(--cream);
+  box-shadow: var(--shadow-sm);
+}
+.gambit button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+  cursor: pointer;
+  border: 1px solid transparent;
+  background: none;
+  border-radius: 4px;
+  padding: var(--space-2) var(--space-3);
+  line-height: var(--leading-tight);
+}
+.gambit button:disabled { cursor: default; }
+.gambit button:enabled:hover { border-color: var(--gold); }
+.gambit :is(button, input):focus-visible { outline-color: var(--gold); }
+.gambit [hidden] { display: none; }
+.gambit fieldset, .gambit h2, .gambit h3, .gambit h4, .gambit p {
+  min-width: 0;
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+.gambit svg { flex: none; width: 20px; height: 20px; }
+.gambit-heading, .gambit-heading h2, .gambit-options, .gambit-profile h3,
+.gambit-stage-head, .gambit-reward-head, .gambit-reward-head h4, .gambit-cost, .gambit-footer {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.gambit-heading, .gambit-reward-head, .gambit-footer { flex-wrap: wrap; }
+.gambit-heading {
+  padding: var(--space-3) var(--space-6);
+  background: radial-gradient(ellipse at 20% -100%, #c9805773, transparent 68%),
+    linear-gradient(110deg, #54192c, #31161f 50%, #1d1419);
+  border-bottom: 1px solid var(--rule);
+}
+.gambit-heading h2 { font: 700 var(--text-2xl)/1.25 var(--serif); }
+.gambit-heading h2 svg { width: 36px; height: 36px; color: var(--gold); }
+.gambit #btn-guide { color: var(--gold); font-size: var(--text-xs); padding: 6px 8px; }
+.gambit #btn-guide svg { width: 16px; height: 16px; }
+.gambit-options { gap: 2px; padding: 3px; border-radius: 6px; background: #100b10a6; }
+.gambit-options button { color: var(--pale); font-weight: 600; }
+.gambit-options button[aria-pressed="true"] { background: var(--paper); color: var(--ink); }
+#cfg-claim-mode:has(button:disabled) { opacity: .75; }
+#cfg-claim-mode button:disabled { cursor: not-allowed; }
+.gambit #seg-run-mode { margin-left: auto; }
+.gambit #seg-run-mode button { padding-inline: var(--space-6); }
+.gambit-body {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: var(--space-6);
+  padding: var(--space-4) var(--space-6) var(--space-6);
+}
+.gambit-roster {
+  display: grid;
+  height: 100%;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-rows: repeat(2, 1fr);
+  gap: var(--space-3);
+}
+.gambit .gambit-card {
+  --suit: #ac2948;
+  position: relative;
+  isolation: isolate;
+  flex-direction: column;
+  gap: 0;
+  min-height: 146px;
+  padding: 18px 4px 12px;
+  font: 700 var(--text-lg)/1.25 var(--serif);
+  border-radius: var(--radius-sm);
+  border-color: #b89b6e96;
+  background:
+    linear-gradient(0deg, #140b13 0%, #170f18ba 17%, transparent 40%),
+    repeating-conic-gradient(from 0deg at 50% 44%, transparent 0 9deg, #f9dc9608 9deg 12deg),
+    radial-gradient(ellipse at 50% 45%, var(--suit), #1b121b 82%);
+  box-shadow: inset 0 0 0 4px #100c1452;
+  transition: transform var(--dur-fast), border-color var(--dur-fast);
+}
+.gambit-card[data-opponent="alf"] { --suit: #a24d65; }
+.gambit-card[data-opponent="lorin"] { --suit: #644480; }
+.gambit-card[data-opponent="bentham"] { --suit: #865438; }
+.gambit-card[data-opponent="argos"] { --suit: #1b6868; }
+.gambit-card[data-opponent="gratia"] { --suit: #3d5481; }
+.gambit-card::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 5px;
+  border: 1px solid var(--rule);
+  border-radius: 4px 20px 4px 20px;
+}
+.gambit-card[aria-pressed="true"] {
+  border-color: #ffe1a0;
+  box-shadow: 0 0 12px #fcb04a38, inset 0 0 0 2px #eabc70a3;
+}
+.gambit-card[aria-pressed="true"]::before { border-color: var(--gold); }
+.gambit-card[aria-pressed="true"]::after {
+  content: "✓";
+  position: absolute;
+  top: 0;
+  right: 10px;
+  width: 20px;
+  height: 28px;
+  font: 700 var(--text-sm)/22px var(--font-sans);
+  background: var(--paper);
+  color: var(--ink);
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 78%, 0 100%);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .gambit-card:enabled:hover { transform: translateY(-2px); }
+}
+.gambit-card > span {
+  position: absolute;
+  top: var(--space-2);
+  left: var(--space-3);
+  font: 500 16px/1 Georgia, serif;
+  color: var(--gold);
+}
+.gambit-card svg { width: min(85%, 110px); height: clamp(68px, 10cqw, 112px); filter: drop-shadow(0 3px 4px #100a14b3); }
+.gambit-card strong { margin-top: var(--space-1); text-shadow: 0 1px 4px #100a14; }
+.gambit-card[aria-pressed="true"] strong { color: #ffe1a0; }
+.gambit-board {
+  min-width: 0;
+  display: grid;
+  align-content: space-between;
+  gap: var(--space-4);
+}
+.gambit-profile { padding-bottom: var(--space-3); border-bottom: 1px solid var(--rule); }
+.gambit-profile h3 { gap: var(--space-3); font: 700 var(--text-3xl)/1.25 var(--serif); }
+#gambit-index { color: var(--gold); font: 400 36px/1 Georgia, serif; }
+#gambit-ability { margin-top: var(--space-2); color: var(--pale); }
+#gambit-ability::before { content: "✦"; margin-right: 6px; color: var(--gold); }
+.gambit h4 { font: 700 var(--text-lg)/1.25 var(--serif); }
+.gambit-stage-head, .gambit-reward-head, .gambit-footer { justify-content: space-between; }
+.gambit #cfg-auto-progress { padding: 5px 12px 5px 8px; font-weight: 600; border-color: #c7ab748c; color: var(--gold); }
+.gambit #cfg-auto-progress[aria-pressed="true"] { background: var(--paper); color: var(--ink); }
+#gambit-detail, .gambit-cost, .gambit #hero-sub { color: var(--pale); }
+#gambit-detail { min-height: 21px; }
+#gambit-stages {
+  display: grid;
+  gap: var(--space-2);
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  margin: var(--space-2) 0;
+}
+#gambit-stages[data-count="3"] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+#gambit-stages button {
+  position: relative;
+  font: 700 var(--text-lg)/1 Georgia, serif;
+  padding: 0;
+  min-height: 44px;
+  background: linear-gradient(115deg, #232435, #3a2231 55%, #631e32);
+  border-color: #c7ab748c;
+  box-shadow: inset 0 0 0 3px #100c1447;
+}
+#gambit-stages button[aria-current="step"] {
+  background: var(--paper);
+  color: var(--ink);
+  border-color: #fff2ca;
+  box-shadow: inset 0 0 0 2px #b87e38;
+}
+#gambit-stages button:enabled:hover, .gambit #cfg-auto-progress:enabled:hover { border-color: var(--cream); }
+#gambit-stages button[data-progress="cleared"]::after,
+#gambit-stages button[data-progress="locked"]::after {
+  position: absolute;
+  top: -6px;
+  right: 0;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  font: 700 var(--text-xs)/1 var(--font-sans);
+}
+#gambit-stages button[data-progress="cleared"]::after { content: "✓"; background: #b2e89a; color: #1c3222; }
+#gambit-stages button[data-progress="locked"]::after { content: ""; background: center / 12px 12px no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='%23fff4df' d='M3 7h10v8H3z'/%3E%3Cpath fill='none' stroke='%23fff4df' stroke-width='2' d='M5 7V5a3 3 0 0 1 6 0v2'/%3E%3C/svg%3E"); }
+#gambit-stages button[data-progress="locked"]::after { background-color: var(--ink); }
+.gambit-rewards {
+  padding: var(--space-3) var(--space-4);
+  border-radius: 6px;
+  border: 1px solid var(--rule);
+  background: linear-gradient(115deg, #6e463440, #61413315);
+}
+.gambit-rewards:has([data-claim]:not([data-claim="off"])[aria-pressed="true"]) { border-color: var(--gold); }
+#gambit-reward-title svg { color: var(--gold); width: 24px; height: 24px; }
+.gambit-cost { margin-top: var(--space-2); font-size: var(--text-xs); }
+#cfg-claim-limit-wrap:not([hidden]) { display: flex; align-items: center; gap: 6px; flex: none; }
+#cfg-claim-limit {
+  width: 60px;
+  height: 32px;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  padding-left: var(--space-2);
+  border-radius: 4px;
+  background: var(--cream);
+  color: var(--ink);
+  border: 1px solid var(--gold);
+}
+.gambit-footer > div { flex: 1 1 150px; min-width: 0; overflow-wrap: anywhere; }
+.gambit #hero-headline { font-size: var(--text-sm); color: var(--gold); }
+.gambit #hero-sub { margin-top: 2px; font-size: var(--text-xs); }
+.gambit #btn-start-stop {
+  gap: var(--space-2);
+  padding-inline: var(--space-6);
+  min-width: 164px;
+  min-height: 46px;
+  font: 700 var(--text-lg)/1.25 var(--serif);
+  color: var(--ink);
+  background: var(--paper);
+  clip-path: polygon(0 24%, 6% 0, 94% 0, 100% 24%, 100% 76%, 94% 100%, 6% 100%, 0 76%);
+}
+.gambit #btn-start-stop svg { width: 16px; height: 16px; }
+.gambit #btn-start-stop.is-stop { background: #922e40; color: var(--cream); }
+.gambit #btn-start-stop:focus-visible { box-shadow: inset 0 0 0 4px #ab692c; }
+.gambit #btn-start-stop:enabled:hover { filter: brightness(1.12); }
+.gambit #btn-start-stop:disabled { opacity: .65; }
+.gambit.is-running :is(#cfg-opponent, #gambit-ability) { display: none; }
+.gambit.is-running .gambit-body { grid-template-columns: minmax(0, 1fr); padding-block: var(--space-3); }
+.gambit.is-running .gambit-board { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3) var(--space-6); }
+.gambit.is-running .gambit-profile { align-self: center; padding: 0; border: none; }
+.gambit.is-running #cfg-difficulty { grid-area: 2 / 1; }
+.gambit.is-running .gambit-rewards { grid-area: 2 / 2; }
+.gambit.is-running .gambit-footer { grid-area: 1 / 2; }
+@container (max-width: 830px) {
+  .gambit-body { gap: var(--space-4); padding: var(--space-4); grid-template-columns: minmax(0, 38%) minmax(0, 1fr); }
+  .gambit-roster { gap: var(--space-2); }
+  .gambit .gambit-card { font-size: var(--text-base); }
+  .gambit-card > span { font-size: var(--text-sm); left: 8px; }
+  #gambit-stages { gap: var(--space-1); }
+  #gambit-stages button { font-size: var(--text-base); }
+  .gambit-rewards { padding-inline: var(--space-2); }
+  .gambit-options button { padding-inline: var(--space-2); }
+  .gambit #btn-start-stop { min-width: 136px; padding-inline: var(--space-3); }
+  .gambit .gambit-card:lang(en) { font-size: var(--text-sm); }
+}
+@container (min-width: 666px) and (max-width: 830px) {
+  .gambit.is-running #gambit-stages[data-count="8"] { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+  .gambit.is-running #gambit-stages button { min-height: 36px; }
+}
+@container (max-width: 665px) {
+  .gambit .gambit-body, .gambit.is-running .gambit-board { grid-template-columns: minmax(0, 1fr); }
+  .gambit.is-running .gambit-board > :is(#cfg-difficulty, .gambit-rewards, .gambit-footer) { grid-area: auto; }
+  .gambit-roster { grid-template-columns: repeat(6, minmax(0, 1fr)); grid-template-rows: auto; }
+  .gambit .gambit-card { min-height: 108px; padding-block: 18px 8px; }
+  .gambit-card svg { height: 54px; }
+  .gambit-heading { padding-inline: var(--space-4); }
+  .gambit #seg-run-mode button { padding-inline: var(--space-3); }
+  .gambit-profile h3, #gambit-index { font-size: var(--text-2xl); }
+  .gambit-footer > div { flex-basis: 120px; }
+}
+@container (max-width: 530px) {
+  .gambit-roster { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .gambit .gambit-card { min-height: 84px; padding: 6px 2px; }
+  .gambit-card > span { font-size: var(--text-xs); }
+  .gambit-card svg { height: 46px; }
+  .gambit-heading h2 { font-size: var(--text-xl); }
+  .gambit #btn-guide { margin-left: auto; }
+  .gambit #seg-run-mode { width: 100%; }
+  .gambit #seg-run-mode button { flex: 1; }
+  .gambit-cost { flex-wrap: wrap; }
+  .gambit-board, .gambit .gambit-body { gap: var(--space-3); }
+  .gambit .gambit-body, .gambit-heading { padding: var(--space-3); }
+}
+@container (max-width: 410px) {
+  #gambit-stages:not([data-count="3"]) { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .gambit #cfg-claim-mode, .gambit #btn-start-stop { width: 100%; }
+  .gambit #cfg-claim-mode button { flex: 1; padding-inline: 2px; }
+  .gambit h4 { font-size: var(--text-base); }
+  .gambit-card > span { display: none; }
+  .gambit #seg-run-mode button { padding-inline: 4px; }
+}
+@media (max-width: 940px) {
+  .main-area:has(#view-console:not(.coffee-mode).active) .topbar { overflow-x: auto; }
+  .main-area:has(#view-console:not(.coffee-mode).active) .topbar-title-group { display: none; }
+}
+@media (max-width: 560px) {
+  .main-area:has(#view-console:not(.coffee-mode).active) .content-scroll { padding: 10px; }
+  .main-area:has(#view-console:not(.coffee-mode).active) .topbar { padding: 0 10px; }
+  #view-console:not(.coffee-mode) #seg-activity button { padding-inline: 8px; font-size: var(--text-xs); }
+  #view-console:not(.coffee-mode) .console-grid { grid-template-columns: minmax(0, 1fr); }
+  #view-console:not(.coffee-mode) .alert-banner { flex-wrap: wrap; }
+  #view-console:not(.coffee-mode) .metric-card { padding: var(--space-3); }
+  #view-console:not(.coffee-mode) .metric-value { font-size: var(--text-lg); white-space: nowrap; }
+  #view-console:not(.coffee-mode) .metric-value-row { flex-wrap: wrap; }
+}

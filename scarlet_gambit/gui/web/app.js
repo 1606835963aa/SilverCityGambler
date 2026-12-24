@@ -38,8 +38,8 @@ const I18N = {
     guide_table: "靠近「红藤秘弈」牌桌后按 F，看到右侧的对手卡片和右下角的「挑战」就停下。",
     guide_zoom: "点击放大实机截图",
     guide_back: "对手选择页 · 点击图片或按 Esc 返回",
-    guide_run: "选择模式，切回游戏后按 F9",
-    guide_controls: "选「辅助提示」时，由你开局和操作，助手提供出牌和商店建议。选「自动实战」时，在控制台选好对手与难度，助手会自动操作。保持游戏在前台，无遮挡。再按 F9 停止，按 F12 急停。",
+    guide_run: "选好对手和关卡，点击开始或按 F9",
+    guide_controls: "「自动实战」下，点对手牌，再点关卡或「自动推关」。竞秘奖励默认不领取。「辅助提示」下，由你开局和操作，助手提供出牌和商店建议。保持游戏在前台，无遮挡。按 F9 停止，按 F12 急停。",
     guide_admin: "如果能识别却点不动，点击助手顶部的「以管理员重启」。",
     aspect_missing: "打开游戏或还原窗口后，这里会显示当前分辨率。",
     aspect_native: "游戏窗口符合 16:9",
@@ -80,6 +80,29 @@ const I18N = {
     mode_dry: "辅助提示",
     mode_live: "自动实战",
     activity_cards: "红藤秘弈",
+    gambit_stages: "关卡选择",
+    gambit_abilities: {
+      lone_thorn: "开局额外获得 {bonus} 则秘密线索",
+      unsated_curiosity: "可招募 {slots} 名知情者，每回合可出牌 {plays} 次",
+      the_crownless: "初始牌组不含 J、Q、K",
+      flowing_source: "剩余出牌和弃牌次数转为线索，不计利息",
+      hearty_banquet: "手牌上限 {hand} 张，可招募 {slots} 名知情者",
+      pure_of_heart: "初始牌组只有月牙和羽毛两种花色",
+    },
+    gambit_rounds: "{n} 回合",
+    gambit_progress: { cleared: "已通关", unlocked: "可挑战", locked: "未解锁" },
+    gambit_hints: "开启提示",
+    gambit_start: "开始挑战",
+    gambit_auto: "开始推关",
+    gambit_dry: "辅助提示下由你领奖，切换到「自动实战」可设置自动领奖。",
+    gambit_preview: "点编号预览关卡，自动实战时由助手推关。",
+    gambit_ready_hints: "手动开局后按 F9，查看出牌和商店建议。",
+    gambit_waiting: "等待识别游戏关卡",
+    gambit_no_game: "请先打开游戏，进入红藤秘弈对手选择页。",
+    gambit_claimed: "已领 {n} 局",
+    gambit_balance: "剩余 {n} 点空闲行程",
+    gambit_continues: "领完后如有未通关卡，会继续推关。",
+    gambit_repeats: "领完后继续对局。",
     activity_coffee: "咖啡工坊",
     coffee_order: "当前订单",
     coffee_beans: "选豆与杯型",
@@ -134,28 +157,28 @@ const I18N = {
     sec_config: "运行参数",
     cfg_autosave: "修改即时生效",
     cfg_opponent: "对局对手",
-    cfg_opponent_hint: "用于对手选择页自动切换目标；进入关卡后也会自动识别当前对手",
-    cfg_opponent_hint_running: "运行中已锁定，停止后可切换目标对手（进关时仍会自动识别）",
+    cfg_opponent_hint: "选择目标对手，进局后自动识别实际对手。",
+    cfg_opponent_hint_running: "对手已锁定，停止后可切换。",
     cfg_difficulty: "难度阶梯",
-    cfg_difficulty_hint_auto: "已开启「自动顺序推关」，将按序自动选择未通难度；关闭后可手动指定",
-    cfg_difficulty_hint_manual: "手动指定关卡选择页自动挑战的难度（已关闭自动顺序推关）",
+    cfg_difficulty_hint_auto: "按顺序挑战未通关的关卡，点编号可指定关卡。",
+    cfg_difficulty_hint_manual: "挑战指定关卡，点「自动推关」恢复顺序挑战。",
     cfg_ocr_lang: "游戏文字识别",
     opt_auto: "自动中英双语",
     cfg_mc: "蒙特卡洛采样",
     cfg_click_delay: "选牌延时 (ms)",
-    cfg_claim_mode: "体力消耗领奖",
-    opt_claim_off: "关闭（永不花体力）",
-    opt_claim_count: "按次领取奖励",
-    opt_claim_drain: "打到空（<5 停机）",
-    cfg_claim_limit: "领取轮数上限",
-    claim_hint_count: "已开启按次领奖：每通关一局将自动消耗空闲行程领取竞秘奖励，领满设定次数后自动切回跳过（绝不花结晶买体力）。",
-    claim_hint_drain: "已开启体力打空：通关后自动领取奖励并续局，余量不足整批时自动点 [-] 凑整，低于 5 点安全停机（绝不花结晶买体力）。",
+    cfg_claim_mode: "竞秘奖励",
+    opt_claim_off: "不领取",
+    opt_claim_count: "按局领",
+    opt_claim_drain: "领到用尽",
+    cfg_claim_limit: "最多领取局数",
+    claim_hint_off: "跳过竞秘奖励，不消耗空闲行程。",
+    claim_hint_count: "每份消耗 5 点空闲行程，一局可能领取多份。",
+    claim_hint_drain: "每份消耗 5 点空闲行程，剩余不足 5 点时停止领奖。",
     cfg_auto_focus_game: "启动时自动切回游戏窗口",
     cfg_auto_focus_game_desc: "仅在启动自动操作时切回游戏一次，运行中不再切换窗口。",
     cfg_verify_selection: "选牌视觉校验与自动补点",
     cfg_verify_selection_desc: "选完牌自动核对弹起状态，漏点补点、误选取消，多次失败则重置选区绝不错牌",
-    cfg_auto_progress: "自动顺序推关（I → VIII）",
-    cfg_auto_progress_desc: "自动识别已通绿勾与未打关卡，跳过已通关卡一路打到第八关全通后自动停机",
+    cfg_auto_progress: "自动推关",
     cfg_auto_shop: "自动商店构筑",
     cfg_auto_shop_desc: "自动评估流派收益、吃利息、买牌并拖拽排序",
     cfg_auto_continue: "自动续局与重开",
@@ -225,12 +248,12 @@ const I18N = {
     win_focused: "前台就绪",
     win_bg: "后台运行中",
     status_idle_h: "准备就绪",
-    status_idle_s: "在「红藤秘弈」对手选择页按 F9 开始。仅支持 16:9 游戏画面。",
+    status_idle_s: "在游戏对手选择页开始，也可按 F9。",
     status_standby_h: "安全待命 · 等待切回游戏窗口",
     status_standby_s: "请切回《白银之城》牌桌，保持游戏画面无遮挡。",
     status_running_h: "正在运行",
     status_hints_s: "助手会显示出牌和商店建议，由你操作。按 F9 停止。",
-    status_running_s: "实时识牌、策略推演与安全输入已激活 · 随时可移至左上角或按 F12 急停。",
+    status_running_s: "按 F9 停止，按 F12 急停。",
     status_stopping_h: "正在安全停止…",
     status_stopping_s: "等待当前步骤收尾并释放资源。",
     status_error_h: "运行异常已安全停止",
@@ -308,8 +331,8 @@ const I18N = {
     guide_table: "Walk up to the Scarlet Gambit table and press F. Stop when the opponent cards and Challenge button appear on the right.",
     guide_zoom: "Enlarge game screenshot",
     guide_back: "Opponent selection · Click the image or press Esc to return",
-    guide_run: "Choose a mode, return to the game and press F9",
-    guide_controls: "With Hints Only, you start and play the game while the assistant suggests moves and shop actions. For Live Auto, choose an opponent and difficulty in the console. Keep the game in front and fully visible. Press F9 to stop or F12 for an emergency stop.",
+    guide_run: "Choose an opponent and stage, then click Start or press F9",
+    guide_controls: "In Live Auto, select an opponent card and a stage or Auto Progress. Rewards are skipped by default. With Hints Only, you play and the assistant suggests moves and purchases. Keep the game in front and fully visible. Press F9 to stop or F12 for an emergency stop.",
     guide_admin: "If the assistant can read the game but cannot click, use Relaunch as Admin at the top.",
     aspect_missing: "Open or restore the game to check its resolution.",
     aspect_native: "16:9 game window detected",
@@ -350,6 +373,29 @@ const I18N = {
     mode_dry: "Hints Only",
     mode_live: "Live Auto",
     activity_cards: "Scarlet Gambit",
+    gambit_stages: "Stage Select",
+    gambit_abilities: {
+      lone_thorn: "Start with {bonus} extra Insider Info.",
+      unsated_curiosity: "{slots} Informant slots and {plays} plays per round.",
+      the_crownless: "The starting deck has no Jacks, Queens or Kings.",
+      flowing_source: "Unused plays and discards earn Insider Info. No interest.",
+      hearty_banquet: "Hold {hand} cards and recruit up to {slots} Informants.",
+      pure_of_heart: "The starting deck contains only Moons and Feathers.",
+    },
+    gambit_rounds: "{n} rounds",
+    gambit_progress: { cleared: "Cleared", unlocked: "Available", locked: "Locked" },
+    gambit_hints: "Start Hints",
+    gambit_start: "Start Challenge",
+    gambit_auto: "Start Progression",
+    gambit_dry: "You claim rewards manually. Switch to Live Auto to enable automatic claims.",
+    gambit_preview: "Preview a stage here. Auto Progress runs in Live Auto.",
+    gambit_ready_hints: "Start a game and press F9 for play and shop suggestions.",
+    gambit_waiting: "Waiting to identify the stage",
+    gambit_no_game: "Open the game and go to Opponent Select.",
+    gambit_claimed: "Runs claimed: {n}",
+    gambit_balance: "{n} Free Time left",
+    gambit_continues: "Any uncleared stages will still be played.",
+    gambit_repeats: "Play continues after claiming.",
     activity_coffee: "Coffee Workshop",
     coffee_order: "Current order",
     coffee_beans: "Beans & cup",
@@ -404,28 +450,28 @@ const I18N = {
     sec_config: "Run Parameters",
     cfg_autosave: "Applied instantly",
     cfg_opponent: "Opponent",
-    cfg_opponent_hint: "Targets this opponent on Opponent Select; also auto-syncs once in stage",
-    cfg_opponent_hint_running: "Locked while running; stop to change target (still auto-syncs in stage)",
+    cfg_opponent_hint: "Targets this opponent and detects the actual opponent during play.",
+    cfg_opponent_hint_running: "Locked during a run. Stop to switch opponents.",
     cfg_difficulty: "Difficulty",
-    cfg_difficulty_hint_auto: "Managed by Auto Progression; turn it off below to pick a fixed stage",
-    cfg_difficulty_hint_manual: "Fixed stage to challenge on Stage Select (Auto Progression is off)",
+    cfg_difficulty_hint_auto: "Play uncleared stages in order or pick a stage number.",
+    cfg_difficulty_hint_manual: "Play the selected stage. Choose Auto Progress to resume the sequence.",
     cfg_ocr_lang: "Game OCR Language",
     opt_auto: "Auto (ZH / EN)",
     cfg_mc: "Monte Carlo Samples",
     cfg_click_delay: "Card Click Delay (ms)",
-    cfg_claim_mode: "Free Time Rewards",
-    opt_claim_off: "Off (Never Spend)",
-    opt_claim_count: "Claim N Runs",
-    opt_claim_drain: "Drain Until Empty (<5)",
-    cfg_claim_limit: "Max Claim Runs",
-    claim_hint_count: "Will spend Free Time to claim Contention Rewards up to the set count, then revert to Skip (never buys stamina with Crystals).",
-    claim_hint_drain: "Will claim rewards and re-challenge until Free Time drops below 5, tapping [-] to fit partial batches (never buys stamina with Crystals).",
+    cfg_claim_mode: "Rewards",
+    opt_claim_off: "Skip",
+    opt_claim_count: "By run",
+    opt_claim_drain: "Use all",
+    cfg_claim_limit: "Max runs",
+    claim_hint_off: "Skip Contention Rewards without spending Free Time.",
+    claim_hint_count: "5 Free Time per reward. One run can give multiple rewards.",
+    claim_hint_drain: "Spend 5 Free Time per reward until less than 5 remains.",
     cfg_auto_focus_game: "Auto-Focus Game on Live Start",
     cfg_auto_focus_game_desc: "Bring the game to the front once when starting automation.",
     cfg_verify_selection: "Visual Selection Check & Repair",
     cfg_verify_selection_desc: "Verifies raised cards after clicking, repairs missed/extra picks, or resets hand before playing",
-    cfg_auto_progress: "Auto Progression (I → VIII)",
-    cfg_auto_progress_desc: "Auto-detect cleared checkmarks & locks, clear every remaining stage to VIII and stop",
+    cfg_auto_progress: "Auto Progress",
     cfg_auto_shop: "Auto Shop Builder",
     cfg_auto_shop_desc: "Evaluate archetype EV, protect interest, buy & reorder Informants",
     cfg_auto_continue: "Auto Continue / Retry",
@@ -495,12 +541,12 @@ const I18N = {
     win_focused: "Focused",
     win_bg: "In Background",
     status_idle_h: "Ready",
-    status_idle_s: "Press F9 on the Scarlet Gambit opponent screen. A 16:9 picture is required.",
+    status_idle_s: "Start on Opponent Select or press F9.",
     status_standby_h: "Standby · Switch to Game Window",
     status_standby_s: "Switch to the Scarlet Gambit table and keep the game fully visible.",
     status_running_h: "Running",
     status_hints_s: "You control the game. The assistant suggests moves and shop actions. Press F9 to stop.",
-    status_running_s: "Live vision, strategy planning & safe input active · F12 or top-left corner stops immediately.",
+    status_running_s: "F9 to stop. F12 for an emergency stop.",
     status_stopping_h: "Stopping safely…",
     status_stopping_s: "Finishing current step cleanly.",
     status_error_h: "Stopped due to error",
@@ -558,6 +604,7 @@ const state = {
   catFilter: "all",
   catSearch: "",
   snapshot: null,
+  gambitPending: false,
   coffeeLevel: "theory",
   coffeeDaily: "theory",
   coffeePending: false,
@@ -684,46 +731,49 @@ function switchView(view) {
 
 function populateMetaSelects() {
   const opps = state.meta?.opponents || [];
-  const fillOpp = (selId, currentVal) => {
-    const sel = $(selId);
-    const keep = currentVal || sel.value || "red_rose";
-    sel.innerHTML = opps
-      .map((o) => {
-        const num = String(o.index || "").padStart(2, "0");
-        const label = state.lang === "zh" ? o.name.zh : o.name.en;
-        return `<option value="${o.id}">${escapeHtml(num ? `${num} ${label}` : label)}</option>`;
-      })
-      .join("");
-    sel.value = opps.some((o) => o.id === keep) ? keep : "red_rose";
-  };
-
-  fillOpp("#cfg-opponent", state.snapshot?.config?.opponent_id);
-  fillOpp("#sim-opponent", $("#sim-opponent").value || "red_rose");
-
-  syncDifficultyOptions("#cfg-opponent", "#cfg-difficulty", state.snapshot?.config?.difficulty || "II");
+  const sim = $("#sim-opponent");
+  const keep = sim.value || "red_rose";
+  sim.innerHTML = opps.map((o) =>
+    `<option value="${escapeHtml(o.id)}">${escapeHtml(opponentNumber(o))} ${escapeHtml(o.name[state.lang])}</option>`
+  ).join("");
+  sim.value = opps.some((o) => o.id === keep) ? keep : "red_rose";
   syncDifficultyOptions("#sim-opponent", "#sim-difficulty", $("#sim-difficulty").value || "VI");
+
+  $("#gambit-roster").innerHTML = opps.map((o) =>
+    `<button type="button" class="gambit-card" data-opponent="${escapeHtml(o.id)}" aria-pressed="false">
+       <span>${escapeHtml(opponentNumber(o))}</span>
+       <svg aria-hidden="true"><use href="/gambit.svg#${escapeHtml(o.id)}"/></svg>
+       <strong>${escapeHtml(o.name[state.lang])}</strong>
+     </button>`
+  ).join("");
+}
+
+function opponentNumber(opponent) {
+  return String(opponent.index).padStart(2, "0");
+}
+
+function gambitStages(opponent) {
+  const tiers = state.meta?.difficulties || [];
+  return (opponent?.available_difficulties || []).map((id) => {
+    const tier = opponent.difficulty_tier_map?.[id] || id;
+    const rule = tiers.find((d) => d.id === tier);
+    const lounge = rule?.lounge?.[state.lang];
+    const rounds = rule?.regular_rounds;
+    const detail = [lounge, rounds && t("gambit_rounds").replace("{n}", rounds)].filter(Boolean).join(" · ");
+    return { id, detail, estimated: rule?.thresholds_verified === false };
+  });
 }
 
 function syncDifficultyOptions(oppSelId, diffSelId, preferred) {
-  const oppId = $(oppSelId).value;
-  const opp = (state.meta?.opponents || []).find((o) => o.id === oppId);
-  const avail = opp?.available_difficulties || ["I", "II", "III", "IV", "V", "VI", "VII", "VIII"];
-  const tierMap = opp?.difficulty_tier_map || {};
-  const diffById = new Map((state.meta?.difficulties || []).map((d) => [d.id, d]));
+  const opp = state.meta?.opponents.find((o) => o.id === $(oppSelId).value);
+  const stages = gambitStages(opp);
   const sel = $(diffSelId);
   const cur = preferred || sel.value;
-  sel.innerHTML = avail
-    .map((stageId) => {
-      const tierId = tierMap[stageId] || stageId;
-      const d = diffById.get(tierId) || diffById.get(stageId) || { id: stageId, regular_rounds: 12 };
-      const lounge = d.lounge ? (state.lang === "zh" ? d.lounge.zh : d.lounge.en) : "";
-      const tag = d.thresholds_verified === false ? (state.lang === "zh" ? " · 推算" : " · est.") : "";
-      const roundsTxt = state.lang === "zh" ? `${d.regular_rounds}回合` : `${d.regular_rounds}R`;
-      const tierBit = tierId !== stageId && lounge ? ` · ${lounge}` : "";
-      return `<option value="${stageId}">${escapeHtml(stageId)}${escapeHtml(tierBit)} (${roundsTxt}${tag})</option>`;
-    })
-    .join("");
-  sel.value = avail.includes(cur) ? cur : avail[0];
+  sel.innerHTML = stages.map(({ id, detail, estimated }) => {
+    const tag = estimated ? (state.lang === "zh" ? " · 推算" : " · est.") : "";
+    return `<option value="${escapeHtml(id)}">${escapeHtml(`${id} · ${detail}${tag}`)}</option>`;
+  }).join("");
+  sel.value = stages.some((s) => s.id === cur) ? cur : stages[0]?.id || "";
 }
 
 /* ==========================================================================
@@ -738,7 +788,7 @@ function updateConfigFieldHints(cfg, active) {
   const mcInput = $("#cfg-mc");
   if (mcInput) mcInput.disabled = isActive;
   const diffSel = $("#cfg-difficulty");
-  if (diffSel) diffSel.disabled = autoProg;
+  if (diffSel) diffSel.disabled = isActive;
 
   const oppHint = $("#cfg-opponent-hint");
   if (oppHint) {
@@ -748,7 +798,126 @@ function updateConfigFieldHints(cfg, active) {
   const diffHint = $("#cfg-difficulty-hint");
   if (diffHint) {
     diffHint.textContent = autoProg ? t("cfg_difficulty_hint_auto") : t("cfg_difficulty_hint_manual");
-    diffHint.classList.toggle("is-locked", autoProg);
+    diffHint.classList.toggle("is-locked", isActive);
+  }
+}
+
+function renderGambit(snap, active) {
+  const cfg = snap.config;
+  const tel = snap.telemetry || {};
+  const opponents = state.meta?.opponents || [];
+  const runningBoard = active && tel.opponent_id && !["idle", "opponent_select"].includes(tel.screen_state);
+  const opponent = opponents.find((o) => o.id === (runningBoard ? tel.opponent_id : cfg.opponent_id));
+  const menu = $(".gambit");
+  menu.classList.toggle("is-running", active);
+  if (!opponent) return;
+  for (const card of $$("#gambit-roster button")) {
+    card.setAttribute("aria-pressed", String(card.dataset.opponent === opponent.id));
+  }
+  $("#gambit-index").textContent = opponentNumber(opponent);
+  $("#gambit-name").textContent = opponent.name[state.lang];
+  $("#gambit-ability").textContent = (t("gambit_abilities")[opponent.ability] || "")
+    .replace("{bonus}", opponent.starting_clues_bonus).replace("{slots}", opponent.informant_slots)
+    .replace("{plays}", opponent.plays_per_round).replace("{hand}", opponent.hand_size);
+
+  const stages = gambitStages(opponent);
+  const current = stages.find((s) => s.id === (runningBoard ? tel.difficulty : cfg.difficulty));
+  const progress = runningBoard ? tel.stage_progress || [] : [];
+  const auto = cfg.auto_progress;
+  const showStage = !auto || (runningBoard && (tel.round_num > 0 || progress.length > 0));
+  const list = $("#gambit-stages");
+  const key = `${state.lang}/${opponent.id}`;
+  if (list.dataset.key !== key) {
+    list.dataset.key = key;
+    list.dataset.count = stages.length;
+    list.innerHTML = stages.map(({ id, detail }) =>
+      `<button type="button" data-stage-id="${escapeHtml(id)}" data-detail="${escapeHtml(detail)}">${escapeHtml(id)}</button>`
+    ).join("");
+  }
+  $("#cfg-auto-progress").setAttribute("aria-pressed", String(auto));
+  for (const button of list.children) {
+    const id = button.dataset.stageId;
+    const status = progress.find((s) => s.difficulty === id)?.status;
+    const label = [id, button.dataset.detail, t("gambit_progress")[status]].filter(Boolean).join(" · ");
+    button.dataset.progress = status || "";
+    button.setAttribute("aria-pressed", String(!auto && id === current?.id));
+    button.setAttribute("aria-current", showStage && id === current?.id ? "step" : "false");
+    button.setAttribute("aria-label", label);
+    button.title = label;
+  }
+  const detail = showStage && current ? `${current.id} · ${current.detail}`
+    : t(active ? "gambit_waiting" : cfg.dry_run ? "gambit_preview" : "cfg_difficulty_hint_auto");
+  if ($("#gambit-detail").textContent !== detail) $("#gambit-detail").textContent = detail;
+  renderGambitRewards(cfg, tel, active, snap.runner?.status === "stopping");
+}
+
+function renderGambitRewards(cfg, tel, active, stopping) {
+  const mode = cfg.dry_run ? "off" : cfg.claim_rewards_mode || "off";
+  for (const button of $$("#cfg-claim-mode button")) {
+    button.setAttribute("aria-pressed", String(button.dataset.claim === mode));
+    button.disabled = cfg.dry_run || state.gambitPending || stopping;
+  }
+  $("#cfg-claim-limit-wrap").hidden = mode !== "count";
+  const limit = $("#cfg-claim-limit");
+  if (document.activeElement !== limit) limit.value = cfg.claim_rewards_limit ?? 1;
+  const notes = [t(cfg.dry_run ? "gambit_dry" : "claim_hint_" + mode)];
+  if (mode !== "off") {
+    if (cfg.auto_progress) notes.push(t("gambit_continues"));
+    else if (cfg.auto_continue) notes.push(t("gambit_repeats"));
+    if (active) {
+      const total = mode === "count" ? `/${cfg.claim_rewards_limit}` : "";
+      const claimed = t("gambit_claimed").replace("{n}", (tel.rewards_claimed || 0) + total);
+      notes.push(tel.free_time == null ? claimed : claimed + " · " + t("gambit_balance").replace("{n}", tel.free_time));
+    }
+  }
+  const hint = $("#cfg-claim-hint");
+  const message = notes.join(" ");
+  if (hint.textContent !== message) hint.textContent = message;
+}
+
+async function saveGambitConfig(patch) {
+  const snap = state.snapshot;
+  if (!snap || state.gambitPending || snap.config.activity !== "cards") return;
+  const focused = document.activeElement;
+  state.gambitPending = true;
+  renderSnapshot(snap);
+  try {
+    const result = await apiPost("/api/runner/config", patch);
+    if (!result.ok) throw new Error(result.message || result.error);
+    state.snapshot.config = result.config;
+  } catch (error) {
+    showToast(error.message);
+  } finally {
+    state.gambitPending = false;
+    renderSnapshot(state.snapshot);
+    if (document.activeElement === document.body && focused?.isConnected) focused.focus({ preventScroll: true });
+  }
+}
+
+function bindGambit() {
+  $("#gambit-roster").addEventListener("click", (event) => {
+    const button = event.target.closest("button[data-opponent]");
+    if (!button || button.matches(":disabled")) return;
+    const opponent = state.meta.opponents.find((o) => o.id === button.dataset.opponent);
+    const stages = opponent.available_difficulties;
+    const current = state.snapshot.config.difficulty;
+    saveGambitConfig({ opponent_id: opponent.id, difficulty: stages.includes(current) ? current : stages[0] });
+  });
+  $("#gambit-stages").addEventListener("click", (event) => {
+    const button = event.target.closest("button[data-stage-id]");
+    if (button && !button.matches(":disabled")) {
+      saveGambitConfig({ difficulty: button.dataset.stageId, auto_progress: false });
+    }
+  });
+  $("#cfg-auto-progress").addEventListener("click", () => saveGambitConfig({ auto_progress: true }));
+  for (const button of $$("#cfg-claim-mode button")) {
+    button.addEventListener("click", () => saveGambitConfig({ claim_rewards_mode: button.dataset.claim }));
+  }
+  for (const button of $$("#seg-run-mode button")) {
+    button.addEventListener("click", () => {
+      const dry = button.dataset.dry === "true";
+      saveGambitConfig(dry ? { dry_run: true, claim_rewards_mode: "off" } : { dry_run: false });
+    });
   }
 }
 
@@ -932,16 +1101,15 @@ function renderSnapshot(snap) {
     const selected = button.dataset.activity === (cfg.activity || "cards");
     button.classList.toggle("active", selected);
     button.setAttribute("aria-pressed", String(selected));
-    button.disabled = active;
+    button.disabled = active || state.gambitPending || state.coffeePending;
   }
   if (coffee) {
     renderWorkshop(snap, active);
     renderCoffee(tel.coffee, active);
   } else {
     $("#coffee-claim").checked = false;
+    renderGambit(snap, active);
   }
-  const orb = $("#hero-orb");
-  orb.className = `hero-orb ${waiting ? "aspect" : st}`;
 
   if ((waiting || checkAspect) && st !== "error" && st !== "stopping") {
     $("#hero-headline").textContent = t(waiting && active ? "aspect_pause" : "aspect_short");
@@ -959,14 +1127,16 @@ function renderSnapshot(snap) {
     $("#hero-headline").textContent = t("status_error_h");
     $("#hero-sub").textContent = runner.error || "—";
   } else {
-    $("#hero-headline").textContent = t("status_idle_h");
-    $("#hero-sub").textContent = t(coffee ? "coffee_idle" : "status_idle_s");
+    $("#hero-headline").textContent = t(gw.found ? "status_idle_h" : "win_not_found");
+    $("#hero-sub").textContent = t(!gw.found ? "gambit_no_game" : cfg.dry_run ? "gambit_ready_hints" : "status_idle_s");
   }
 
   // Primary Start/Stop CTA
   const btn = $("#btn-start-stop");
   btn.classList.toggle("is-stop", active);
-  $("#btn-start-label").textContent = active ? t("stop_btn") : t("start_btn");
+  btn.disabled = st === "stopping" || (!active && (state.gambitPending || !gw.found || waiting));
+  $("#btn-start-label").textContent = t(active ? "stop_btn" : cfg.dry_run ? "gambit_hints"
+    : cfg.auto_progress ? "gambit_auto" : "gambit_start");
   $("#btn-start-icon").innerHTML = active
     ? '<rect x="6" y="6" width="12" height="12" rx="2" />'
     : '<polygon points="6 4 20 12 6 20 6 4" />';
@@ -976,19 +1146,10 @@ function renderSnapshot(snap) {
     const selected = String(Boolean(cfg.dry_run)) === b.dataset.dry;
     b.classList.toggle("active", selected);
     b.setAttribute("aria-pressed", String(selected));
-    b.disabled = active;
+    b.disabled = active || state.gambitPending;
   });
 
   // Config Sync (avoid clobbering focused inputs)
-  if (state.meta) {
-    if ($("#cfg-opponent").value !== cfg.opponent_id) {
-      $("#cfg-opponent").value = cfg.opponent_id;
-      syncDifficultyOptions("#cfg-opponent", "#cfg-difficulty", cfg.difficulty);
-    }
-    if ($("#cfg-difficulty").value !== cfg.difficulty) {
-      $("#cfg-difficulty").value = cfg.difficulty;
-    }
-  }
   $("#cfg-locale").value = cfg.locale || "auto";
   if (document.activeElement !== $("#cfg-mc")) {
     $("#cfg-mc").value = cfg.mc_samples ?? 80;
@@ -996,37 +1157,9 @@ function renderSnapshot(snap) {
   if (document.activeElement !== $("#cfg-click-delay")) {
     $("#cfg-click-delay").value = cfg.click_delay_ms ?? 120;
   }
-  const claimMode = cfg.claim_rewards_mode || "off";
-  $("#cfg-claim-mode").value = claimMode;
-  if (document.activeElement !== $("#cfg-claim-limit")) {
-    $("#cfg-claim-limit").value = cfg.claim_rewards_limit ?? 1;
-  }
-  const claimSub = $("#cfg-claim-subrow");
-  claimSub.style.display = claimMode === "off" ? "none" : "flex";
-  $("#cfg-claim-limit-wrap").style.display = claimMode === "count" ? "flex" : "none";
-  const progNote = cfg.auto_progress
-    ? (state.lang === "zh"
-      ? " 提示：开启「自动顺序推关」时将自动按序推完所有未通关卡；若要固定刷指定难度并领满/打空即停，请先关闭「自动顺序推关」。"
-      : " Note: Auto Progression overrides difficulty until all stages clear; turn it off to farm one stage and stop on target.")
-    : "";
-  if (claimMode === "count") {
-    const claimed = tel.rewards_claimed ?? 0;
-    const lim = cfg.claim_rewards_limit ?? 1;
-    const ftPart = tel.free_time != null
-      ? `${state.lang === "zh" ? "当前空闲行程" : "Free Time"} ${tel.free_time}/300 · `
-      : "";
-    const progPart = `${state.lang === "zh" ? "已领" : "Claimed"} ${claimed}/${lim}`;
-    $("#cfg-claim-hint").textContent = `${t("claim_hint_count")} (${ftPart}${progPart})${progNote}`;
-  } else if (claimMode === "drain") {
-    const ftBit = tel.free_time != null
-      ? ` (${state.lang === "zh" ? "当前空闲行程" : "Free Time"}: ${tel.free_time}/300)`
-      : "";
-    $("#cfg-claim-hint").textContent = `${t("claim_hint_drain")}${ftBit}${progNote}`;
-  }
   $("#cfg-auto-focus-game").checked = cfg.auto_focus_game !== false;
   $("#cfg-verify-selection").checked = cfg.verify_card_selection !== false;
-  $("#cfg-auto-progress").checked = Boolean(cfg.auto_progress);
-  updateConfigFieldHints(cfg, active);
+  updateConfigFieldHints(cfg, active || state.gambitPending);
   $("#cfg-auto-shop").checked = Boolean(cfg.auto_shop);
   $("#cfg-auto-continue").checked = Boolean(cfg.auto_continue);
   $("#cfg-enter-finale").checked = Boolean(cfg.enter_finale);
@@ -1927,11 +2060,24 @@ function bindEvents() {
     }
   };
 
-  // Start / Stop
+  // Choose an explicit action so a late status change cannot turn Stop into Start.
+  let sendingAction = false;
   const doToggle = async () => {
-    await flushNumericConfigs();
-    const res = await apiPost("/api/runner/toggle");
-    if (!res.ok && res.message) showToast(res.message);
+    const snap = state.snapshot;
+    if (!snap || sendingAction || snap.runner.status === "stopping") return;
+    const stop = ["standby", "running"].includes(snap.runner.status);
+    if (!stop && (state.gambitPending || state.coffeePending)) return;
+    sendingAction = true;
+    try {
+      if (!stop && snap.config.activity === "cards") await flushNumericConfigs();
+      const result = await apiPost(stop ? "/api/runner/stop" : "/api/runner/start");
+      if (!result.ok) showToast(result.message || result.error);
+      renderSnapshot(await apiGet("/api/state"));
+    } catch (error) {
+      showToast(error.message);
+    } finally {
+      sendingAction = false;
+    }
   };
   $("#btn-start-stop").addEventListener("click", doToggle);
   const chooseCoffee = (id) => {
@@ -1986,23 +2132,9 @@ function bindEvents() {
     b.addEventListener("click", () => apiPost("/api/runner/config", { activity: b.dataset.activity }));
   });
 
-  // Run mode segmented
-  $$("#seg-run-mode button").forEach((b) => {
-    b.addEventListener("click", async () => {
-      const dry = b.dataset.dry === "true";
-      await apiPost("/api/runner/config", { dry_run: dry });
-    });
-  });
+  bindGambit();
 
   // Config auto-save
-  $("#cfg-opponent").addEventListener("change", async (e) => {
-    syncDifficultyOptions("#cfg-opponent", "#cfg-difficulty");
-    await apiPost("/api/runner/config", {
-      opponent_id: e.target.value,
-      difficulty: $("#cfg-difficulty").value,
-    });
-  });
-  $("#cfg-difficulty").addEventListener("change", (e) => apiPost("/api/runner/config", { difficulty: e.target.value }));
   $("#cfg-locale").addEventListener("change", (e) => apiPost("/api/runner/config", { locale: e.target.value }));
   for (const spec of numericFields) {
     let timer = null;
@@ -2019,10 +2151,8 @@ function bindEvents() {
       commitNumericField(spec, true);
     });
   }
-  $("#cfg-claim-mode").addEventListener("change", (e) => apiPost("/api/runner/config", { claim_rewards_mode: e.target.value }));
   $("#cfg-auto-focus-game").addEventListener("change", (e) => apiPost("/api/runner/config", { auto_focus_game: e.target.checked }));
   $("#cfg-verify-selection").addEventListener("change", (e) => apiPost("/api/runner/config", { verify_card_selection: e.target.checked }));
-  $("#cfg-auto-progress").addEventListener("change", (e) => apiPost("/api/runner/config", { auto_progress: e.target.checked }));
   $("#cfg-auto-shop").addEventListener("change", (e) => apiPost("/api/runner/config", { auto_shop: e.target.checked }));
   $("#cfg-auto-continue").addEventListener("change", (e) => apiPost("/api/runner/config", { auto_continue: e.target.checked }));
   $("#cfg-enter-finale").addEventListener("change", (e) => apiPost("/api/runner/config", { enter_finale: e.target.checked }));

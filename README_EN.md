@@ -61,7 +61,10 @@ No Python installation required — download the standalone Windows desktop app:
 1. Download `SilverCityGambler-v1.1.0-win64.zip` from **[GitHub Releases](https://github.com/1606835963aa/SilverCityGambler/releases/latest)**.
 2. **Extract the entire ZIP** to any folder, then double-click **`SilverCityGambler.exe`** to open Alf Assistant. Folder names can include Chinese characters.
 3. **A 16:9 game picture is required.** Outside combat, press Esc → Settings → Graphics → Basic. Use Full Screen on a 16:9 display. On other displays, choose Windowed and apply a 16:9 resolution that fits. For example, on a 2560×1600 screen, try 2560×1440 or 1920×1080. Leave your Windows resolution unchanged.
-4. For [Coffee Workshop](#coffee-workshop), open stage selection in the game, pick a stage in the assistant and click **Start brewing**. For *Scarlet Gambit*, press **F** at the table. Stay on the opponent screen with **Challenge** at the bottom right. Choose an opponent, difficulty and mode in the console, return to the game and press **F9**.
+4. For [Coffee Workshop](#coffee-workshop), open stage selection in the game, pick a stage in the assistant and click **Start brewing**. For *Scarlet Gambit*, press **F** at the table. Stay on the opponent screen with **Challenge** at the bottom right.
+   - In **Live Auto**, pick an opponent card, select a stage number, check the lounge and round count, then click **Start Challenge**. Choose **Auto Progress** to play uncleared stages in order.
+   - **Rewards** default to **Skip**. **By run** limits how many runs can pay out. Each reward costs 5 Free Time and a run can pay out multiple rewards. **Use all** stops claiming when fewer than 5 Free Time remain.
+   - In **Hints Only**, start the game, play and claim rewards yourself. Press **F9** for play and shop suggestions.
 5. Open **Quick start** to check the current window size. Click the in-game screenshot next to step 2 to enlarge the opponent selection screen. The assistant checks the picture between black bars. It pauses if it cannot confirm a 16:9 picture and resumes when the game returns to a supported layout.
 
 > [!TIP]
@@ -78,7 +81,7 @@ No Python installation required — download the standalone Windows desktop app:
 
 | Feature | What It Does |
 | :--- | :--- |
-| 🎯 **Auto Progression (I → VIII)** | Pixel-scans green clear checks `✓`, playable stages `○`, and lock icons `×`; automatically skips cleared difficulties and pushes sequentially until `8/8` clear, with retry-cap circuit breaking. |
+| 🎯 **Auto Progress** | Red Rose has eight stages. Each other opponent has three. The assistant checks the clear and lock icons and plays unlocked, uncleared stages in order. |
 | 🧠 **Zero-UI Strategy Engine** | Exact top-to-bottom scoring simulator modeling Informant triggers, enchantments (Fear / Cunning / Joy / Fated), seals, and rule overrides; pairs a live deck tracker with Monte Carlo draw-EV discard search, 5-clue interest management, Fated-card unsellable protection, and drag-to-reorder positioning. |
 | 📖 **Reading new cards** | Shop offers and owned-card popups share the same Chinese and English rules for timing, conditions, targets and effect order. The assistant skips automatic purchases of unfamiliar cards when their descriptions are incomplete or their growth depends on unobserved events. |
 | 👁️ **Hybrid Vision & Selection Self-Check** | Pure-vision rank & 4-suit hand recognition (works natively across EN & ZH) with mid-deal stability waits and post-click visual selection verification + auto-repair; backed by card artwork matching and a persistent WinRT OCR worker scaling seamlessly across 720p / 1080p / 2K / 4K (16:9). |
@@ -90,7 +93,7 @@ No Python installation required — download the standalone Windows desktop app:
 
 ## 🏆 Live Verification & Offline Benchmarks
 
-Verified end-to-end on live *Silver Palace* (`1920×1080`) with **Auto Sequential Progression** enabled, clearing **Red Rose Difficulties V → VI → VII → VIII** back-to-back (`4/8` → `8/8` auto-stop) with **`0` blocked inputs** and **`0` Free Time spent**:
+Verified end-to-end on live *Silver Palace* (`1920×1080`) with **Auto Progress** enabled, clearing **Red Rose Difficulties V → VI → VII → VIII** back-to-back (`4/8` → `8/8` auto-stop) with **`0` blocked inputs** and **`0` Free Time spent**:
 
 | Live Stage Cleared | Room Modifiers | Result | Final Round Live Score |
 | :--- | :--- | :---: | :---: |

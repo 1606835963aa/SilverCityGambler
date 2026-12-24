@@ -87,7 +87,7 @@
     },
     "lorin": {
       "index": 3,
-      "name": { "en": "Lorin", "zh": "洛林" },
+      "name": { "en": "Lorin", "zh": "劳伦" },
       "ability": "the_crownless",
       "starting_clues_bonus": 0,
       "hand_size": 8,
@@ -117,7 +117,7 @@
     },
     "argos": {
       "index": 5,
-      "name": { "en": "Argos", "zh": "阿戈斯" },
+      "name": { "en": "Argos", "zh": "尔阁" },
       "ability": "hearty_banquet",
       "starting_clues_bonus": 0,
       "hand_size": 10,
@@ -131,7 +131,7 @@
     },
     "gratia": {
       "index": 6,
-      "name": { "en": "Gratia", "zh": "格拉蒂娅" },
+      "name": { "en": "Gratia", "zh": "库拉蒂" },
       "ability": "pure_of_heart",
       "starting_clues_bonus": 0,
       "hand_size": 8,

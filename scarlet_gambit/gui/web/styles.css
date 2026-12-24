@@ -676,17 +676,6 @@ textarea:focus-visible,
   background: var(--surface-subtle);
 }
 
-.field-hint {
-  font-size: var(--text-xs);
-  line-height: var(--leading-normal);
-  color: var(--text-muted);
-  margin-top: 2px;
-}
-
-.field-hint.is-locked {
-  color: var(--text-secondary);
-}
-
 /* Surface Cards (§8.5 single clean separation mechanism) */
 .card {
   background: var(--surface-card);
@@ -770,7 +759,7 @@ textarea:focus-visible,
 
 #view-console:not(.coffee-mode) .coffee-only,
 .coffee-mode .cards-only,
-.coffee-mode .runner-config > :is(.config-grid-2, .stamina-subpanel, .toggle-row:not(.shared-config)) {
+.coffee-mode .runner-config > :is(.config-grid-2, .toggle-row:not(.shared-config)) {
   display: none !important;
 }
 
@@ -843,73 +832,6 @@ textarea:focus-visible,
 #coffee-zone { height: 100%; background: var(--status-success-dot); }
 #coffee-pointer { top: -4px; height: 16px; width: 4px; background: var(--text-primary); }
 
-.hero-control {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-6);
-  margin-bottom: var(--space-6);
-}
-
-.hero-status-block {
-  display: flex;
-  align-items: center;
-  gap: var(--space-4);
-  min-width: 0;
-}
-
-.hero-orb {
-  width: 48px;
-  height: 48px;
-  border-radius: var(--radius-lg);
-  display: grid;
-  place-items: center;
-  background: var(--surface-subtle);
-  color: var(--text-muted);
-  flex-shrink: 0;
-}
-
-.hero-orb.running {
-  background: var(--status-success-bg);
-  color: var(--status-success-text);
-}
-
-.hero-orb.standby {
-  background: var(--status-info-bg);
-  color: var(--status-info-text);
-}
-
-.hero-orb.error {
-  background: var(--status-danger-bg);
-  color: var(--status-danger-text);
-}
-
-.hero-orb svg {
-  width: 22px;
-  height: 22px;
-}
-
-.hero-headline {
-  margin: 0;
-  font-size: var(--text-lg);
-  font-weight: var(--weight-semibold);
-  line-height: var(--leading-tight);
-  color: var(--text-primary);
-}
-
-.hero-sub {
-  margin: 4px 0 0;
-  font-size: var(--text-sm);
-  color: var(--text-secondary);
-}
-
-.hero-actions {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  flex-shrink: 0;
-}
-
 /* 4-column metric strip (§2.5.3 label demoted, value dominant, items-baseline) */
 .metrics-grid {
   display: grid;
@@ -965,38 +887,12 @@ textarea:focus-visible,
   gap: var(--space-6);
 }
 
+.runner-config .config-grid-2 > :only-child { grid-column: 1 / -1; }
 .config-grid-2 {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--space-4);
   margin-bottom: var(--space-4);
-}
-
-.stamina-subpanel {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  padding: var(--space-3) var(--space-4);
-  margin-bottom: var(--space-4);
-  border-radius: var(--radius-md);
-  background: var(--status-warning-bg);
-  border-left: 3px solid var(--status-warning-dot);
-  color: var(--status-warning-text);
-  font-size: 12px;
-  line-height: 1.5;
-}
-
-.stamina-limit-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-}
-
-.stamina-limit-row .field-label {
-  margin-bottom: 0;
-  color: inherit;
-  font-weight: 600;
 }
 
 /* Live hand cards & decision strip */
@@ -1919,22 +1815,13 @@ body.mini-mode .mini-pill-bar {
 }
 
 /* Guide and the persistent console shortcut */
-.hero-heading, .guide-heading, .welcome-actions, .guide-sizes {
+.guide-heading, .welcome-actions, .guide-sizes {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: var(--space-2);
 }
 
-#btn-guide {
-  color: var(--action-tint-text);
-  background: var(--action-tint);
-  border-radius: var(--radius-pill);
-  padding: 4px 10px;
-}
-
-#btn-guide:hover { box-shadow: inset 0 0 0 1px currentColor; }
-.hero-orb.aspect { color: var(--status-warning-text); background: var(--status-warning-bg); }
 .welcome-sheet {
   max-width: 668px;
   max-height: calc(100vh - 48px);
@@ -2185,10 +2072,6 @@ body.mini-mode .mini-pill-bar {
   }
   .metrics-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .hero-control {
-    flex-direction: column;
-    align-items: flex-start;
   }
 }
 

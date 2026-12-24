@@ -83,6 +83,7 @@ High-level module map and **symbol-only** navigation index (no volatile line num
 - **Core Helpers**: `t`, `escapeHtml`, `apiGet`, `apiPost`, `showToast`.
 - **Shell, Theme & i18n**: `applyTheme`, `applyLang`, `updateTopbarTitle`, `switchView`, `setMiniMode`.
 - **Console & Live State**: `populateMetaSelects`, `syncDifficultyOptions`, `updateConfigFieldHints`, `renderWorkshop`, `renderCoffee`, `renderSnapshot`, `renderLogs`.
+- **Scarlet Gambit Menu**: `gambitStages`, `renderGambit`, `renderGambitRewards`, `bindGambit`, `saveGambitConfig`. Opponent cards and stage controls use `gambit.css` and `gambit.svg`.
 - **Catalog, Pending & Simulator Views**: `loadCards`, `renderCatalog`, `openCardModal`, `loadPending`, `renderPendingView`, `renderSimulation`.
 - **Guide, Updater & Feedback Views**: `openGuide`, `renderAppMeta`, `renderUpdateBanner`, `loadFeedback`, `renderFeedbackView`.
 - **Bootstrap & Wiring**: `bindEvents`, `connectEventStream`, `bootstrap`.

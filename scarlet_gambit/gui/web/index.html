@@ -9,6 +9,7 @@
   <link rel="stylesheet" href="/tokens.css" />
   <link rel="stylesheet" href="/styles.css" />
   <link rel="stylesheet" href="/coffee.css" />
+  <link rel="stylesheet" href="/gambit.css" />
 </head>
 <body>
   <!-- ====================================================================
@@ -162,33 +163,73 @@
             <button data-activity="cards" class="active" aria-pressed="true" data-i18n="activity_cards">红藤秘弈</button>
             <button data-activity="coffee" aria-pressed="false" data-i18n="activity_coffee">咖啡工坊</button>
           </div>
-          <div class="card hero-control cards-only">
-            <div class="hero-status-block">
-              <div class="hero-orb" id="hero-orb">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9" /><polygon points="10 8 16 12 10 16 10 8" /></svg>
-              </div>
-              <div>
-                <div class="hero-heading">
-                  <h2 class="hero-headline" id="hero-headline">准备就绪</h2>
-                  <button class="btn btn-ghost btn-sm" id="btn-guide" aria-haspopup="dialog" aria-controls="welcome-modal">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5Q17 3 12 6v14"/></svg>
-                    <span data-i18n="welcome_title">新手指南</span>
-                  </button>
-                </div>
-                <p class="hero-sub" id="hero-sub">在「红藤秘弈」对手选择页按 F9 开始。仅支持 16:9 游戏画面。</p>
-              </div>
-            </div>
-            <div class="hero-actions">
-              <div class="segmented lg" id="seg-run-mode" role="group" aria-label="Run Mode">
+          <!-- 对手和关卡优先，领奖设置次之，状态与指南辅助。主操作仅启停，组间用 space-4，组内用 space-2。 -->
+          <section class="cards-only gambit" aria-labelledby="gambit-title">
+            <header class="gambit-heading">
+              <h2 id="gambit-title"><svg aria-hidden="true"><use href="/gambit.svg#cards"/></svg><span data-i18n="activity_cards">红藤秘弈</span></h2>
+              <button type="button" id="btn-guide" aria-haspopup="dialog" aria-controls="welcome-modal">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5Q17 3 12 6v14"/></svg>
+                <span data-i18n="welcome_title">新手指南</span>
+              </button>
+              <div class="gambit-options" id="seg-run-mode" role="group" aria-label="Run Mode">
                 <button data-dry="true" class="active" data-i18n="mode_dry">辅助提示</button>
                 <button data-dry="false" data-i18n="mode_live">自动实战</button>
               </div>
-              <button class="btn btn-primary btn-lg" id="btn-start-stop">
-                <svg id="btn-start-icon" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4" /></svg>
-                <span id="btn-start-label">开始运行</span>
-              </button>
+            </header>
+            <div class="gambit-body">
+              <fieldset id="cfg-opponent" aria-describedby="cfg-opponent-hint" disabled>
+                <legend class="sr-only" data-i18n="cfg_opponent">对局对手</legend>
+                <div class="gambit-roster" id="gambit-roster"></div>
+                <span class="sr-only" id="cfg-opponent-hint" data-i18n="cfg_opponent_hint"></span>
+              </fieldset>
+              <div class="gambit-board">
+                <div class="gambit-profile">
+                  <h3><span id="gambit-index"></span><span id="gambit-name"></span></h3>
+                  <p id="gambit-ability"></p>
+                </div>
+                <fieldset id="cfg-difficulty" aria-describedby="cfg-difficulty-hint" disabled>
+                  <legend class="sr-only" data-i18n="gambit_stages">关卡选择</legend>
+                  <div class="gambit-stage-head">
+                    <h4 data-i18n="gambit_stages">关卡选择</h4>
+                    <button id="cfg-auto-progress" type="button" aria-pressed="true">
+                      <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 6 6 6-6 6m8-12 6 6-6 6"/></svg>
+                      <span data-i18n="cfg_auto_progress">自动推关</span>
+                    </button>
+                  </div>
+                  <div id="gambit-stages"></div>
+                  <span class="sr-only" id="cfg-difficulty-hint" data-i18n="cfg_difficulty_hint_auto"></span>
+                  <div id="gambit-detail" aria-live="polite"></div>
+                </fieldset>
+                <div class="gambit-rewards">
+                  <div class="gambit-reward-head">
+                    <h4 id="gambit-reward-title"><svg aria-hidden="true"><use href="/gambit.svg#coin"/></svg><span data-i18n="cfg_claim_mode">竞秘奖励</span></h4>
+                    <div id="cfg-claim-mode" class="gambit-options" role="group" aria-labelledby="gambit-reward-title" aria-describedby="cfg-claim-hint">
+                      <button type="button" data-claim="off" data-i18n="opt_claim_off" aria-pressed="true" disabled>不领取</button>
+                      <button type="button" data-claim="count" data-i18n="opt_claim_count" aria-pressed="false" disabled>按局领</button>
+                      <button type="button" data-claim="drain" data-i18n="opt_claim_drain" aria-pressed="false" disabled>领到用尽</button>
+                    </div>
+                  </div>
+                  <div class="gambit-cost">
+                    <label id="cfg-claim-limit-wrap" hidden>
+                      <span data-i18n="cfg_claim_limit">最多领取局数</span>
+                      <input id="cfg-claim-limit" type="number" min="1" max="99" step="1" value="1" />
+                    </label>
+                    <span id="cfg-claim-hint" role="status"></span>
+                  </div>
+                </div>
+                <footer class="gambit-footer">
+                  <div role="status">
+                    <strong id="hero-headline">准备就绪</strong>
+                    <p id="hero-sub"></p>
+                  </div>
+                  <button type="button" id="btn-start-stop" disabled>
+                    <svg id="btn-start-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4" /></svg>
+                    <span id="btn-start-label">开始运行</span>
+                  </button>
+                </footer>
+              </div>
             </div>
-          </div>
+          </section>
 
           <section class="coffee-only workshop" aria-labelledby="workshop-title">
             <svg class="workshop-symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -336,19 +377,6 @@
 
               <div class="config-grid-2">
                 <div class="field-group">
-                  <label class="field-label" for="cfg-opponent" data-i18n="cfg_opponent">对局对手</label>
-                  <select class="select" id="cfg-opponent" aria-describedby="cfg-opponent-hint"></select>
-                  <div class="field-hint" id="cfg-opponent-hint" data-i18n="cfg_opponent_hint">用于对手选择页自动切换目标；进入关卡后也会自动识别当前对手</div>
-                </div>
-                <div class="field-group">
-                  <label class="field-label" for="cfg-difficulty" data-i18n="cfg_difficulty">难度阶梯</label>
-                  <select class="select" id="cfg-difficulty" aria-describedby="cfg-difficulty-hint"></select>
-                  <div class="field-hint is-locked" id="cfg-difficulty-hint" data-i18n="cfg_difficulty_hint_auto">已开启「自动顺序推关」，将按序自动选择未通难度；关闭后可手动指定</div>
-                </div>
-              </div>
-
-              <div class="config-grid-2">
-                <div class="field-group">
                   <label class="field-label" for="cfg-locale" data-i18n="cfg_ocr_lang">游戏文字识别</label>
                   <select class="select" id="cfg-locale">
                     <option value="auto" data-i18n="opt_auto">自动中英双语</option>
@@ -356,33 +384,16 @@
                     <option value="en_US">English</option>
                   </select>
                 </div>
+              </div>
+              <div class="config-grid-2">
                 <div class="field-group">
                   <label class="field-label" for="cfg-mc" data-i18n="cfg_mc">蒙特卡洛采样</label>
                   <input class="input tabular" id="cfg-mc" type="number" min="20" max="200" step="10" value="80" />
                 </div>
-              </div>
-
-              <div class="config-grid-2">
                 <div class="field-group">
                   <label class="field-label" for="cfg-click-delay" data-i18n="cfg_click_delay">选牌延时 (ms)</label>
                   <input class="input tabular" id="cfg-click-delay" type="number" min="0" max="600" step="20" value="120" />
                 </div>
-                <div class="field-group">
-                  <label class="field-label" for="cfg-claim-mode" data-i18n="cfg_claim_mode">体力消耗领奖</label>
-                  <select class="select" id="cfg-claim-mode">
-                    <option value="off" data-i18n="opt_claim_off">关闭（永不花体力）</option>
-                    <option value="count" data-i18n="opt_claim_count">按次领取奖励</option>
-                    <option value="drain" data-i18n="opt_claim_drain">打到空（&lt;5 停机）</option>
-                  </select>
-                </div>
-              </div>
-
-              <div class="stamina-subpanel" id="cfg-claim-subrow" style="display:none;">
-                <div class="stamina-limit-row" id="cfg-claim-limit-wrap" style="display:none;">
-                  <label class="field-label" for="cfg-claim-limit" data-i18n="cfg_claim_limit">领取轮数上限</label>
-                  <input class="input tabular" id="cfg-claim-limit" type="number" min="1" max="99" step="1" value="1" style="width:96px;" />
-                </div>
-                <div class="stamina-hint" id="cfg-claim-hint"></div>
               </div>
 
               <div class="toggle-row shared-config">
@@ -399,14 +410,6 @@
                   <div class="toggle-desc" data-i18n="cfg_verify_selection_desc">选完牌自动核对弹起状态，漏点补点、误选取消，多次失败则重置选区绝不错牌</div>
                 </div>
                 <label class="switch"><input type="checkbox" id="cfg-verify-selection" checked /><span class="switch-track"></span></label>
-              </div>
-
-              <div class="toggle-row">
-                <div class="toggle-text">
-                  <div class="toggle-title" data-i18n="cfg_auto_progress">自动顺序推关（I → VIII）</div>
-                  <div class="toggle-desc" data-i18n="cfg_auto_progress_desc">自动识别已通绿勾与未打关卡，跳过已通关卡一路打到第八关全通后自动停机</div>
-                </div>
-                <label class="switch"><input type="checkbox" id="cfg-auto-progress" checked /><span class="switch-track"></span></label>
               </div>
 
               <div class="toggle-row">
