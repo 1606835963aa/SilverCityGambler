@@ -88,6 +88,7 @@ from scarlet_gambit.vision.shop_vision import (
     read_victory_clue_gain_visual,
 )
 from scarlet_gambit.vision.stage_vision import (
+    english_difficulty_strokes_match,
     format_stage_progress_bar,
     inspect_level_select_stages,
     pick_next_uncleared_stage,
@@ -111,6 +112,7 @@ from .state_machine import (
     detect_lounge_tier_from_ocr,
     detect_opponent_from_ocr,
     find_button_center,
+    has_clear_heading,
     is_stage_locked,
     parse_free_time,
     parse_hud_snapshot,
@@ -2610,6 +2612,7 @@ class ScarletGambitAssistant:
                 return "finale_continue"
             btn = find_button_center(obs.ocr_lines, self._ui_keywords("tally"), y_min=860) or BTN_FINALE_TALLY
             self.input_sink.click(btn[0], btn[1], reason="finale_choice_tally")
+            self._confirmed_clear_summary = True
             return "finale_tally"
 
         if state == "victory":
@@ -2646,8 +2649,8 @@ class ScarletGambitAssistant:
             if self.cfg.dry_run:
                 return "clear_summary_dry"
             summary_txt = " ".join(normalize_text(ln.get("text") or "") for ln in obs.ocr_lines)
-            explicit_win = any(k in summary_txt for k in ("完美通关", "窥秘成功", "竞秘成功", "perfectclear", "victory"))
-            explicit_loss = any(k in summary_txt for k in ("失败", "defeat", "failed"))
+            explicit_win = has_clear_heading(summary_txt)
+            explicit_loss = "失败" in summary_txt or bool({"defeat", "failed"} & set(summary_txt.split()))
             final_target_reached = (
                 self._in_active_run and self.current_round == self.total_rounds
                 and self._round_target_cache is not None and self._round_target_cache > 0
@@ -2937,6 +2940,11 @@ class ScarletGambitAssistant:
                     lounge_stage = {"VI": "I", "VII": "II", "VIII": "III"}.get(det_tier)
             if details:
                 selected = details == {target}
+                # English OCR can merge the last two strokes of a Roman numeral.
+                # Require independent confirmation in both panes before starting.
+                if (self.active_locale_key == "en_US" and details == {target[:-1]}
+                        and selected_visually and lounge_stage == target and obs.frame_rgb is not None):
+                    selected = english_difficulty_strokes_match(obs.frame_rgb, target)
             elif lounge_stage is not None:
                 selected = lounge_stage == target
             else:

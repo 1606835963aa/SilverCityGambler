@@ -59,7 +59,7 @@
     "confirm": ["Confirm", "OK", "Got it"],
     "cancel": ["Cancel", "Close"],
     "claim_rewards": ["Claim Rewards", "Claim"],
-    "rechallenge": ["Challenge Again", "Rechallenge", "Play Again"],
+    "rechallenge": ["Try Again", "Challenge Again", "Rechallenge", "Play Again"],
     "stamina_refill": [
       "Insufficient Free Time",
       "Not enough Free Time",
@@ -82,7 +82,7 @@
     "remaining_discards": ["Remaining Discards"],
     "victory_reward": ["Victory Rewards"],
     "bonus_info": ["Bonus Info"],
-    "failure_markers": ["Defeat", "Try Again", "Failed", "Contention Failed", "Challenge Failed"],
+    "failure_markers": ["Defeat", "Failed", "Contention Failed", "Challenge Failed"],
     "pause_markers": ["Paused", "Leave Temporarily", "End & Tally"],
     "summary_markers": ["Highest Chip Value", "Most Played Hand", "Informant Combination"],
     "opponent_markers": ["Scarlet Sojourn", "Opponent", "Secret Trade"],

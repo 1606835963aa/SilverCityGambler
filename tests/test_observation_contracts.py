@@ -140,6 +140,165 @@ class ScreenGeometry(unittest.TestCase):
                 self.assertFalse(bot.input_sink.actions)
 
 
+class EnglishNavigation(unittest.TestCase):
+    def test_english_success_skips_paid_rewards_and_exits_instead_of_retrying(self):
+        src = Frames(FrameObservation(None, [line("Success", 900, 190), line("Highest Chip Value", 500, 260),
+                                              line("Most Played Hand", 420, 540)]))
+        bot = runner(src, auto_progress=True, claim_rewards_mode="off")
+        self.assertEqual(bot.step_once(), "clear_summary_continue")
+        src.frame = FrameObservation(None, [line("Items obtained", 870, 400), line("165/300", 1650, 45),
+                                            line("Cost: 100", 1070, 920), line("Skip", 675, 979),
+                                            line("Claim Rewards", 1184, 979)])
+        self.assertEqual(bot.step_once(), "clear_rewards_skip")
+        src.frame = FrameObservation(None, [line("Exit", 675, 979), line("Try Again", 1184, 979)])
+        self.assertEqual(bot.step_once(), "first_clear_exit")
+        self.assertEqual(bot.input_sink.physical_clicks[-2:], [(705, 989), (705, 989)])
+
+    def test_english_score_and_inventory_during_scoring(self):
+        from scarlet_gambit.runner.state_machine import classify_screen_state, parse_hud_snapshot
+
+        lines = [line("Round 12/14", 1610, 65), line("You: 12,284", 1530, 146),
+                 line("Opponent:16000", 1730, 146), line("Informants: 1/4", 290, 125),
+                 line("Wax Seals:0/2", 1570, 420)]
+        self.assertEqual(classify_screen_state(lines, list(load_all_locales().values())), "in_game")
+        hud = parse_hud_snapshot(lines, screen_state="in_game")
+        self.assertEqual((hud.score_current, hud.score_target), (12284, 16000))
+        self.assertEqual((hud.informants_owned, hud.informants_max, hud.seals_owned, hud.seals_max), (1, 4, 0, 2))
+        self.assertEqual(parse_hud_snapshot(["You164"]).score_current, 164)
+        self.assertEqual(parse_hud_snapshot([line("Yo1235", 1530, 146)]).score_current, 1235)
+        self.assertEqual(parse_hud_snapshot([line("YouO", 1530, 146)]).score_current, 0)
+        self.assertIsNone(parse_hud_snapshot([line("Yo1235", 470, 459)]).score_current)
+        self.assertIsNone(parse_hud_snapshot(["Gives you 20 Insider Info"]).score_current)
+
+    def test_tally_confirms_clear_when_result_heading_is_unreadable(self):
+        src = Frames(FrameObservation(None, [line("Tally", 665, 960), line("Scarlet Finale", 1195, 960)]))
+        bot = runner(src, auto_progress=True, enter_finale=False)
+        self.assertEqual(bot.step_once(), "finale_tally")
+        src.frame = FrameObservation(None, [line("Most Played Hand", 240, 430)])
+        self.assertEqual(bot.step_once(), "clear_summary_continue")
+        buttons = [line("Exit", 595, 979), line("Try Again", 930, 979), line("Claim Rewards", 1275, 979)]
+        src.frame = FrameObservation(None, buttons)
+        self.assertEqual(bot.step_once(), "clear_rewards_skip")
+        self.assertEqual(bot.input_sink.physical_clicks[-1], (625, 989))
+        src.frame = FrameObservation(None, [line("Defeat", 890, 210), *buttons])
+        self.assertEqual(bot.step_once(), "failure_retry")
+
+    def test_level_selection_effects_do_not_signal_a_loss(self):
+        from scarlet_gambit.vision.coordinates import RED_ROSE_DIFFICULTY_ROWS
+
+        rgb = np.full((1080, 1920, 3), 24, dtype=np.uint8)
+        for stage, (_, y) in RED_ROSE_DIFFICULTY_ROWS.items():
+            if stage == "VI":
+                rgb[y-41:y+41, 75:245] = (165, 160, 145)
+            elif stage in ("VII", "VIII"):
+                rgb[y-8:y+8, 96:102] = 150
+            else:
+                rgb[y-12:y+12, 92:116] = (130, 210, 60)
+        for effect in ("The Intel required to defeat Contenders", "Insider Info gained from defeating"):
+            with self.subTest(effect=effect):
+                page = [line("Level Selection", 115, 78), line("01 Red Rose", 460, 865),
+                        line("Difficulty VI", 1456, 155), line("Regular Rounds", 1456, 185),
+                        line("Table Service may provide Informants", 1455, 315), line(effect, 1455, 380),
+                        line("1st Clear Rewards", 1460, 645), line("Contention Rewards", 1460, 788),
+                        line("Begin", 1638, 978)]
+                src = Frames(FrameObservation(cv2.resize(rgb, (2560, 1440)), page))
+                bot = runner(src, auto_progress=True, claim_rewards_mode="off")
+                self.assertEqual(bot.step_once(), "level_start")
+                self.assertEqual(bot.cfg.difficulty, "VI")
+                self.assertEqual(bot.input_sink.physical_clicks, [(1668, 988)])
+
+    def test_english_difficulty_missing_a_stroke_requires_matching_pane_and_selection(self):
+        from scarlet_gambit.vision.coordinates import HIGH_OPPONENT_DIFFICULTY_ROWS
+
+        for target, title in (("II", "Candlelit Dais"), ("III", "Scarlet Depths")):
+            for bars, lounge, highlight, expected in (
+                (len(target), title, True, "level_start"),
+                (len(target) - 1, title, True, "select_stage"),
+                (len(target), "Velvet Chamber", True, "select_stage"),
+                (len(target), title, False, "select_stage"),
+            ):
+                with self.subTest(target=target, bars=bars, lounge=lounge, highlight=highlight):
+                    rgb = np.full((1080, 1920, 3), 24, dtype=np.uint8)
+                    y = HIGH_OPPONENT_DIFFICULTY_ROWS[target][1]
+                    if highlight:
+                        rgb[y-41:y+41, 75:245] = 155
+                    for i in range(bars):
+                        rgb[149:163, 1550+i*5:1552+i*5] = 220
+                    page = [line("Level Selection", 115, 78), line(lounge, 1457, 109),
+                            line("Difficulty" + target[:-1], 1457, 142), line("Begin", 1638, 978)]
+                    bot = runner(Frames(FrameObservation(rgb, page)), opponent_id="argos",
+                                 difficulty=target, locale="en_US", auto_progress=False)
+                    self.assertEqual(bot.step_once(), expected)
+
+    def test_wrapped_english_ability_confirms_argos_when_name_is_misread(self):
+        src = Frames(FrameObservation(None, [line("Argoss", 286, 379),
+                                             line("Increasesmaximumhandsize", 242, 430),
+                                             line("+2.Reducesthemaxnumber", 247, 456),
+                                             line("Challenge", 1640, 936), line("Cleared:3/3", 1632, 984)]))
+        bot = runner(src, auto_progress=True, opponent_id="argos")
+        self.assertEqual(bot.step_once(), "all_stages_cleared")
+        self.assertFalse(bot.input_sink.physical_clicks)
+
+    def test_red_rose_vi_needs_a_visible_stroke_after_the_v_if_ocr_only_reads_v(self):
+        from scarlet_gambit.vision.coordinates import RED_ROSE_DIFFICULTY_ROWS
+
+        rgb = np.full((1080, 1920, 3), 24, dtype=np.uint8)
+        for stage, (_, y) in RED_ROSE_DIFFICULTY_ROWS.items():
+            if stage == "VI":
+                rgb[y-41:y+41, 75:245] = 155
+                break
+            rgb[y-12:y+12, 92:116] = (130, 210, 60)
+        cv2.polylines(rgb, [np.array([(1549, 149), (1554, 162), (1559, 149)])], False, (230, 230, 230), 1)
+        page = [line("Level Selection", 115, 78), line("Velvet Chamber", 1457, 109),
+                line("Difficulty V", 1457, 142), line("Regular Rounds", 1457, 178),
+                line("Begin", 1638, 978)]
+        for visible, expected in ((False, "select_stage"), (True, "level_start")):
+            with self.subTest(visible=visible):
+                if visible:
+                    rgb[149:163, 1562:1564] = 220
+                src = Frames(FrameObservation(cv2.resize(rgb, (2560, 1440)), page))
+                bot = runner(src, auto_progress=True, opponent_id="red_rose", locale="auto")
+                self.assertEqual(bot.step_once(), expected)
+                self.assertEqual(bot.cfg.difficulty, "VI")
+
+    def test_cleared_counter_with_colon_stops_when_complete(self):
+        from scarlet_gambit.runner.state_machine import parse_opponent_clear_progress
+
+        self.assertEqual(parse_opponent_clear_progress(["Cleared: 1/3"]), (1, 3))
+        src = Frames(FrameObservation(None, [line("Scarlet Sojourn", 110, 860), line("Argos", 280, 373),
+                                             line("Challenge", 1640, 936), line("Cleared: 3/3", 1632, 984)]))
+        bot = runner(src, auto_progress=True, opponent_id="argos")
+        self.assertEqual(bot.step_once(), "all_stages_cleared")
+        self.assertFalse(bot.input_sink.physical_clicks)
+
+    def test_try_again_does_not_override_success_or_defeat(self):
+        for mode in ("off", "count", "drain"):
+            with self.subTest(mode=mode):
+                src = Frames(FrameObservation(None, [line("Victory", 845, 185), line("Most Played Hand", 430, 500)]))
+                bot = runner(src, auto_progress=True, auto_continue=False, claim_rewards_mode=mode)
+                self.assertEqual(bot.step_once(), "clear_summary_continue")
+                src.frame = FrameObservation(None, [
+                    line("114/300", 1650, 45), line("Cost: 60", 940, 605), line("Exit", 595, 979),
+                    line("Try Again", 930, 979), line("Claim Rewards", 1275, 979)])
+                if mode == "off":
+                    self.assertEqual(bot.step_once(), "clear_rewards_skip")
+                    self.assertEqual(bot.input_sink.physical_clicks[-1], (625, 989))
+                else:
+                    self.assertEqual(bot.step_once(), "clear_rewards_claim")
+                    src.frame = FrameObservation(None, [line("54/300", 1650, 45), line("Exit", 675, 979),
+                                                        line("Try Again", 1184, 979)])
+                    self.assertEqual(bot.step_once(), "first_clear_exit")
+                    self.assertEqual(bot.input_sink.physical_clicks[-1], (705, 989))
+        for title in ("Defeat", "Contention Failed", "First-Clear Rewards", "Obtained Items"):
+            with self.subTest(title=title):
+                src = Frames(FrameObservation(None, [line(title, 865, 190), line("Exit", 675, 979),
+                                                     line("Try Again", 1184, 979)]))
+                bot = runner(src, auto_progress=True)
+                lost = title in ("Defeat", "Contention Failed")
+                self.assertEqual(bot.step_once(), "failure_retry" if lost else "first_clear_exit")
+                self.assertEqual(bot.input_sink.physical_clicks, [(1214 if lost else 705, 989)])
+
+
 class HandEvidence(unittest.TestCase):
     def test_last_round_banner_is_not_a_new_round_or_a_defeat(self):
         src = Frames(FrameObservation(None, [line("回 合 6 / 6", 1610, 65), line("六 2000", 1755, 135)]))

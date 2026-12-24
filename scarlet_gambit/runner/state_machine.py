@@ -12,6 +12,9 @@ from scarlet_gambit.data_loader import LocalePack, normalize_text
 from scarlet_gambit.engine.models import ShopOffer
 
 
+_PLAYER_SCORE = re.compile(r"(?:我方|Your\s*Score|Player|^\s*You)\s*[:：]?\s*(\d[\d,\s]*)", re.IGNORECASE)
+
+
 @dataclass(frozen=True)
 class HudSnapshot:
     round_num: int | None = None
@@ -63,6 +66,20 @@ def _line_center(line: dict[str, Any]) -> tuple[float, float]:
     return (x0 + x1) / 2.0, (y0 + y1) / 2.0
 
 
+def _player_score(line: dict[str, Any]) -> int | None:
+    text = (line.get("text") or "").strip()
+    m = _PLAYER_SCORE.search(text)
+    if m:
+        return int(re.sub(r"[\s,]+", "", m.group(1)))
+    # Only accept a clipped 'You' or a zero read as O inside the player's score box.
+    x, y = _line_center(line)
+    if 1480 <= x <= 1685 and 130 <= y <= 180:
+        clipped = re.fullmatch(r"You?\s*[:：]?\s*(\d+|O)", text, re.IGNORECASE)
+        if clipped:
+            return 0 if clipped.group(1).lower() == "o" else int(clipped.group(1))
+    return None
+
+
 def _any_kw(text_norm: str, raw_text: str, keywords: Sequence[str]) -> bool:
     """Keep OCR whitespace tolerance, but distinguish English labels from prose.
 
@@ -75,6 +92,10 @@ def _any_kw(text_norm: str, raw_text: str, keywords: Sequence[str]) -> bool:
         if nkw in ("start", "begin"):
             # "Round Start" and card descriptions such as "Starts at +50 Chips".
             if re.search(rf"(?:^| ){nkw}(?:game|match|stage|challenge)?(?: |$)", text_norm):
+                return True
+        elif nkw in ("defeat", "failed"):
+            # A result heading is a label. Chamber effects also mention defeating Contenders.
+            if nkw in text_norm.split():
                 return True
         elif nkw == "opponent":
             if re.search(r"(?:^| )(?:selectopponent|opponent(?:selection|select)?)(?: |$)", text_norm):
@@ -107,6 +128,13 @@ def detect_locale_from_ocr(ocr_or_lines: Any, locales: dict[str, LocalePack], cu
     if current and current in locales:
         return current
     return "zh_CN" if "zh_CN" in locales else next(iter(locales.keys()))
+
+
+def has_clear_heading(normalized_text: str) -> bool:
+    """Recognize a clear result on the summary and reward screens."""
+    return "success" in normalized_text.split() or any(k in normalized_text for k in (
+        "竞秘成功", "窥秘成功", "完美通关", "perfectclear", "victory", "contentionsuccess",
+    ))
 
 
 def classify_screen_state(
@@ -175,6 +203,9 @@ def classify_screen_state(
     if has_ui("pause_markers"):
         return "paused_menu"
 
+    if has_ui("level_select") and (has_ui("regular_rounds_label") or has_ui("start_game")):
+        return "level_select"
+
     # 1. Diff IV+ 12/12 dual-button Finale Choice (MUST precede victory!)
     if has_ui("tally") and has_ui("scarlet_finale"):
         return "finale_choice"
@@ -182,10 +213,12 @@ def classify_screen_state(
     # Both a completed finale and a defeat can offer Exit, Rechallenge and Claim.
     if has_ui("failure_markers"):
         return "failure"
-    if has_ui("rechallenge") and has_ui("claim_rewards") and has_ui("exit"):
-        if confirmed_clear or any(k in full_norm for k in ("竞秘成功", "窥秘成功", "完美通关", "perfectclear", "victory")):
-            return "clear_rewards"
-        return "failure"
+    if has_ui("rechallenge") and has_ui("exit"):
+        won = confirmed_clear or has_clear_heading(full_norm)
+        if has_ui("claim_rewards"):
+            return "clear_rewards" if won or has_ui("first_clear") else "failure"
+        if won:
+            return "clear_first_reward"
 
     # 3. Clear rewards (Free Time Contention page — never auto-spend!)
     if (
@@ -280,9 +313,7 @@ def classify_screen_state(
         return "victory"
 
     # During scoring both action buttons disappear, but the player's HUD remains.
-    if parse_round(lines) is not None and re.search(
-        r"(?:我方|Your\s*Score|Player)\s*[:：]?\s*\d", raw_text, re.IGNORECASE
-    ):
+    if parse_round(lines) is not None and any(_player_score(ln) is not None for ln in lines):
         return "in_game"
 
     # 12. Other round transition banner
@@ -387,7 +418,7 @@ def parse_reward_claim_info(ocr_or_lines: Any) -> dict[str, int | None]:
 def parse_opponent_clear_progress(ocr_or_lines: Any) -> tuple[int, int] | None:
     """Parse '已通关 5 / 8' or 'Cleared 5/8' from the opponent_select screen."""
     lines = _extract_lines(ocr_or_lines)
-    rx = re.compile(r"(?:已通关|通关|Cleared)\s*(\d{1,2})\s*/\s*(\d{1,2})", re.IGNORECASE)
+    rx = re.compile(r"(?:已通关|通关|Cleared)\s*[:：]?\s*(\d{1,2})\s*/\s*(\d{1,2})", re.IGNORECASE)
     for ln in lines:
         txt = _compact_cjk(ln.get("text") or "")
         m = rx.search(txt)
@@ -471,8 +502,9 @@ def detect_opponent_from_ocr(ocr_or_lines: Any, *, left_only: bool = False) -> s
             return opp_id
 
     # 3. Unique opponent ability text match (critical when stylized title font drops in WinRT!)
+    ability_text = "".join(norm_texts)
     for opp_id, kws in _OPPONENT_ABILITY_PATTERNS:
-        if any(normalize_text(kw) in joined_norm for kw in kws):
+        if any(normalize_text(kw) in ability_text for kw in kws):
             return opp_id
 
     # 4. On opponent_select, '已通关 X/8' uniquely identifies Red Rose (only opponent with 8 difficulties)
@@ -623,11 +655,9 @@ def parse_hud_snapshot(
         cx, cy = (x0 + x1) / 2.0, (y0 + y1) / 2.0
 
         # Our score & opponent target score (tolerate OCR spaces inside thousands like '5 250')
-        m_me = re.search(r"(?:我方|Your\s*Score|Player)\s*[:：]?\s*(\d[\d,\s]*)", txt, re.IGNORECASE)
-        if m_me:
-            digits = re.sub(r"[\s,]+", "", m_me.group(1))
-            if digits.isdigit():
-                score_cur = int(digits)
+        player_score = _player_score(ln)
+        if player_score is not None:
+            score_cur = player_score
         m_opp = re.search(
             r"(?:对手|对方|Target|Opponent)(?:得分|情报价值|\s*Score)?\s*[:：]?\s*(\d[\d,\s]*)",
             txt,
@@ -650,12 +680,12 @@ def parse_hud_snapshot(
             discards_left = int(m_disc.group(1))
 
         # Informants k/max: "知情者1/5" / "Informants 2/6"
-        m_inf = re.search(r"(?:知情者|Informants?|Confidants?)\s*(\d+)\s*/\s*(\d+)", txt, re.IGNORECASE)
+        m_inf = re.search(r"(?:知情者|Informants?|Confidants?)\s*[:：]?\s*(\d+)\s*/\s*(\d+)", txt, re.IGNORECASE)
         if m_inf:
             inf_owned, inf_max = int(m_inf.group(1)), int(m_inf.group(2))
 
         # Wax Seals k/max: "火漆印章 0/2" / "Wax Seals 1/2"
-        m_seal = re.search(r"(?:火漆印章|Wax\s*Seals?)\s*(\d+)\s*/\s*(\d+)", txt, re.IGNORECASE)
+        m_seal = re.search(r"(?:火漆印章|Wax\s*Seals?)\s*[:：]?\s*(\d+)\s*/\s*(\d+)", txt, re.IGNORECASE)
         if m_seal:
             seal_owned, seal_max = int(m_seal.group(1)), int(m_seal.group(2))
 

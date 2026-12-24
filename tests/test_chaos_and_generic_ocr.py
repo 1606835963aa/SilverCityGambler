@@ -381,6 +381,26 @@ class GenericCardCompilerTests(unittest.TestCase):
 
 
 class HybridOcrEngineTests(unittest.TestCase):
+    def test_shop_balance_keeps_all_digits_and_excludes_book_highlights(self) -> None:
+        for left, widths in [(351, (11, 11)), (316, (4, 11, 11)), (351, (4,))]:
+            with self.subTest(left=left, widths=widths):
+                frame = np.full((1080, 1920, 3), 30, dtype=np.uint8)
+                frame[48:56, left-40:left-37] = 220
+                frame[56, left-48] = 220
+                for i, width in enumerate(widths):
+                    x = left + i * 13
+                    frame[55:72, x:x+width] = 230
+                rapid = mock.MagicMock(spec=RapidOcrEngine)
+                rapid.recognize_crop.return_value = []
+                rapid.recognize_lines_batch.return_value = {}
+                engine = HybridOcrEngine(rapid=rapid, enable_winrt_fallback=False)
+                engine._read_shop_hud_zones_cached(frame)
+                zones = dict(rapid.recognize_lines_batch.call_args.args[1])
+                x0, y0, x1, y1 = zones["shop_top_bar"]
+                self.assertTrue(left - 36 < x0 <= left)
+                self.assertGreaterEqual(x1, left + 13 * (len(widths) - 1) + widths[-1])
+                self.assertTrue(y0 <= 55 and y1 >= 72)
+
     def test_in_game_uses_rapid_batch_without_invoking_winrt(self) -> None:
         fake_rapid = mock.MagicMock(spec=RapidOcrEngine)
         fake_rapid.is_available.return_value = True

@@ -45,6 +45,12 @@ FAST_HUD_ROIS: tuple[tuple[str, tuple[int, int, int, int]], ...] = (
     ("btn_next_round", (1055, 946, 1345, 996)),
 )
 
+# Keep the slash in "Informants: 3/4" legible without cropping the taller Chinese text.
+_EN_HUD_ROIS = tuple(
+    (key, (248, 128, 402, 156) if key == "informants" else box)
+    for key, box in FAST_HUD_ROIS
+)
+
 # Wide shop-mode detection zones (BetterGI-style anchor/zone det+rec).
 # When entering the shop, the top-left 1.0x speed button hides and HUD counters shift left/down;
 # running real det+rec on generous zones eliminates cropped digits ('28' -> '3') and missed '知情者 4/5'.
@@ -80,6 +86,7 @@ def _locate_white_text_box(
     *,
     pad_x: int = 10,
     pad_y: int = 6,
+    digits_only: bool = False,
 ) -> tuple[int, int, int, int] | None:
     """BetterGI BvOcr-style adaptive white-text bounding box locator inside a generous search zone.
 
@@ -93,10 +100,20 @@ def _locate_white_text_box(
         return None
     crop = rgb1080[y0:y1, x0:x1]
     hsv = cv2.cvtColor(crop, cv2.COLOR_RGB2HSV)
-    # Bright neutral-white HUD text mask (rejects red clue book icon & dark background)
+    # Bright neutral-white HUD text mask.
     mask = (hsv[:, :, 2] >= 165) & (hsv[:, :, 1] <= 70)
+    if digits_only:
+        # The clue book's white glint can look like a leading 1. Keep adjacent
+        # digits together even when the whole counter shifts horizontally.
+        cols = np.flatnonzero(mask.any(axis=0))
+        if not cols.size:
+            return None
+        groups = np.split(cols, np.flatnonzero(np.diff(cols) > 14) + 1)
+        digits = max(groups, key=lambda group: np.count_nonzero(mask[:, group]))
+        mask[:, :digits[0]] = False
+        mask[:, digits[-1] + 1:] = False
     ys, xs = np.where(mask)
-    if len(xs) < 12:
+    if len(xs) < 12 or (digits_only and np.ptp(ys) < 10):
         return None
     bx0 = max(x0, x0 + int(xs.min()) - pad_x)
     by0 = max(y0, y0 + int(ys.min()) - pad_y)
@@ -466,7 +483,7 @@ class HybridOcrEngine:
             if cached is not None and _sig_similar(cached[0], sig):
                 hud_lines.extend(cached[1])
                 continue
-            tight = _locate_white_text_box(rgb1080, box)
+            tight = _locate_white_text_box(rgb1080, box, digits_only=zone_key == "shop_top_bar")
             if tight is not None:
                 pending_fast.append((zone_key, tight, sig))
             else:
@@ -543,7 +560,7 @@ class HybridOcrEngine:
             self.invalidate_shop_cache()
 
         if self.rapid.is_available():
-            roi_map = self.rapid.recognize_lines_batch(rgb1080, FAST_HUD_ROIS)
+            roi_map = self.rapid.recognize_lines_batch(rgb1080, FAST_HUD_ROIS if chinese else _EN_HUD_ROIS)
             self._check_cancelled()
 
             shop_title_txt = (roi_map.get("shop_title") or {}).get("text", "")

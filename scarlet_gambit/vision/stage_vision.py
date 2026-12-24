@@ -28,6 +28,25 @@ class StageSlotStatus:
     selected: bool = False
 
 
+def english_difficulty_strokes_match(frame_rgb: np.ndarray, target: str) -> bool:
+    """Verify the vertical strokes after 'Difficulty' in the right detail pane."""
+    if target not in ("II", "III", "VI", "VII", "VIII"):
+        return False
+    patch = normalize_to_logical_1080p(frame_rgb)[142:171, 1545:1595]
+    mask = (cv2.cvtColor(patch, cv2.COLOR_RGB2GRAY) > 110).astype(np.uint8)
+    _, _, stats, _ = cv2.connectedComponentsWithStats(mask, 8)
+    glyphs = sorted((int(x), int(w), int(h)) for x, _, w, h, area in stats[1:] if area >= 8)
+    if any(not 11 <= h <= 17 for _, _, h in glyphs):
+        return False
+    if target.startswith("V"):
+        if not glyphs or not 7 <= glyphs[0][1] <= 16:
+            return False
+        glyphs = glyphs[1:]
+    if len(glyphs) != target.count("I") or any(w > 3 for _, w, _ in glyphs):
+        return False
+    return all(4 <= b[0] - a[0] <= 7 for a, b in zip(glyphs, glyphs[1:]))
+
+
 def inspect_level_select_stages(
     frame_rgb: np.ndarray,
     opponent_id: str = "red_rose",
