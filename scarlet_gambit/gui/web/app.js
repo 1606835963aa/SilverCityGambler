@@ -35,11 +35,11 @@ const I18N = {
     guide_settings: "在非战斗场景按 Esc，打开「设置 → 图像 → 基础」。16:9 屏幕可用全屏，其他屏幕请把「显示模式」改为「窗口」，选择下方任一能完整显示的分辨率并应用。",
     guide_example: "例如 2560×1600 屏幕可选 2560×1440，无需更改 Windows 桌面分辨率。",
     guide_where: "停在「红藤秘弈」对手选择页",
-    guide_table: "传送到「红藤秘弈」牌桌，靠近后按 F。看到右侧的对手卡片和右下角的「挑战」就停下，让助手选择对手和难度。",
+    guide_table: "靠近「红藤秘弈」牌桌后按 F，看到右侧的对手卡片和右下角的「挑战」就停下。",
     guide_zoom: "点击放大实机截图",
     guide_back: "对手选择页 · 点击图片或按 Esc 返回",
     guide_run: "选择模式，切回游戏后按 F9",
-    guide_controls: "在控制台选好对手与难度。「只读演练」只给建议，「自动实战」会操作鼠标。让游戏保持在前台，无遮挡。再按 F9 停止，按 F12 急停。",
+    guide_controls: "选「辅助提示」时，由你开局和操作，助手提供出牌和商店建议。选「自动实战」时，在控制台选好对手与难度，助手会自动操作。保持游戏在前台，无遮挡。再按 F9 停止，按 F12 急停。",
     guide_admin: "如果能识别却点不动，点击助手顶部的「以管理员重启」。",
     aspect_missing: "打开游戏或还原窗口后，这里会显示当前分辨率。",
     aspect_native: "游戏窗口符合 16:9",
@@ -75,9 +75,9 @@ const I18N = {
     hk_stop: "急停",
     btn_elevate: "以管理员重启",
     btn_mini: "迷你胶囊",
-    uipi_title: "当前以普通权限运行（默认已安全开启「只读演练」模式）",
-    uipi_desc: "只读演练可直接使用。如果游戏以管理员身份运行，请先点击「以管理员重启」，再使用自动实战。",
-    mode_dry: "只读演练",
+    uipi_title: "当前以普通权限运行",
+    uipi_desc: "如果游戏以管理员身份运行，请在使用自动操作前点击「以管理员重启」。",
+    mode_dry: "辅助提示",
     mode_live: "自动实战",
     activity_cards: "红藤秘弈",
     activity_coffee: "咖啡工坊",
@@ -98,12 +98,10 @@ const I18N = {
     coffee_peak_reward: "本局自动领取 1 份奖励",
     coffee_peak_cost: "每份消耗 {cost} 点空闲行程。关闭后可在结算页自选份数。",
     coffee_once: "开始制作",
-    coffee_once_dry: "切换至自动实战",
     coffee_once_claim: "制作并领奖",
     coffee_pending: "正在启动…",
     coffee_start: "切回游戏，等待首张订单。",
     coffee_idle: "请在游戏中打开咖啡工坊选关页",
-    coffee_observe: "只读演练下，在首张订单出现后按 F9 观察",
     coffee_takeover: "已手动开局？首张订单出现后按 F9 接管，结算时不领奖。",
     coffee_no_game: "请先打开游戏，再进入咖啡工坊",
     coffee_selecting: "正在核对关卡",
@@ -116,7 +114,6 @@ const I18N = {
     coffee_claimed: "已领取本局奖励",
     coffee_unclaimed: "未确认领奖条件，已停在结算页",
     coffee_uncertain: "已点一次领取，请检查到账情况",
-    coffee_dry: "只显示订单和制作进度，操作由你完成。",
     coffee_live: "正在识别订单和制作步骤。按 F12 急停。",
     coffee_unknown: "等待清晰画面",
     coffee_empty: "识别到订单后，这里会显示配方和已选材料。",
@@ -154,7 +151,7 @@ const I18N = {
     claim_hint_count: "已开启按次领奖：每通关一局将自动消耗空闲行程领取竞秘奖励，领满设定次数后自动切回跳过（绝不花结晶买体力）。",
     claim_hint_drain: "已开启体力打空：通关后自动领取奖励并续局，余量不足整批时自动点 [-] 凑整，低于 5 点安全停机（绝不花结晶买体力）。",
     cfg_auto_focus_game: "启动时自动切回游戏窗口",
-    cfg_auto_focus_game_desc: "仅在「自动实战」点击开始时置顶一次游戏窗口，只读演练与运行途中绝不抢占焦点",
+    cfg_auto_focus_game_desc: "仅在启动自动操作时切回游戏一次，运行中不再切换窗口。",
     cfg_verify_selection: "选牌视觉校验与自动补点",
     cfg_verify_selection_desc: "选完牌自动核对弹起状态，漏点补点、误选取消，多次失败则重置选区绝不错牌",
     cfg_auto_progress: "自动顺序推关（I → VIII）",
@@ -223,15 +220,16 @@ const I18N = {
     mini_stop: "停止",
     search_ph: "搜索中英文名或效果…",
     admin_yes: "管理员 · 可自动控制",
-    admin_no: "普通权限 · 建议演练",
+    admin_no: "普通权限",
     win_not_found: "未检测到游戏窗口",
     win_focused: "前台就绪",
     win_bg: "后台运行中",
     status_idle_h: "准备就绪",
     status_idle_s: "在「红藤秘弈」对手选择页按 F9 开始。仅支持 16:9 游戏画面。",
     status_standby_h: "安全待命 · 等待切回游戏窗口",
-    status_standby_s: "助手已启动但不会强抢焦点；请切回《白银之城》牌桌，切回后立刻自动执行。",
+    status_standby_s: "请切回《白银之城》牌桌，保持游戏画面无遮挡。",
     status_running_h: "正在运行",
+    status_hints_s: "助手会显示出牌和商店建议，由你操作。按 F9 停止。",
     status_running_s: "实时识牌、策略推演与安全输入已激活 · 随时可移至左上角或按 F12 急停。",
     status_stopping_h: "正在安全停止…",
     status_stopping_s: "等待当前步骤收尾并释放资源。",
@@ -307,11 +305,11 @@ const I18N = {
     guide_settings: "Outside combat, press Esc → Settings → Graphics → Basic. Use Full Screen on 16:9 displays. Otherwise set Display Mode to Windowed and apply a size that fits.",
     guide_example: "On a 2560×1600 display, try 2560×1440. Leave Windows settings unchanged.",
     guide_where: "Stop at the opponent selection screen",
-    guide_table: "Fast travel to Scarlet Gambit. Walk up to the table and press F. When the opponent cards and Challenge button appear on the right, leave them for the assistant.",
+    guide_table: "Walk up to the Scarlet Gambit table and press F. Stop when the opponent cards and Challenge button appear on the right.",
     guide_zoom: "Enlarge game screenshot",
     guide_back: "Opponent selection · Click the image or press Esc to return",
     guide_run: "Choose a mode, return to the game and press F9",
-    guide_controls: "Choose an opponent and difficulty in the console. Dry-Run shows tips. Live Auto controls the mouse. Keep the game in front and fully visible. Press F9 to stop or F12 for an emergency stop.",
+    guide_controls: "With Hints Only, you start and play the game while the assistant suggests moves and shop actions. For Live Auto, choose an opponent and difficulty in the console. Keep the game in front and fully visible. Press F9 to stop or F12 for an emergency stop.",
     guide_admin: "If the assistant can read the game but cannot click, use Relaunch as Admin at the top.",
     aspect_missing: "Open or restore the game to check its resolution.",
     aspect_native: "16:9 game window detected",
@@ -347,9 +345,9 @@ const I18N = {
     hk_stop: "Stop",
     btn_elevate: "Relaunch as Admin",
     btn_mini: "Mini Pill",
-    uipi_title: "Running with standard privileges (Dry-Run enabled safely by default)",
-    uipi_desc: "Dry-Run works with standard privileges. If Silver Palace runs as administrator, choose Relaunch as Admin before using Live Auto.",
-    mode_dry: "Dry-Run",
+    uipi_title: "Running with standard privileges",
+    uipi_desc: "If Silver Palace runs as administrator, choose Relaunch as Admin before starting automation.",
+    mode_dry: "Hints Only",
     mode_live: "Live Auto",
     activity_cards: "Scarlet Gambit",
     activity_coffee: "Coffee Workshop",
@@ -370,12 +368,10 @@ const I18N = {
     coffee_peak_reward: "Auto-claim 1 reward this session",
     coffee_peak_cost: "Each reward costs {cost} Free Time. Turn off auto-claim to choose the quantity in-game.",
     coffee_once: "Start brewing",
-    coffee_once_dry: "Use Live Auto",
     coffee_once_claim: "Brew & claim",
     coffee_pending: "Starting…",
     coffee_start: "Switch to the game to read the first order.",
     coffee_idle: "Open Coffee Workshop in the Chinese game menu.",
-    coffee_observe: "Press F9 on the first order to observe a dry run.",
     coffee_takeover: "Already in game? Press F9 on the first order to take over without claiming.",
     coffee_no_game: "Open the game and enter Coffee Workshop.",
     coffee_selecting: "Checking stage",
@@ -388,7 +384,6 @@ const I18N = {
     coffee_claimed: "Reward claimed",
     coffee_unclaimed: "Could not verify the reward. No claim made.",
     coffee_uncertain: "Claim clicked once. Check the results.",
-    coffee_dry: "Follow the order and progress here while you make the drinks.",
     coffee_live: "Reading orders and preparing drinks. Press F12 to stop immediately.",
     coffee_unknown: "Waiting for a clear view",
     coffee_empty: "The recipe and selected ingredients will appear here.",
@@ -426,7 +421,7 @@ const I18N = {
     claim_hint_count: "Will spend Free Time to claim Contention Rewards up to the set count, then revert to Skip (never buys stamina with Crystals).",
     claim_hint_drain: "Will claim rewards and re-challenge until Free Time drops below 5, tapping [-] to fit partial batches (never buys stamina with Crystals).",
     cfg_auto_focus_game: "Auto-Focus Game on Live Start",
-    cfg_auto_focus_game_desc: "Brings the game window to front once when starting Live Auto; never steals focus in Dry-Run or mid-run",
+    cfg_auto_focus_game_desc: "Bring the game to the front once when starting automation.",
     cfg_verify_selection: "Visual Selection Check & Repair",
     cfg_verify_selection_desc: "Verifies raised cards after clicking, repairs missed/extra picks, or resets hand before playing",
     cfg_auto_progress: "Auto Progression (I → VIII)",
@@ -495,15 +490,16 @@ const I18N = {
     mini_stop: "Stop",
     search_ph: "Search EN/ZH name or effect…",
     admin_yes: "Admin · Full Control",
-    admin_no: "Standard · Dry-Run Ready",
+    admin_no: "Standard",
     win_not_found: "Game window not found",
     win_focused: "Focused",
     win_bg: "In Background",
     status_idle_h: "Ready",
     status_idle_s: "Press F9 on the Scarlet Gambit opponent screen. A 16:9 picture is required.",
     status_standby_h: "Standby · Switch to Game Window",
-    status_standby_s: "Assistant is armed without stealing focus; switch to the game table to engage.",
+    status_standby_s: "Switch to the Scarlet Gambit table and keep the game fully visible.",
     status_running_h: "Running",
+    status_hints_s: "You control the game. The assistant suggests moves and shop actions. Press F9 to stop.",
     status_running_s: "Live vision, strategy planning & safe input active · F12 or top-left corner stops immediately.",
     status_stopping_h: "Stopping safely…",
     status_stopping_s: "Finishing current step cleanly.",
@@ -816,15 +812,15 @@ function renderWorkshop(snap, active) {
   claim.disabled = busy || dry;
   const blocked = !gw.found || gw.aspect === "blocked";
   const stopping = snap.runner?.status === "stopping";
-  launch.disabled = state.coffeePending || stopping || (!active && blocked && !dry);
+  launch.disabled = state.coffeePending || stopping || (!active && (blocked || dry));
   launch.classList.toggle("is-stop", active);
   $("#coffee-launch-label").textContent = t(stopping ? "status_stopping_h" : active ? "stop_btn"
-    : state.coffeePending ? "coffee_pending" : dry ? "coffee_once_dry"
+    : state.coffeePending ? "coffee_pending"
     : claim.checked ? "coffee_once_claim" : "coffee_once");
   const result = ["complete", "claimed", "unclaimed", "uncertain", "menu_error", "stalled", "interrupted", "timeout"].includes(stage);
   const notice = $("#coffee-notice");
   notice.textContent = snap.runner?.error || t(active ? (snap.runner.status === "standby" ? "coffee_start" : "coffee_" + (stage || "unknown"))
-    : !gw.found ? "coffee_no_game" : blocked ? "aspect_short" : dry ? "coffee_observe"
+    : !gw.found ? "coffee_no_game" : blocked ? "aspect_short"
     : result && !board.dataset.changed ? "coffee_" + stage : "coffee_idle");
   $("#coffee-progress").hidden = !active;
   $(".workshop-copy").hidden = active;
@@ -952,7 +948,7 @@ function renderSnapshot(snap) {
     $("#hero-sub").textContent = aspectText;
   } else if (st === "running") {
     $("#hero-headline").textContent = t("status_running_h");
-    $("#hero-sub").textContent = t(coffee ? (cfg.dry_run ? "coffee_dry" : "coffee_live") : "status_running_s");
+    $("#hero-sub").textContent = t(coffee ? "coffee_live" : cfg.dry_run ? "status_hints_s" : "status_running_s");
   } else if (st === "standby") {
     $("#hero-headline").textContent = t("status_standby_h");
     $("#hero-sub").textContent = t(coffee ? "coffee_start" : "status_standby_s");
@@ -977,7 +973,9 @@ function renderSnapshot(snap) {
 
   // Segmented Run Mode
   $$("#seg-run-mode button").forEach((b) => {
-    b.classList.toggle("active", String(Boolean(cfg.dry_run)) === b.dataset.dry);
+    const selected = String(Boolean(cfg.dry_run)) === b.dataset.dry;
+    b.classList.toggle("active", selected);
+    b.setAttribute("aria-pressed", String(selected));
     b.disabled = active;
   });
 
@@ -1970,9 +1968,7 @@ function bindEvents() {
     delete $(".workshop-board").dataset.changed;
     renderSnapshot(snap);
     try {
-      const res = active ? await apiPost("/api/runner/stop")
-        : snap.config.dry_run ? await apiPost("/api/runner/config", { dry_run: false })
-        : await apiPost("/api/runner/start", payload);
+      const res = active ? await apiPost("/api/runner/stop") : await apiPost("/api/runner/start", payload);
       if (!res.ok) showToast(res.message || res.error);
       renderSnapshot(await apiGet("/api/state"));
     } catch (error) {

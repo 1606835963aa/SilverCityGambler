@@ -96,6 +96,7 @@ class TestGuiServerAndController(unittest.TestCase):
             self.assertNotIn("__SG_SESSION_TOKEN__", html)
             self.assertIn("<title>阿芙小助手 · 白银之城</title>", html)
             self.assertIn('data-i18n="brand_title">阿芙小助手</div>', html)
+            self.assertIn('data-i18n="mode_dry">辅助提示</button>', html)
             self.assertIn('id="btn-guide"', html)
             self.assertIn('id="guide-status"', html)
             self.assertIn("红藤秘弈", html)

@@ -1,22 +1,7 @@
 /* Workshop menu */
-.coffee-mode.active {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  container-type: inline-size;
-}
-.coffee-mode > :is(.alert-banner, .workshop, .console-grid) { grid-column: 1 / -1; }
-.coffee-mode #seg-activity { justify-self: start; }
-.coffee-mode .hero-control {
-  margin-bottom: var(--space-4);
-  background: none;
-  padding: 0;
-  box-shadow: none;
-  border: 0;
-}
-.coffee-mode :is(.hero-status-block, #btn-start-stop), #coffee-progress[hidden],
-#coffee-steps li[hidden] { display: none; }
-.coffee-mode .console-grid { margin-top: var(--space-4); align-self: start; }
+.coffee-mode.active { container-type: inline-size; }
+#coffee-progress[hidden], #coffee-steps li[hidden] { display: none; }
+.coffee-mode .console-grid { margin-top: var(--space-4); }
 .workshop {
   --ink: #211a16;
   --chalk: #fff4df;
@@ -308,8 +293,6 @@
   #btn-coffee-once { width: 100%; }
 }
 @media (max-width: 790px) {
-  .coffee-mode.active { grid-template-columns: 1fr; }
-  .coffee-mode .hero-control { justify-self: start; }
   .coffee-mode .segmented.lg button { padding-inline: 9px; }
 }
 @media (max-width: 940px) {

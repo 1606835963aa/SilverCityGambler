@@ -212,6 +212,7 @@ class GuiController:
             "focused": False,
         }
 
+        self._cards_dry_run = not self._is_admin
         self._config: dict[str, Any] = {
             "activity": "cards",
             "opponent_id": "red_rose",
@@ -225,7 +226,7 @@ class GuiController:
             "verify_card_selection": True,
             "claim_rewards_mode": "off",
             "claim_rewards_limit": 1,
-            "dry_run": not self._is_admin,
+            "dry_run": self._cards_dry_run,
             "mc_samples": 80,
             "post_play_timeout_s": 45.0,
             "save_unknown_cards": True,
@@ -487,6 +488,11 @@ class GuiController:
             if (self._runner_stop is None and self._active_rcfg is None
                     and patch.get("activity") in ("cards", "coffee")
                     and patch["activity"] != self._config["activity"]):
+                if patch["activity"] == "coffee":
+                    self._cards_dry_run = self._config["dry_run"]
+                    self._config["dry_run"] = False
+                else:
+                    self._config["dry_run"] = self._cards_dry_run
                 self._config["activity"] = patch["activity"]
                 self._telemetry = self._empty_telemetry()
             if self._active_rcfg is not None:
@@ -699,15 +705,19 @@ class GuiController:
                 "当前为普通权限：若游戏以管理员权限运行，模拟点击可能被系统拦截；可点击顶部「以管理员重启」",
             )
 
-        mode_label = "只读演练 (Dry-Run)" if rcfg.dry_run else "自动实战"
+        mode_label = "辅助提示" if rcfg.dry_run else "自动实战"
         avail_stages = self.rules.get("opponents", {}).get(rcfg.opponent_id, {}).get("available_difficulties") or ["I", "VIII"]
         stage_range = f"{avail_stages[0]}→{avail_stages[-1]}"
         diff_desc = f"自动顺序推关 ({stage_range})" if rcfg.auto_progress else f"难度={rcfg.difficulty}"
-        description = ("咖啡工坊 · 单局制作，营业完成后停止" if rcfg.activity == "coffee"
-                       else f"对手={rcfg.opponent_id} {diff_desc}（切回游戏窗口即可自动执行）")
         if session:
             reward = f"本局领奖一次，消耗 {session.level.cost} 空闲行程" if session.claim else "不领奖"
             description = f"咖啡工坊 · {session.level.zh} · {reward}"
+        elif rcfg.activity == "coffee":
+            description = "咖啡工坊 · 单局制作，营业完成后停止"
+        elif rcfg.dry_run:
+            description = f"对手={rcfg.opponent_id}（可选难度 {stage_range}）· 显示出牌和商店建议，由你操作"
+        else:
+            description = f"对手={rcfg.opponent_id} {diff_desc}（切回游戏窗口即可自动执行）"
         self._append_log("success", "runner", f"已启动 [{mode_label}] · {description}")
 
         replay_cfg = ReplayConfig.from_env() if self._runner_factory is None else ReplayConfig(enabled=False)

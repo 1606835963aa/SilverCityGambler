@@ -65,7 +65,7 @@ No Python installation required — download the standalone Windows desktop app:
 5. Open **Quick start** to check the current window size. Click the in-game screenshot next to step 2 to enlarge the opponent selection screen. The assistant checks the picture between black bars. It pauses if it cannot confirm a 16:9 picture and resumes when the game returns to a supported layout.
 
 > [!TIP]
-> - **Administrator Elevation (Windows UIPI)**: If *Silver Palace* runs elevated, click **"Relaunch as Admin"** in the top bar so OS clicks are not blocked. Dry-Run works without elevation.
+> - **Administrator Elevation (Windows UIPI)**: **Hints Only** in Scarlet Gambit works with standard privileges. If *Silver Palace* runs as administrator, click **Relaunch as Admin** before starting automatic play or brewing.
 > - **Instant Failsafes**: **`F9`** Start/Stop · **`F12`** / **`Pause`** Emergency Stop · Flick mouse to **top-left `(0, 0)`** to abort · Alt-tabbing out pauses gently without stealing window focus.
 > - **Checksum Verification**: Because open-source builds are unsigned, Windows SmartScreen may warn on first launch. Verify via `SHA256SUMS.txt` on the release page or build directly from source below.
 > - **Portable Card Edits (`user_cards.json`)**: GUI card edits in portable EXE builds are saved to `user_cards.json` beside the EXE so upgrades never erase your local edits. If you ingested cards in v1.0.1, back up `_internal/data/cards.json` (or `data/cards.json`) as `cards-v1.0.1.json` beside the new EXE before upgrading to auto-migrate differences once while keeping the backup; copy `user_cards.json` with the EXE when moving folders.
@@ -146,14 +146,14 @@ Feel free to share what you would like to see prioritized in [GitHub Issues](htt
 ### Coffee Workshop
 
 1. Open Coffee Workshop in the Chinese game client with a 16:9 picture.
-2. Choose **Coffee Workshop** and **Live Auto** in the assistant. Pick a Daily Service ticket or select **Peak Hours**.
+2. Choose **Coffee Workshop** in the assistant. Pick a Daily Service ticket or select **Peak Hours**.
 3. Review the Free Time cost and optionally turn on **Auto-claim this session**. Click **Start brewing** or **Brew & claim**. The desktop console minimizes and the assistant selects the stage, checks its name, cost and button, then starts one session.
 
 The seven Daily Service stages award stars for revenue, speed and consecutive orders. Peak Hours reports a score, order count and elapsed time. After ingredient selection, the assistant checks whether the game serves the drink directly or asks for heating or frothing.
 
 Auto-claim defaults to off and resets on stage change or session end. In Peak Hours, **each reward costs 2 Free Time**. Leave auto-claim off to choose the quantity on the results screen. With auto-claim on, the assistant verifies the score sheet, selects **one reward** and checks the cost and balance before claiming. It never refills Free Time or retries a session.
 
-For a manual start, press **F9** on the first order’s bean and cup screen. This mode never claims rewards. Dry-Run shows the order and progress. Keep the game in front. Press **F9** to stop or **F12** for an emergency stop.
+If you started the stage manually, press **F9** on the first order’s bean and cup screen to let the assistant take over without claiming rewards. Keep the game in front. Press **F9** to stop or **F12** for an emergency stop.
 
 <details>
 <summary><b>💻 Run from Source, Headless CLI & Build Portable Windows EXE</b></summary>
@@ -174,7 +174,7 @@ python -X utf8 tools/prepare_card_ocr.py
 # 2. Launch native desktop app (or double-click launch_gui.bat)
 python -X utf8 -m scarlet_gambit.gui.app
 
-# 3. Headless CLI mode (auto-progress / read-only dry run)
+# 3. Headless CLI mode (auto-progress / Hints Only)
 python -X utf8 -m scarlet_gambit.runner.assistant --locale auto --opponent red_rose --auto-shop --auto-progress
 python -X utf8 -m scarlet_gambit.runner.assistant --dry-run
 

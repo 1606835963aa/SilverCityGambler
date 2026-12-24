@@ -769,7 +769,7 @@ textarea:focus-visible,
 }
 
 #view-console:not(.coffee-mode) .coffee-only,
-.coffee-mode :is(.cards-only, #btn-guide),
+.coffee-mode .cards-only,
 .coffee-mode .runner-config > :is(.config-grid-2, .stamina-subpanel, .toggle-row:not(.shared-config)) {
   display: none !important;
 }

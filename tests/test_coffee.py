@@ -491,6 +491,22 @@ class TestCoffeeSafety(unittest.TestCase):
                 assistant._claim_once(CoffeeSession(PEAK, allowed))
             self.assertEqual(driver.physical_clicks, expected)
 
+    def test_workshop_starts_in_live_mode_and_preserves_the_card_mode(self):
+        with tempfile.TemporaryDirectory() as root:
+            gui = GuiController(enable_hotkeys=False, enable_env_monitor=False,
+                                settings_path=Path(root) / "settings.json")
+            try:
+                for hints in (True, False, True):
+                    gui.update_config({"dry_run": hints})
+                    coffee = gui.update_config({"activity": "coffee"})
+                    self.assertFalse(coffee["dry_run"])
+                    self.assertFalse(gui.is_runner_active())
+                    self.assertEqual(coffee["claim_rewards_mode"], "off")
+                    gui.update_config({"activity": "coffee"})
+                    self.assertEqual(gui.update_config({"activity": "cards"})["dry_run"], hints)
+            finally:
+                gui.shutdown()
+
     def test_session_permission_does_not_follow_a_hotkey_or_card_setting(self):
         seen = []
         def factory(*_args):
@@ -503,8 +519,8 @@ class TestCoffeeSafety(unittest.TestCase):
             gui = GuiController(enable_hotkeys=False, enable_env_monitor=False, runner_factory=factory,
                                 settings_path=Path(root) / "settings.json")
             try:
-                gui.update_config({"activity": "coffee", "dry_run": False, "auto_focus_game": False,
-                                   "claim_rewards_mode": "drain"})
+                gui.update_config({"dry_run": True, "auto_focus_game": False, "claim_rewards_mode": "drain"})
+                gui.update_config({"activity": "coffee"})
                 with patch("scarlet_gambit.gui.controller.detect_game_window", return_value={"found": False}):
                     for start in (lambda: gui.start_runner(coffee_level="milk", coffee_claim=True),
                                   gui.toggle_runner, lambda: gui.start_runner(coffee_level="peak")):
@@ -625,7 +641,8 @@ class TestCoffeeSafety(unittest.TestCase):
                     driver.check_failsafe()
         self.assertEqual(env.send_flags, [MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP])
 
-    def test_gui_defaults_to_cards_and_locks_activity_during_run(self):
+    @patch("scarlet_gambit.gui.controller.detect_game_window", return_value={"found": False})
+    def test_gui_defaults_to_cards_and_locks_activity_during_run(self, _detect):
         with tempfile.TemporaryDirectory() as root:
             ready = threading.Event()
             def factory(cfg, hwnd, logger, on_telemetry, stop_event):

@@ -151,8 +151,8 @@
             <div class="alert-banner-content">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l8 4v6c0 5-3.5 8.5-8 10-4.5-1.5-8-5-8-10V6l8-4z" /><path d="M12 8v4" /><circle cx="12" cy="16" r="0.8" fill="currentColor" /></svg>
               <div>
-                <div class="alert-title" data-i18n="uipi_title">当前以普通权限运行（默认已安全开启「只读演练」模式）</div>
-                <div class="alert-desc" data-i18n="uipi_desc">只读演练可直接使用。如果游戏以管理员身份运行，请先点击「以管理员重启」，再使用自动实战。</div>
+                <div class="alert-title" data-i18n="uipi_title">当前以普通权限运行</div>
+                <div class="alert-desc" data-i18n="uipi_desc">如果游戏以管理员身份运行，请在使用自动操作前点击「以管理员重启」。</div>
               </div>
             </div>
             <button class="btn btn-secondary btn-sm" id="btn-banner-elevate" data-i18n="btn_elevate">以管理员重启</button>
@@ -162,7 +162,7 @@
             <button data-activity="cards" class="active" aria-pressed="true" data-i18n="activity_cards">红藤秘弈</button>
             <button data-activity="coffee" aria-pressed="false" data-i18n="activity_coffee">咖啡工坊</button>
           </div>
-          <div class="card hero-control">
+          <div class="card hero-control cards-only">
             <div class="hero-status-block">
               <div class="hero-orb" id="hero-orb">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9" /><polygon points="10 8 16 12 10 16 10 8" /></svg>
@@ -180,7 +180,7 @@
             </div>
             <div class="hero-actions">
               <div class="segmented lg" id="seg-run-mode" role="group" aria-label="Run Mode">
-                <button data-dry="true" class="active" data-i18n="mode_dry">只读演练</button>
+                <button data-dry="true" class="active" data-i18n="mode_dry">辅助提示</button>
                 <button data-dry="false" data-i18n="mode_live">自动实战</button>
               </div>
               <button class="btn btn-primary btn-lg" id="btn-start-stop">
@@ -388,7 +388,7 @@
               <div class="toggle-row shared-config">
                 <div class="toggle-text">
                   <div class="toggle-title" data-i18n="cfg_auto_focus_game">启动时自动切回游戏窗口</div>
-                  <div class="toggle-desc" data-i18n="cfg_auto_focus_game_desc">仅在「自动实战」点击开始时置顶一次游戏窗口，只读演练与运行途中绝不抢占焦点</div>
+                  <div class="toggle-desc" data-i18n="cfg_auto_focus_game_desc">仅在启动自动操作时切回游戏一次，运行中不再切换窗口。</div>
                 </div>
                 <label class="switch"><input type="checkbox" id="cfg-auto-focus-game" checked /><span class="switch-track"></span></label>
               </div>
@@ -748,7 +748,7 @@
         <li class="guide-table">
           <div>
             <h3 data-i18n="guide_where">停在「红藤秘弈」对手选择页</h3>
-            <p data-i18n="guide_table">传送到「红藤秘弈」牌桌，靠近后按 F。看到右侧的对手卡片和右下角的「挑战」就停下，让助手选择对手和难度。</p>
+            <p data-i18n="guide_table">靠近「红藤秘弈」牌桌后按 F，看到右侧的对手卡片和右下角的「挑战」就停下。</p>
           </div>
           <button class="guide-scene" id="guide-preview" aria-haspopup="dialog" aria-controls="guide-image-dialog">
             <img src="/opponent-select.webp" width="1920" height="1024" alt="" />
@@ -757,7 +757,7 @@
         </li>
         <li>
           <h3 data-i18n="guide_run">选择模式，切回游戏后按 F9</h3>
-          <p data-i18n="guide_controls">在控制台选好对手与难度。「只读演练」只给建议，「自动实战」会操作鼠标。让游戏保持在前台，无遮挡。再按 F9 停止，按 F12 急停。</p>
+          <p data-i18n="guide_controls">选「辅助提示」时，由你开局和操作，助手提供出牌和商店建议。选「自动实战」时，在控制台选好对手与难度，助手会自动操作。保持游戏在前台，无遮挡。再按 F9 停止，按 F12 急停。</p>
           <p data-i18n="guide_admin">如果能识别却点不动，点击助手顶部的「以管理员重启」。</p>
         </li>
       </ol>
