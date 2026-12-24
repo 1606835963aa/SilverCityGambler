@@ -8,6 +8,7 @@
   <link rel="icon" href="/logo.ico" />
   <link rel="stylesheet" href="/tokens.css" />
   <link rel="stylesheet" href="/styles.css" />
+  <link rel="stylesheet" href="/coffee.css" />
 </head>
 <body>
   <!-- ====================================================================
@@ -29,17 +30,17 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polygon points="6 4 20 12 6 20 6 4" /></svg>
           <span data-i18n="nav_console">挂机控制台</span>
         </button>
-        <button class="nav-item" data-view="catalog">
+        <button class="nav-item" data-view="catalog" hidden>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="7" height="16" rx="2" /><rect x="14" y="4" width="7" height="7" rx="2" /><rect x="14" y="14" width="7" height="6" rx="2" /></svg>
           <span data-i18n="nav_catalog">卡牌图鉴</span>
           <span class="nav-badge tabular" id="badge-cards">—</span>
         </button>
         <button class="nav-item" data-view="pending">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4 13V6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v7" /><path d="M4 13h5l2 3h2l2-3h5v5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-5z" /></svg>
-          <span data-i18n="nav_pending">待入库审核</span>
+          <span data-i18n="nav_pending">卡牌识别审核</span>
           <span class="nav-badge tabular" id="badge-pending">0</span>
         </button>
-        <button class="nav-item" data-view="simulator">
+        <button class="nav-item" data-view="simulator" hidden>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 20h18" /><rect x="5" y="11" width="3" height="6" rx="1" /><rect x="10.5" y="7" width="3" height="10" rx="1" /><rect x="16" y="4" width="3" height="13" rx="1" /></svg>
           <span data-i18n="nav_simulator">策略模拟</span>
         </button>
@@ -121,7 +122,7 @@
         <div class="update-banner" id="update-banner" style="display:none;" role="region" aria-label="App Update">
           <div class="update-banner-main">
             <div class="update-banner-head">
-              <span class="status-chip info tabular" id="update-ver-chip">v1.0.7</span>
+              <span class="status-chip info tabular" id="update-ver-chip">v1.1.0</span>
               <span class="update-banner-title" id="update-banner-title">发现新版本</span>
             </div>
             <div class="update-banner-notes" id="update-banner-notes"></div>
@@ -151,12 +152,16 @@
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l8 4v6c0 5-3.5 8.5-8 10-4.5-1.5-8-5-8-10V6l8-4z" /><path d="M12 8v4" /><circle cx="12" cy="16" r="0.8" fill="currentColor" /></svg>
               <div>
                 <div class="alert-title" data-i18n="uipi_title">当前以普通权限运行（默认已安全开启「只读演练」模式）</div>
-                <div class="alert-desc" data-i18n="uipi_desc">如果《白银之城》以管理员身份运行，Windows 会拦截低权限程序的鼠标点击。需要自动代打时，点击右侧按钮一键提权即可；普通权限下可正常预览、逛图鉴和跑模拟。</div>
+                <div class="alert-desc" data-i18n="uipi_desc">只读演练可直接使用。如果游戏以管理员身份运行，请先点击「以管理员重启」，再使用自动实战。</div>
               </div>
             </div>
             <button class="btn btn-secondary btn-sm" id="btn-banner-elevate" data-i18n="btn_elevate">以管理员重启</button>
           </div>
 
+          <div class="segmented lg" id="seg-activity" role="group" aria-label="Activity">
+            <button data-activity="cards" class="active" aria-pressed="true" data-i18n="activity_cards">红藤秘弈</button>
+            <button data-activity="coffee" aria-pressed="false" data-i18n="activity_coffee">咖啡工坊</button>
+          </div>
           <div class="card hero-control">
             <div class="hero-status-block">
               <div class="hero-orb" id="hero-orb">
@@ -185,7 +190,85 @@
             </div>
           </div>
 
-          <div class="metrics-grid">
+          <section class="coffee-only workshop" aria-labelledby="workshop-title">
+            <svg class="workshop-symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+              <defs>
+                <symbol id="brew-cup" viewBox="0 0 40 40">
+                  <g fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M5 16q1 15 13 15t13-15M6 33q12 5 25 0M31 17c10-4 9 7-2 8"/>
+                    <ellipse cx="18" cy="16" rx="13" ry="3.3"/>
+                    <path d="M16 13C7 8 19 7 16 2m6 10c-5-4 4-5 2-9M9 21q1 5 6 7"/>
+                  </g>
+                </symbol>
+                <symbol id="brew-leaf" viewBox="0 0 24 24">
+                  <path fill="currentColor" d="M3 21q0-5 4-9Q1 9 3 4l5 3L9 1q5 1 6 7l3-5q5 4 2 10-5-3-9 0-1 6-8 8Zm1-2q4-2 5-6-4 2-5 6Z" fill-rule="evenodd"/>
+                </symbol>
+                <symbol id="brew-time" viewBox="0 0 24 24">
+                  <g transform="rotate(22 12 12)" stroke="currentColor" stroke-width="1.5" fill="none">
+                    <path d="M5 3h14v5q-3 2 0 4v9H5v-9q3-2 0-4ZM8 7h8M8 14h8m-8 3h5"/>
+                  </g>
+                </symbol>
+              </defs>
+            </svg>
+            <header class="workshop-heading">
+              <h2 id="workshop-title"><svg aria-hidden="true"><use href="#brew-cup"/></svg><span data-i18n="activity_coffee">咖啡工坊</span></h2>
+              <div class="workshop-tabs" role="group" aria-labelledby="workshop-title">
+                <button type="button" data-service="daily" aria-pressed="true" data-i18n="coffee_daily">日常营业</button>
+                <button type="button" data-service="peak" aria-pressed="false" data-i18n="coffee_peak">峰值营业</button>
+              </div>
+            </header>
+            <div class="workshop-body">
+              <div class="workshop-levels" id="coffee-levels" role="group" aria-labelledby="workshop-title"></div>
+              <div class="workshop-peak-art" aria-hidden="true"></div>
+              <div class="workshop-board">
+                <div class="workshop-copy">
+                  <div class="workshop-index" id="coffee-level-number"></div>
+                  <h3 id="coffee-level-title"></h3>
+                  <h4 id="coffee-objective-title"></h4>
+                  <ul id="coffee-objectives"></ul>
+                </div>
+                <section class="coffee-only" id="coffee-progress" hidden>
+                  <div class="card-header">
+                    <h3 class="card-title" data-i18n="coffee_order">当前订单</h3>
+                    <span class="card-caption" id="coffee-status" role="status"></span>
+                  </div>
+                  <div id="coffee-ticket"></div>
+                  <ol class="coffee-steps" id="coffee-steps">
+                    <li data-stage="beans" data-i18n="coffee_beans">选豆与杯型</li>
+                    <li data-stage="extras" data-i18n="coffee_extras">加配料</li>
+                    <li data-stage="heat" data-i18n="coffee_heat">控火</li>
+                    <li data-stage="froth" data-i18n="coffee_froth">打发</li>
+                  </ol>
+                  <div id="coffee-meter" hidden>
+                    <div id="coffee-zone"></div>
+                    <div id="coffee-pointer"></div>
+                  </div>
+                </section>
+                <label class="workshop-reward" for="coffee-claim">
+                  <svg class="workshop-coin" viewBox="0 0 52 52" aria-hidden="true">
+                    <g fill="#393037" stroke="#ecd4a6" stroke-width="1.5" transform="rotate(-22 26 26)">
+                      <ellipse cx="24" cy="28" rx="16" ry="20"/>
+                      <ellipse cx="28" cy="27" rx="16" ry="20" fill="#735237"/>
+                      <ellipse cx="28" cy="27" rx="13" ry="17" stroke-dasharray="1 2.2"/>
+                      <path d="M28 15q1 11 10 12-9 1-10 12-1-11-10-12 9-1 10-12Z" fill="#efcf88"/>
+                    </g>
+                  </svg>
+                  <span class="workshop-reward-copy">
+                    <strong id="coffee-reward-label">本局自动领奖</strong>
+                    <span><svg aria-hidden="true"><use href="#brew-time"/></svg><span id="coffee-cost"></span></span>
+                  </span>
+                  <span class="switch"><input type="checkbox" id="coffee-claim" role="switch" disabled autocomplete="off" /><span class="switch-track"></span></span>
+                </label>
+                <div class="workshop-footer">
+                  <div role="status" id="coffee-notice"></div>
+                  <button type="button" id="btn-coffee-once" disabled><span id="coffee-launch-label"></span></button>
+                </div>
+              </div>
+            </div>
+            <div class="workshop-tip" data-i18n="coffee_takeover">已手动开局？首张订单出现后按 F9 接管，结算时不领奖。</div>
+          </section>
+
+          <div class="metrics-grid cards-only">
             <div class="metric-card">
               <div class="metric-label" data-i18n="m_round">当前回合</div>
               <div class="metric-value-row">
@@ -219,7 +302,7 @@
           <div class="console-grid">
             <div class="stack-lg">
               <!-- Live Telemetry & Hand -->
-              <div class="card">
+              <div class="card cards-only">
                 <div class="card-header">
                   <h3 class="card-title" data-i18n="sec_live_board">实时手牌与决策透视</h3>
                   <span class="card-caption tabular" id="live-locale-tag">识别 · 自动双语</span>
@@ -245,10 +328,10 @@
             </div>
 
             <!-- Configuration Panel -->
-            <div class="card">
+            <div class="card runner-config">
               <div class="card-header">
                 <h3 class="card-title" data-i18n="sec_config">运行参数</h3>
-                <span class="card-caption" data-i18n="cfg_autosave">修改即时生效</span>
+                <span class="card-caption cards-only" data-i18n="cfg_autosave">修改即时生效</span>
               </div>
 
               <div class="config-grid-2">
@@ -302,7 +385,7 @@
                 <div class="stamina-hint" id="cfg-claim-hint"></div>
               </div>
 
-              <div class="toggle-row">
+              <div class="toggle-row shared-config">
                 <div class="toggle-text">
                   <div class="toggle-title" data-i18n="cfg_auto_focus_game">启动时自动切回游戏窗口</div>
                   <div class="toggle-desc" data-i18n="cfg_auto_focus_game_desc">仅在「自动实战」点击开始时置顶一次游戏窗口，只读演练与运行途中绝不抢占焦点</div>
@@ -364,7 +447,7 @@
         <!-- ==============================================================
              VIEW 2: CARD CATALOG
              ============================================================== -->
-        <section class="view-panel" id="view-catalog">
+        <section class="view-panel" id="view-catalog" hidden>
           <div class="catalog-toolbar">
             <div class="segmented lg" id="seg-cat-filter" role="group" aria-label="Category Filter">
               <button data-cat="all" class="active" data-i18n="cat_all">全部</button>
@@ -393,17 +476,18 @@
             <div class="empty-icon-wrap" aria-hidden="true">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5" /></svg>
             </div>
-            <h2 class="empty-title" data-i18n="pending_empty_title">当前没有待审核的新卡牌</h2>
-            <p class="empty-desc" data-i18n="pending_empty_desc">运行助手逛商店时，如果遇到卡库里尚未收录的新卡，系统会自动去重并截取无 UID 卡牌图加入这里，方便你一键补充中英文名与效果。</p>
+            <h2 class="empty-title" data-i18n="pending_empty_title">当前没有待审核的识别记录</h2>
+            <p class="empty-desc" data-i18n="pending_empty_desc">助手无法确认商店卡牌时，会在这里保留卡面截图和识别文字。</p>
             <button class="btn btn-primary" id="btn-manual-add-card" data-i18n="btn_manual_add">手动录入新卡牌</button>
           </div>
 
           <div id="pending-workbench" class="pending-layout" style="display:none;">
             <div class="card card-compact">
               <div class="card-header" style="margin-bottom:12px;">
-                <h3 class="card-title" data-i18n="pending_queue_title">待审核队列</h3>
+                <h3 class="card-title" data-i18n="pending_queue_title">待审核记录</h3>
                 <button class="btn btn-ghost btn-sm" id="btn-manual-add-card-2" data-i18n="btn_manual_add_short">+ 手动新增</button>
               </div>
+              <p class="card-caption" id="pending-summary"></p>
               <div class="pending-list" id="pending-list"></div>
             </div>
 
@@ -416,7 +500,7 @@
               <div class="modal-card-hero" id="pending-preview-wrap" style="display:none;">
                 <img class="modal-card-art" id="pending-preview-img" alt="Pending card crop" />
                 <div>
-                  <div class="meta-k" data-i18n="pending_ocr_raw">商店 OCR 原文</div>
+                  <div class="meta-k" data-i18n="pending_ocr_raw">商店识别原文</div>
                   <div class="meta-v" id="pending-ocr-text" style="margin-top:4px; line-height:1.5;">—</div>
                   <div class="card-caption tabular" id="pending-meta-line" style="margin-top:8px;">—</div>
                 </div>
@@ -486,7 +570,7 @@
         <!-- ==============================================================
              VIEW 4: STRATEGY SANDBOX SIMULATOR
              ============================================================== -->
-        <section class="view-panel" id="view-simulator">
+        <section class="view-panel" id="view-simulator" hidden>
           <div class="card" style="margin-bottom:24px;">
             <div class="sim-controls-bar" style="margin-bottom:0;">
               <div class="field-group">
@@ -702,7 +786,7 @@
       <div class="modal-header">
         <div>
           <h2 class="card-title" id="upd-modal-title" style="font-size:18px;" data-i18n="upd_modal_title">软件更新与镜像设置</h2>
-          <div class="card-caption tabular" id="upd-modal-ver">当前版本 v1.0.7</div>
+          <div class="card-caption tabular" id="upd-modal-ver">当前版本 v1.1.0</div>
         </div>
         <button class="btn btn-ghost btn-icon" id="btn-close-update-modal" aria-label="Close">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12" /></svg>
@@ -711,7 +795,7 @@
       <div class="upd-changelog-wrap" id="upd-changelog-wrap">
         <div class="upd-changelog-head">
           <span class="field-label" style="margin:0;" data-i18n="upd_changelog_title">更新日志</span>
-          <span class="status-chip info tabular" id="upd-changelog-badge">v1.0.7</span>
+          <span class="status-chip info tabular" id="upd-changelog-badge">v1.1.0</span>
         </div>
         <div class="upd-changelog-box" id="upd-changelog-box"></div>
       </div>

@@ -164,6 +164,7 @@ class RunnerConfig:
     save_unknown_cards: bool = True
     auto_focus_game: bool = True
     dry_run: bool = False
+    activity: str = "cards"
 
 
 class ScarletGambitAssistant:
@@ -764,6 +765,8 @@ class ScarletGambitAssistant:
         for offer in offers:
             if offer.sold_out or offer.card_id is not None:
                 continue
+            if self.card_db.is_known_shop_capture(offer.raw_name, offer.category):
+                continue
             sx0, sy0, sx1, sy1 = SHOP_SLOT_BOXES[offer.slot_index]
             phash = ""
             card_rel = ""
@@ -786,7 +789,14 @@ class ScarletGambitAssistant:
             if self.deduper.is_duplicate(offer.raw_name, effect_ocr, phash, self.current_round, offer.slot_index):
                 continue
 
-            # Save ONLY the cropped card box (zero full-screen UID!)
+            # Re-read the original frame only for a new, unresolved capture. Leave the planner's offer untouched.
+            reread = getattr(self.frame_source, "recognize_shop_review", None)
+            if rgb1080 is not None and callable(reread):
+                title, first_line = reread(rgb1080, offer.slot_index)
+                if self.card_db.is_known_shop_capture(title, offer.category, first_line):
+                    continue
+
+            # Persist only the cropped card box and only for the writer that won the queue lock.
             if rgb1080 is not None:
                 shot_dir = self.cfg.pending_dir / "crops"
                 shot_dir.mkdir(parents=True, exist_ok=True)
@@ -795,7 +805,6 @@ class ScarletGambitAssistant:
                 bgr = cv2.cvtColor(crop, cv2.COLOR_RGB2BGR)
                 ok, buf = cv2.imencode(".png", bgr)
                 if ok:
-                    (shot_dir / fname).write_bytes(buf.tobytes())
                     card_rel = f"crops/{fname}"
 
             rec = self.deduper.enqueue(
@@ -810,6 +819,8 @@ class ScarletGambitAssistant:
                 locale=self.active_locale_key,
             )
             if rec:
+                if card_rel:
+                    (self.cfg.pending_dir / card_rel).write_bytes(buf.tobytes())
                 self.log(f"[unknown] queued {rec['id']} slot={offer.slot_index} cat={offer.category} name={offer.raw_name!r}")
 
     def _estimate_next_threshold(self, next_round: int) -> int:
@@ -3166,6 +3177,9 @@ class LiveWindowFrameSource:
 
     def invalidate_shop_cache(self) -> None:
         self.ocr.invalidate_shop_cache()
+
+    def recognize_shop_review(self, rgb: np.ndarray, slot_index: int) -> tuple[str, str]:
+        return self.ocr.recognize_shop_review(rgb, slot_index)
 
     def recognize_informant_popup(self, rgb: np.ndarray, slot_cy: int) -> list[dict[str, Any]]:
         return self.ocr.recognize_informant_popup(rgb, slot_cy)

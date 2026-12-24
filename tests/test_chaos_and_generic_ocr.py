@@ -228,7 +228,7 @@ class GenericCardCompilerTests(unittest.TestCase):
         self.assertEqual(boosted.chips, base.chips + 22)
 
     def test_compile_and_score_unseen_disjoint_set_card(self) -> None:
-        """Unregistered '互斥集' triggers +60 chips on distinct ranks >= 2, NOT on pairs."""
+        """The generic disjoint-set rule awards +60 chips for distinct scoring ranks."""
         cdef = parse_generic_card(
             raw_name="互斥集",
             effect_body="若打出的可计分传闻不少于2张且点数各不相同时 +60传闻 狡猾：可信度+10",
@@ -346,7 +346,7 @@ class GenericCardCompilerTests(unittest.TestCase):
     def test_parse_shop_offers_auto_registers_unseen_card_end_to_end(self) -> None:
         sx0, sy0, sx1, sy1 = SHOP_SLOT_BOXES[0]
         ocr_lines = [
-            _ocr_line("互斥集", sx0 + 170, sy0 + 14, w=90, h=24),
+            _ocr_line("未收录数列", sx0 + 170, sy0 + 14, w=90, h=24),
             _ocr_line("普通", sx0 + 380, sy0 + 14, w=50, h=20),
             _ocr_line("若打出的可计分传闻不少于2张且点数各不相同时", sx0 + 170, sy0 + 60, w=290, h=22),
             _ocr_line("+60传闻", sx0 + 170, sy0 + 88, w=90, h=22),

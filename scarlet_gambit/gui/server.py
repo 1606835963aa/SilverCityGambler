@@ -259,7 +259,10 @@ class LocalGuiServer:
                     self._send_json({"ok": True, "config": cfg})
                     return
                 if path == "/api/runner/start":
-                    self._send_json(ctrl.start_runner())
+                    self._send_json(ctrl.start_runner(
+                        coffee_level=body.get("coffee_level", ""),
+                        coffee_claim=body.get("coffee_claim", False),
+                    ))
                     return
                 if path == "/api/runner/stop":
                     self._send_json(ctrl.stop_runner())

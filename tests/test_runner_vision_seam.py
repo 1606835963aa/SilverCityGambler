@@ -111,6 +111,7 @@ def make_readable_hand_frame(
 class TestRunnerVisionDataSeam(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
+        cls._tmp_parent_existed = TMP_TEST_DIR.parent.exists()
         cls.db = CardDatabase.load()
         cls.rules = load_rules()
         cls.locales = load_all_locales()
@@ -121,7 +122,7 @@ class TestRunnerVisionDataSeam(unittest.TestCase):
         if TMP_TEST_DIR.exists():
             shutil.rmtree(TMP_TEST_DIR, ignore_errors=True)
         tmp_parent = REPO_ROOT / "tmp"
-        if tmp_parent.exists() and not any(tmp_parent.iterdir()):
+        if not self._tmp_parent_existed and tmp_parent.exists() and not any(tmp_parent.iterdir()):
             tmp_parent.rmdir()
 
     def test_bug1_parse_round_never_reads_52_from_next_round_and_deck(self) -> None:

@@ -8,8 +8,9 @@ import re
 import sys
 import threading
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass, field
-from typing import Any, Callable, Literal, Protocol
+from typing import Any, Callable, Iterator, Literal, Protocol
 
 import numpy as np
 
@@ -111,6 +112,15 @@ class FakeInputSink:
         px, py = self.viewport.to_physical(lx, ly)
         self.actions.append(RecordedAction("click", (lx, ly), reason))
         self.physical_clicks.append((px, py))
+
+    @contextmanager
+    def hold(self, lx: float, ly: float, reason: str = "") -> Iterator[None]:
+        self.check_failsafe()
+        self.actions.append(RecordedAction("down", (lx, ly), reason))
+        try:
+            yield
+        finally:
+            self.actions.append(RecordedAction("up", (lx, ly), reason))
 
     def drag(self, lx0: float, ly0: float, lx1: float, ly1: float, reason: str = "") -> None:
         self.check_failsafe()
@@ -464,6 +474,21 @@ class Win32InputDriver:
             self.blocked_inputs += 1
             return False
         return True
+
+    @contextmanager
+    def hold(self, lx: float, ly: float, reason: str = "") -> Iterator[None]:
+        """Allow a visually controlled press across captures, always paired with mouse up."""
+        self.check_failsafe()
+        if self.dry_run:
+            yield
+            return
+        viewport = self.get_viewport()
+        self._move(*viewport.to_physical(lx, ly))
+        self._press(viewport)
+        try:
+            yield
+        finally:
+            self._release()
 
     def click(self, lx: float, ly: float, reason: str = "") -> None:
         self.check_failsafe()

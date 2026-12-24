@@ -106,7 +106,8 @@ def hand_condition(prefix: str, locales: Sequence[LocalePack]) -> Condition | No
     # The minimum count and distinctness together quantify the same set of scoring cards.
     distinct = re.fullmatch(
         r"(?:打出的)?(?:可计分的?|参与计分的?)?传闻(?:不少于|至少|>=)\s*([1-5])\s*张(?:且|并且)点数各不相同|"
-        r"(?:at least )([1-5]) (?:scoring cards with )?distinct ranks", text, re.I,
+        r"at least ([1-5]) (?:(?:scoring cards with )?distinct ranks|cards score and all scoring ranks are distinct)",
+        text, re.I,
     )
     if distinct:
         return {"distinct_scoring_ranks_min": int(distinct[1] or distinct[2])}

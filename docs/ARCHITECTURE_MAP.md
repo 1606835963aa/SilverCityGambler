@@ -5,9 +5,9 @@ High-level module map and **symbol-only** navigation index (no volatile line num
 ## Module Overview
 
 ### `scarlet_gambit/` — Core & Support
-- `data_loader.py` — `CardDatabase`, `CardDef`, `LocalePack`, `load_rules`, `load_all_locales`, `normalize_text`.
+- `data_loader.py` — `CardDatabase`, `CardDef`, `LocalePack`, `load_rules`, `load_all_locales`, `normalize_text`. `CardDatabase.is_known_shop_capture` filters review records independently of purchase decisions. `UnknownQueueDeduper` checks pending and reviewed captures.
 - `paths.py` — Unified `app_root()`, `resource_path()`, `is_frozen()` for source and PyInstaller runs.
-- `pending_queue.py` — Cross-process locked JSONL storage (`read_queue`, `append_record`, `update_queue_status`).
+- `pending_queue.py` — Cross-process locked JSONL storage (`read_queue`, `append_record`, `update_queue_status`). The final duplicate check and append share one lock.
 - `settings_store.py` — Unified user settings JSON outside WebView2 privilege-isolated profiles (`SettingsStore`, `validate_mirror_prefix`).
 - `updater.py` — GitHub Releases auto-updater (`AppUpdater`, `HttpsOnlyRedirectHandler`, `is_trusted_release_download_url`, `parse_semver`).
 
@@ -30,6 +30,8 @@ High-level module map and **symbol-only** navigation index (no volatile line num
 - `cards_vision.py` — `HandVisionReader` fits a slot grid to the card row and checks rank alignment against the HUD count. Silver Chaos faces, unreadable occupied slots and gaps have distinct outcomes.
 - `shop_vision.py` — `CardIconBank`, `HudDigitBank`, slot border classification, artwork matching, color pHash, `detect_fated_informant_slots` (purple hourglass visual check), and `locate_informant_after_drag`. Bilingual offers and `parse_informant_popup` share the same counter reader, `_read_growth_state`.
 - `stage_vision.py` — Visual checkmark/lock scanner for Level Selection (`inspect_level_select_stages`, `pick_next_uncleared_stage`).
+- `coffee.py` — `read_coffee_frame` checks the brewing HUD, reads the first order and selected options, and measures the heat or frothing gauge.
+- `coffee_menu.py` — Stage names, goals and Free Time costs. `menu_action` checks the active tab, ticket and stage details. `read_peak_summary` and `read_peak_quantity` check the Peak Hours results and reward quantity. `read_settlement` checks the reward controls, cost and balance.
 
 ### `scarlet_gambit/runner/` — Automation Orchestrator
 - `input_driver.py` — `game_viewport` measures the client. `capture_game_area` checks its pixels before cropping. `UnsupportedViewport` pauses the runner. Input rechecks the window geometry before mouse down. Other entry points include `InputSink`, `FakeInputSink`, `Win32InputDriver`, `detect_game_window`, `_get_window_exe_name`, `focus_game_window`, `FailsafeTriggered`, `FocusLost`.
@@ -38,6 +40,7 @@ High-level module map and **symbol-only** navigation index (no volatile line num
 - `state_sync.py` — `InformantSyncTracker`, `apply_visual_fated_badges`, `inspect_owned_informants_in_shop` and `refresh_growth_totals`. Full inspection requires a complete ordered inventory. Two matching readings can correct a projected total. Additive growth must advance in whole steps from its last confirmed value. A shop reroll only requests checks for counters affected by rerolls.
 - `replay_recorder.py` — Headless CLI/env-only black-box ring-buffer recorder (`ReplayConfig`, `ReplayRecorder`, `RecordingInputSink`, `resolve_cli_replay_config`).
 - `assistant.py` — Main live/headless runner (see symbol map below).
+- `coffee.py` — `CoffeePlan` waits for visual confirmation of selections. `CoffeeAssistant` handles one session and releases held input on exit. Only an explicit `CoffeeSession` selects a stage and starts brewing. Reward permission is scoped to this session.
 
 ### `scarlet_gambit/gui/` & `scarlet_gambit/feedback/`
 - `gui/app.py` — Native Edge WebView2 (`pywebview`) desktop launcher with browser fallback.
@@ -79,7 +82,7 @@ High-level module map and **symbol-only** navigation index (no volatile line num
 ### `scarlet_gambit/gui/web/app.js`
 - **Core Helpers**: `t`, `escapeHtml`, `apiGet`, `apiPost`, `showToast`.
 - **Shell, Theme & i18n**: `applyTheme`, `applyLang`, `updateTopbarTitle`, `switchView`, `setMiniMode`.
-- **Console & Live State**: `populateMetaSelects`, `syncDifficultyOptions`, `updateConfigFieldHints`, `renderSnapshot`, `renderLogs`.
+- **Console & Live State**: `populateMetaSelects`, `syncDifficultyOptions`, `updateConfigFieldHints`, `renderWorkshop`, `renderCoffee`, `renderSnapshot`, `renderLogs`.
 - **Catalog, Pending & Simulator Views**: `loadCards`, `renderCatalog`, `openCardModal`, `loadPending`, `renderPendingView`, `renderSimulation`.
 - **Guide, Updater & Feedback Views**: `openGuide`, `renderAppMeta`, `renderUpdateBanner`, `loadFeedback`, `renderFeedbackView`.
 - **Bootstrap & Wiring**: `bindEvents`, `connectEventStream`, `bootstrap`.
@@ -89,7 +92,9 @@ High-level module map and **symbol-only** navigation index (no volatile line num
 - `test_runner_vision_seam.py` — End-to-end headless `ScarletGambitAssistant` + vision + state machine + shop/Wax Seal/settlement seams.
 - `test_observation_contracts.py` — Capture/input alignment, hand grid and special faces, manual control, action acknowledgement, shop evidence and feedback context.
 - `test_input_ocr_seam.py` — `Win32InputDriver` focus/PID/UIPI guards and `PersistentWinRTOcr` lifecycle/fallback.
+- `test_coffee.py` — Coffee Workshop navigation, order recognition, brewing controls, reward verification, input release and activity switching.
 - `test_gui_api.py` — `GuiController`, local HTTP/SSE API, catalog overlay, and pending queue review.
+- `test_shop_review.py` — Printed rules, shop capture review and duplicate detection across writers and restarts.
 - `test_feedback_updater_star.py` — `SettingsStore`, `AnomalyCollector`, `AppUpdater` (SHA-256, Zip Slip, safe PowerShell handoff).
 - `test_replay_recorder_seam.py` — Headless `ReplayRecorder` ring buffer, redaction, and crash dumps.
 - `test_review_v102.py` — Windows hardening, `PortableCards` overlay, and concurrency regressions.

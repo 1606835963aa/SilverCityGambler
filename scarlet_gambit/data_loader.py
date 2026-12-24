@@ -288,6 +288,32 @@ class CardDatabase:
         name = normalize_text(raw_name)
         return self._exact_index.get(name) or self._alias_index.get(name)
 
+    def is_known_shop_capture(self, title: str, category: str, first_line: str = "") -> bool:
+        """Filter review captures only. An identified title is not evidence that an offer is safe to buy."""
+        known = self.lookup_exact(title)
+        if known is not None:
+            return category in ("unknown", known.category)
+        if category not in ("unknown", "lager"):
+            return False
+
+        # A tooltip can obscure the title or push a complete upgrade rule into the title band.
+        # Different lagers share numeric bonuses, so require the hand type and both bonuses.
+        heading = normalize_text(title)
+        rule = normalize_text(first_line)
+        if not heading and not rule:
+            return False
+        for card in self.by_category("lager"):
+            for lang, text in card.effect_text.items():
+                expected = normalize_text(text)
+                if not expected:
+                    continue
+                if heading == expected:
+                    return True
+                name = normalize_text(card.name.get(lang, ""))
+                if rule == expected and (not heading or (name and heading.endswith(name) and len(heading) == len(name) + 1)):
+                    return True
+        return False
+
     def lookup(
         self,
         raw_name: str,
@@ -366,6 +392,16 @@ class UnknownQueueDeduper:
     def reset_shop_session(self) -> None:
         self._session_slots.clear()
 
+    @staticmethod
+    def _matches(item: dict[str, Any], name: str, effect_text: str, color_phash: str) -> bool:
+        # Reviewed records also identify cards when the same shop item reappears.
+        if name and name == normalize_text(item.get("name_guess") or item.get("名称猜测") or ""):
+            return True
+        previous = item.get("effect_ocr") or item.get("OCR原文") or ""
+        if effect_text and previous and text_bigram_similarity(effect_text, previous) >= 0.72:
+            return True
+        return hamming_distance_hex(color_phash, item.get("color_phash", "")) <= 10
+
     def is_duplicate(
         self,
         name_guess: str,
@@ -378,22 +414,7 @@ class UnknownQueueDeduper:
             return True
 
         norm_name = normalize_text(name_guess)
-        eff_fp = compute_effect_fingerprint(effect_text)
-
-        for item in self.entries:
-            ex_name = normalize_text(item.get("name_guess") or item.get("名称猜测") or "")
-            if norm_name and ex_name and norm_name == ex_name:
-                return True
-
-            ex_eff = item.get("effect_ocr") or item.get("OCR原文") or ""
-            if eff_fp and ex_eff and text_bigram_similarity(effect_text, ex_eff) >= 0.72:
-                return True
-
-            ex_hash = item.get("color_phash", "")
-            if color_phash and ex_hash and hamming_distance_hex(color_phash, ex_hash) <= 10:
-                return True
-
-        return False
+        return any(self._matches(item, norm_name, effect_text, color_phash) for item in self.entries)
 
     def enqueue(
         self,
@@ -427,7 +448,12 @@ class UnknownQueueDeduper:
             "card_image_rel": card_image_rel,
             "status": "pending",
         }
-        append_record(self.queue_path, record)
+        name = normalize_text(name_guess)
+        if not append_record(
+            self.queue_path, record, skip_if=lambda item: self._matches(item, name, effect_ocr, color_phash)
+        ):
+            self.entries = read_queue(self.queue_path)
+            return None
         self.entries.append(record)
         if slot_index >= 0:
             self._session_slots.add((round_num, slot_index))

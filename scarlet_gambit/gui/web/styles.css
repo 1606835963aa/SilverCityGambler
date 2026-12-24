@@ -159,6 +159,11 @@ textarea:focus-visible,
   gap: 2px;
 }
 
+.nav-item[hidden],
+.view-panel[hidden] {
+  display: none !important;
+}
+
 .nav-item {
   display: flex;
   align-items: center;
@@ -759,6 +764,85 @@ textarea:focus-visible,
    View 1: Console (Dashboard)
    ========================================================================== */
 
+#seg-activity {
+  margin-bottom: var(--space-4);
+}
+
+#view-console:not(.coffee-mode) .coffee-only,
+.coffee-mode :is(.cards-only, #btn-guide),
+.coffee-mode .runner-config > :is(.config-grid-2, .stamina-subpanel, .toggle-row:not(.shared-config)) {
+  display: none !important;
+}
+
+#coffee-ticket {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 72px;
+  padding: var(--space-4);
+  border-radius: var(--radius-md);
+  background: var(--surface-inset);
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+}
+
+#coffee-ticket span {
+  padding: 6px 12px;
+  background: var(--surface-card);
+  color: var(--text-primary);
+  border-radius: var(--radius-sm);
+  font-weight: var(--weight-medium);
+}
+
+#coffee-ticket .selected, .coffee-steps .current {
+  color: var(--status-success-text);
+  background: var(--status-success-bg);
+}
+
+.coffee-steps {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  margin: var(--space-4) 0 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: step;
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+}
+
+.coffee-steps li {
+  flex: 1;
+  padding: var(--space-2) var(--space-1);
+  border-radius: var(--radius-sm);
+  text-align: center;
+  background: var(--surface-subtle);
+}
+
+.coffee-steps li::before {
+  counter-increment: step;
+  content: counter(step) "  ";
+  font-weight: var(--weight-bold);
+}
+
+#coffee-meter {
+  position: relative;
+  margin: var(--space-4) 0 var(--space-1);
+  height: 8px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-subtle);
+}
+
+#coffee-zone, #coffee-pointer {
+  position: absolute;
+  transform: translateX(-50%);
+  border-radius: var(--radius-pill);
+}
+
+#coffee-zone { height: 100%; background: var(--status-success-dot); }
+#coffee-pointer { top: -4px; height: 16px; width: 4px; background: var(--text-primary); }
+
 .hero-control {
   display: flex;
   align-items: center;
@@ -1250,6 +1334,14 @@ textarea:focus-visible,
   gap: var(--space-2);
 }
 
+#pending-summary {
+  margin: 0 0 var(--space-3);
+}
+
+#pending-summary:empty {
+  display: none;
+}
+
 .pending-item {
   display: flex;
   align-items: center;
@@ -1270,12 +1362,27 @@ textarea:focus-visible,
 }
 
 .pending-item img {
-  width: 46px;
-  height: 60px;
+  width: 76px;
+  height: 42px;
   border-radius: 6px;
-  object-fit: cover;
+  object-fit: contain;
   background: var(--surface-subtle);
   flex-shrink: 0;
+}
+
+#pending-preview-wrap {
+  flex-direction: column;
+  gap: var(--space-3);
+  overflow-wrap: anywhere;
+}
+
+#pending-preview-img {
+  width: auto;
+  max-width: 100%;
+  height: auto;
+  max-height: 240px;
+  object-fit: contain;
+  align-self: flex-start;
 }
 
 .empty-state {

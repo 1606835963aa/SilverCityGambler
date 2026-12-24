@@ -9,7 +9,7 @@ import threading
 import time
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Callable, Iterator
 
 
 _thread_lock = threading.Lock()
@@ -86,9 +86,16 @@ def read_queue(path: Path) -> list[dict[str, Any]]:
         return _read_unlocked(path)
 
 
-def append_record(path: Path, record: dict[str, Any]) -> None:
+def append_record(
+    path: Path, record: dict[str, Any], *, skip_if: Callable[[dict[str, Any]], bool] | None = None,
+) -> bool:
+    """Check for captures added by other writers under the same lock as the append."""
     data = _encode(record)
     with _locked(path), path.open("a+b") as dst:
+        if skip_if is not None:
+            dst.seek(0)
+            if any(skip_if(item) for line in dst if (item := _decode(line)) is not None):
+                return False
         dst.seek(0, os.SEEK_END)
         if dst.tell():
             dst.seek(-1, os.SEEK_END)
@@ -96,6 +103,7 @@ def append_record(path: Path, record: dict[str, Any]) -> None:
                 data = b"\n" + data
             dst.seek(0, os.SEEK_END)
         dst.write(data)
+        return True
 
 
 def update_queue_status(path: Path, ids: set[str], status: str) -> bool:

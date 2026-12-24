@@ -4,8 +4,9 @@
 
 # Silver City Gambler · 白银城赌神
 
-**Open-source strategy engine, bilingual vision recognizer & sequential auto-progression desktop app**  
-**for *Scarlet Gambit* (红藤秘弈 · Balatro-like card minigame) in *Silver Palace* (《白银之城》)**
+**Desktop assistant for Scarlet Gambit and Coffee Workshop in Silver Palace**
+
+Scarlet Gambit supports English and Chinese card recognition and automatic progression. Coffee Workshop supports stage selection and single-session brewing in the Chinese game client.
 
 <p>
   <a href="README.md">简体中文</a> &nbsp;|&nbsp; <b>English</b>
@@ -40,20 +41,9 @@
 
 ---
 
-<table>
-  <tr>
-    <td width="50%" align="center">
-      <img src="docs/images/preview_catalog_dark.webp" alt="Silver City Gambler Dark Mode Card Catalog" />
-      <br />
-      <sub><b>Dark Mode · Bilingual Card Catalog</b> (83 cards · 54 UID-free artworks)</sub>
-    </td>
-    <td width="50%" align="center">
-      <img src="docs/images/preview_console_light.webp" alt="Silver City Gambler Light Mode Console" />
-      <br />
-      <sub><b>Light Mode · Control Console</b> (Auto I → VIII progression · Live hand & strategy overlay)</sub>
-    </td>
-  </tr>
-</table>
+<p align="center">
+  <img src="docs/images/preview_console_light.webp" alt="Silver City Gambler Light Mode Console" />
+</p>
 
 > [!IMPORTANT]
 > - **Pure Vision · Zero Intrusion**: Built strictly on screen capture, local Windows WinRT OCR, and OS-level mouse input (`SendInput`). **No memory reading, DLL injection, packet interception, or anti-cheat bypass.**
@@ -68,14 +58,14 @@
 
 No Python installation required — download the standalone Windows desktop app:
 
-1. Download `SilverCityGambler-v1.0.7-win64.zip` from **[GitHub Releases](https://github.com/1606835963aa/SilverCityGambler/releases/latest)**.
+1. Download `SilverCityGambler-v1.1.0-win64.zip` from **[GitHub Releases](https://github.com/1606835963aa/SilverCityGambler/releases/latest)**.
 2. **Extract the entire ZIP** to any folder (both ASCII and CJK paths supported), then double-click **`SilverCityGambler.exe`** to open the native desktop app (no browser tab, no console window).
 3. **A 16:9 game picture is required.** Outside combat, press Esc → Settings → Graphics → Basic. Use Full Screen on a 16:9 display. On other displays, choose Windowed and apply a 16:9 resolution that fits. For example, on a 2560×1600 screen, try 2560×1440 or 1920×1080. Leave your Windows resolution unchanged.
-4. Press **F** at the *Scarlet Gambit* table. Stay on the opponent screen with **Challenge** at the bottom right. Choose an opponent, difficulty and **Live Auto** or **Dry-Run** in the console, return to the game and press **F9**.
+4. For [Coffee Workshop](#coffee-workshop), open stage selection in the game, pick a stage in the assistant and click **Start brewing**. For *Scarlet Gambit*, press **F** at the table. Stay on the opponent screen with **Challenge** at the bottom right. Choose an opponent, difficulty and mode in the console, return to the game and press **F9**.
 5. Open **Quick start** to check the current window size. Click the in-game screenshot next to step 2 to enlarge the opponent selection screen. The assistant checks the picture between black bars. It pauses if it cannot confirm a 16:9 picture and resumes when the game returns to a supported layout.
 
 > [!TIP]
-> - **Administrator Elevation (Windows UIPI)**: If *Silver Palace* runs elevated, click **"Relaunch as Admin"** in the top bar so OS clicks are not blocked. Previewing, browsing the Card Catalog, and running offline simulations work without elevation.
+> - **Administrator Elevation (Windows UIPI)**: If *Silver Palace* runs elevated, click **"Relaunch as Admin"** in the top bar so OS clicks are not blocked. Dry-Run works without elevation.
 > - **Instant Failsafes**: **`F9`** Start/Stop · **`F12`** / **`Pause`** Emergency Stop · Flick mouse to **top-left `(0, 0)`** to abort · Alt-tabbing out pauses gently without stealing window focus.
 > - **Checksum Verification**: Because open-source builds are unsigned, Windows SmartScreen may warn on first launch. Verify via `SHA256SUMS.txt` on the release page or build directly from source below.
 > - **Portable Card Edits (`user_cards.json`)**: GUI card edits in portable EXE builds are saved to `user_cards.json` beside the EXE so upgrades never erase your local edits. If you ingested cards in v1.0.1, back up `_internal/data/cards.json` (or `data/cards.json`) as `cards-v1.0.1.json` beside the new EXE before upgrading to auto-migrate differences once while keeping the backup; copy `user_cards.json` with the EXE when moving folders.
@@ -92,7 +82,7 @@ No Python installation required — download the standalone Windows desktop app:
 | 🧠 **Zero-UI Strategy Engine** | Exact top-to-bottom scoring simulator modeling Informant triggers, enchantments (Fear / Cunning / Joy / Fated), seals, and rule overrides; pairs a live deck tracker with Monte Carlo draw-EV discard search, 5-clue interest management, Fated-card unsellable protection, and drag-to-reorder positioning. |
 | 📖 **Reading new cards** | Shop offers and owned-card popups share the same Chinese and English rules for timing, conditions, targets and effect order. The assistant skips automatic purchases of unfamiliar cards when their descriptions are incomplete or their growth depends on unobserved events. |
 | 👁️ **Hybrid Vision & Selection Self-Check** | Pure-vision rank & 4-suit hand recognition (works natively across EN & ZH) with mid-deal stability waits and post-click visual selection verification + auto-repair; backed by card artwork matching and a persistent WinRT OCR worker scaling seamlessly across 720p / 1080p / 2K / 4K (16:9). |
-| 🍎 **Apple-Inspired Native Desktop App** | Zero-build Edge WebView2 desktop shell with instant Light/Dark themes & EN/ZH UI switching; includes a live console, 83-card bilingual catalog, UID-free unknown-card review queue, offline benchmark sandbox, always-on-top Mini Pill, **SHA-256 verified in-app auto-updater**, and **opt-in UID-redacted anomaly feedback**. |
+| 🍎 **Desktop App** | The Edge WebView2 app supports light and dark themes and English and Chinese. It includes a live console, Card Review, an always-on-top Mini Pill, **SHA-256 verified updates** and **opt-in UID-redacted anomaly feedback**. |
 
 ---
 
@@ -141,7 +131,7 @@ Deterministic seeded benchmark across randomized decks and shops (`python -X utf
 > These are early ideas and long-term exploration directions with no fixed release schedule. Priorities and approaches will evolve with game updates and real-world feasibility; every future module will keep the same **pure-vision, zero memory reading/injection** and **resource-safety** guardrails.
 
 - [ ] **Near-Term · *Scarlet Gambit* Polish**: Finish remaining bilingual card entries/artworks, live-calibrate Opponents 03–06, and expand pure-vision hand insignia detection & targeted Wax Seals.
-- [ ] **Next Up · Coffeehouse Minigame**: Add support for the in-game coffee-making minigame (order recognition and automated brewing workflow).
+- [x] **Coffee Workshop** supports stage selection and single-session brewing for seven Daily Service stages and Peak Hours.
 - [ ] **Mid-Term · Auto-Daily & All-in-One Collection**: Explore automated daily combat/farming and modular one-click routine collection across in-game systems.
 - [ ] **Long-Term · Mobile Support**: Explore mobile automation (such as auto-playing *Scarlet Gambit* on mobile, prioritizing practical paths like Android emulators or ADB bridging due to OS input restrictions).
 
@@ -152,6 +142,18 @@ Feel free to share what you would like to see prioritized in [GitHub Issues](htt
 <a id="dev"></a>
 
 ## 🛠️ Build from Source & Development
+
+### Coffee Workshop
+
+1. Open Coffee Workshop in the Chinese game client with a 16:9 picture.
+2. Choose **Coffee Workshop** and **Live Auto** in the assistant. Pick a Daily Service ticket or select **Peak Hours**.
+3. Review the Free Time cost and optionally turn on **Auto-claim this session**. Click **Start brewing** or **Brew & claim**. The desktop console minimizes and the assistant selects the stage, checks its name, cost and button, then starts one session.
+
+The seven Daily Service stages award stars for revenue, speed and consecutive orders. Peak Hours reports a score, order count and elapsed time. After ingredient selection, the assistant checks whether the game serves the drink directly or asks for heating or frothing.
+
+Auto-claim defaults to off and resets on stage change or session end. In Peak Hours, **each reward costs 2 Free Time**. Leave auto-claim off to choose the quantity on the results screen. With auto-claim on, the assistant verifies the score sheet, selects **one reward** and checks the cost and balance before claiming. It never refills Free Time or retries a session.
+
+For a manual start, press **F9** on the first order’s bean and cup screen. This mode never claims rewards. Dry-Run shows the order and progress. Keep the game in front. Press **F9** to stop or **F12** for an emergency stop.
 
 <details>
 <summary><b>💻 Run from Source, Headless CLI & Build Portable Windows EXE</b></summary>
@@ -176,8 +178,8 @@ python -X utf8 -m scarlet_gambit.gui.app
 python -X utf8 -m scarlet_gambit.runner.assistant --locale auto --opponent red_rose --auto-shop --auto-progress
 python -X utf8 -m scarlet_gambit.runner.assistant --dry-run
 
-# 4. Build portable standalone Windows ZIP (outputs to dist/SilverCityGambler-v1.0.7-win64.zip)
-python -X utf8 tools/build_release.py --version v1.0.7
+# 4. Build portable standalone Windows ZIP (outputs to dist/SilverCityGambler-v1.1.0-win64.zip)
+python -X utf8 tools/build_release.py --version v1.1.0
 ```
 
 </details>
@@ -216,7 +218,7 @@ python -X utf8 tools/benchmark_sim.py --difficulties II IV VI VIII --opponent re
 ├── docs/images/               # UID-free Light & Dark desktop preview images
 ├── launch_gui.bat             # One-click Windows desktop launcher
 ├── launch_admin.bat           # Elevated CLI auto-progression launcher
-├── data/                      # V2 bilingual card DB (83 cards), rules, 54 card icons, vision templates
+├── data/                      # V2 bilingual card DB (87 cards), rules, 54 card icons, vision templates
 ├── locales/                   # Chinese (zh_CN.json) & English (en_US.json) UI lexicons
 ├── packaging/                 # PyInstaller standalone desktop entrypoint
 ├── scarlet_gambit/
@@ -238,7 +240,7 @@ python -X utf8 tools/benchmark_sim.py --difficulties II IV VI VIII --opponent re
 
 <br />
 
-When an uncatalogued card (or missing EN/ZH translation) appears in the shop, the assistant automatically deduplicates and saves a **UID-free single-card crop** to local `pending_cards/` (gitignored). Review it directly inside the GUI **Pending Review** tab, or via CLI:
+When the assistant cannot identify a shop card, it rechecks the title and effect before saving a deduplicated **UID-free single-card crop** and the recognized text in `pending_cards/`. The **Card Review** badge counts captures that still need review. Saved and dismissed records help prevent duplicates. Check the image, capture time, round and shop slot before adding or dismissing a record. You can also use the CLI.
 
 ```powershell
 python -X utf8 tools/card_ingest.py list

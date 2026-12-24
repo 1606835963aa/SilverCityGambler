@@ -286,6 +286,7 @@ def main(argv: list[str] | None = None) -> int:
     controller = GuiController(
         enable_hotkeys=not args.no_window,
         enable_env_monitor=True,
+        minimize_window_fn=lambda: bridge._window.minimize() if bridge._window is not None else None,
     )
 
     exit_event = threading.Event()

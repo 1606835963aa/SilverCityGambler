@@ -352,11 +352,13 @@ class HybridOcrEngine:
         self._winrt = winrt
         self._enable_winrt_fallback = bool(enable_winrt_fallback)
         self._slot_cache: dict[int, tuple[tuple[np.ndarray, ...], list[dict[str, Any]]]] = {}
+        self._review_cache: dict[int, tuple[np.ndarray, tuple[str, str]]] = {}
         self._shop_hud_cache: dict[str, tuple[np.ndarray, list[dict[str, Any]]]] = {}
 
     def invalidate_shop_cache(self) -> None:
         """Force fresh shop slot and HUD zone OCR on the next frame (call after buy/reroll/sell)."""
         self._slot_cache.clear()
+        self._review_cache.clear()
         self._shop_hud_cache.clear()
 
     def _get_winrt(self) -> PersistentWinRTOcr | None:
@@ -491,6 +493,22 @@ class HybridOcrEngine:
             hud_lines.extend(fresh)
 
         return hud_lines
+
+    def recognize_shop_review(self, rgb: np.ndarray, slot_index: int) -> tuple[str, str]:
+        """Read fixed title and first-rule rows independently of tooltip text detection."""
+        self._check_cancelled()
+        x, y, _, _ = SHOP_SLOT_BOXES[slot_index]
+        rows = rgb[y + 8:y + 69, x + 150:x + 493]
+        cached = self._review_cache.get(slot_index)
+        if cached is not None and np.array_equal(cached[0], rows):
+            return cached[1]
+        result = self.rapid.recognize_lines_batch(rgb, [
+            ("title", (x + 151, y + 8, x + 350, y + 43)),
+            ("rule", (x + 150, y + 44, x + 493, y + 69)),
+        ], min_score=0.85)
+        text = (result.get("title", {}).get("text", ""), result.get("rule", {}).get("text", ""))
+        self._review_cache[slot_index] = (rows.copy(), text)
+        return text
 
     def recognize_informant_popup(self, rgb: np.ndarray, slot_cy: int) -> list[dict[str, Any]]:
         """Read the tooltip popup opened to the right of a clicked owned Informant slot."""

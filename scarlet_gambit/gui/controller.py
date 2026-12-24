@@ -10,6 +10,7 @@ import threading
 import time
 import urllib.parse
 import webbrowser
+from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
@@ -32,10 +33,12 @@ from scarlet_gambit.runner.assistant import (
     ScarletGambitAssistant,
     _enable_dpi_awareness,
 )
+from scarlet_gambit.runner.coffee import CoffeeAssistant, CoffeeSession
 from scarlet_gambit.runner.input_driver import Win32InputDriver, detect_game_window, focus_game_window
 from scarlet_gambit.runner.replay_recorder import ReplayConfig, ReplayRecorder
 from scarlet_gambit.settings_store import SettingsStore
 from scarlet_gambit.updater import AppUpdater, RELEASES_PAGE_URL
+from scarlet_gambit.vision.coffee_menu import LEVELS
 from scarlet_gambit.vision.coordinates import (
     is_16_9,
     normalize_opponent_difficulty,
@@ -157,6 +160,7 @@ class GuiController:
         enable_auto_update_check: bool | None = None,
         open_url_fn: Callable[[str], Any] | None = None,
         focus_window_fn: Callable[[int], bool] | None = None,
+        minimize_window_fn: Callable[[], None] | None = None,
     ):
         self.cards_path = Path(cards_path)
         self.pending_dir = pending_dir
@@ -164,6 +168,7 @@ class GuiController:
         self._runner_factory = runner_factory
         self._open_url_fn = open_url_fn or webbrowser.open
         self._focus_window_fn = focus_window_fn
+        self._minimize_window_fn = minimize_window_fn
 
         self._lock = threading.RLock()
         self._cond = threading.Condition(self._lock)
@@ -208,6 +213,7 @@ class GuiController:
         }
 
         self._config: dict[str, Any] = {
+            "activity": "cards",
             "opponent_id": "red_rose",
             "difficulty": "II",
             "locale": "auto",
@@ -478,6 +484,11 @@ class GuiController:
         valid_opponents = set(self.rules.get("opponents", {}).keys())
         valid_diffs = set(self.rules.get("difficulties", {}).keys())
         with self._lock:
+            if (self._runner_stop is None and self._active_rcfg is None
+                    and patch.get("activity") in ("cards", "coffee")
+                    and patch["activity"] != self._config["activity"]):
+                self._config["activity"] = patch["activity"]
+                self._telemetry = self._empty_telemetry()
             if self._active_rcfg is not None:
                 # Driver, opponent and planner are constructed once per session.
                 patch = {k: v for k, v in patch.items() if k not in ("dry_run", "opponent_id", "mc_samples")}
@@ -551,8 +562,16 @@ class GuiController:
             self._bump()
             return dict(self._config)
 
-    def start_runner(self) -> dict[str, Any]:
+    def start_runner(self, *, coffee_level: str = "", coffee_claim: bool = False) -> dict[str, Any]:
+        session = None
+        if coffee_level != "" or coffee_claim is not False:
+            level = next((item for item in LEVELS if item.id == coffee_level), None)
+            if level is None or type(coffee_claim) is not bool:
+                return {"ok": False, "error": "invalid_coffee_session"}
+            session = CoffeeSession(level, coffee_claim)
         with self._lock:
+            if session and (self._config["activity"] != "coffee" or self._config["dry_run"]):
+                return {"ok": False, "error": "coffee_live_required"}
             if self._runner_stop is not None:
                 return {"ok": True, "status": self._runner_status}
             if self._shutdown_event.is_set():
@@ -560,9 +579,10 @@ class GuiController:
             stop_ev = threading.Event()
             self._runner_stop = stop_ev
             self._runner_status = "standby"
+            self._telemetry.pop("coffee_session", None)
             self._bump()
         try:
-            return self._launch_runner(stop_ev)
+            return self._launch_runner(stop_ev, session=session)
         finally:
             with self._lock:
                 if self._runner_stop is stop_ev and self._runner_thread is None:
@@ -571,7 +591,7 @@ class GuiController:
                     self._runner_status = "idle"
                     self._bump()
 
-    def _launch_runner(self, stop_ev: threading.Event) -> dict[str, Any]:
+    def _launch_runner(self, stop_ev: threading.Event, *, session: CoffeeSession | None = None) -> dict[str, Any]:
         env = self.refresh_environment()
         gw = env["game_window"]
         if not gw["found"] and self._runner_factory is None:
@@ -588,7 +608,10 @@ class GuiController:
             # Snapshot and register under one lock so settings changed during
             # window detection are honored and subsequent updates reach rcfg.
             cfg_dict = self._config
+            if session and (cfg_dict["activity"] != "coffee" or cfg_dict["dry_run"]):
+                return {"ok": False, "error": "coffee_live_required"}
             rcfg = RunnerConfig(
+                activity=cfg_dict["activity"],
                 locale=cfg_dict["locale"],
                 opponent_id=cfg_dict["opponent_id"],
                 difficulty=cfg_dict["difficulty"],
@@ -612,6 +635,8 @@ class GuiController:
             self._runner_started_at = time.time()
             self._last_focus_paused_logged = False
             self._telemetry = self._empty_telemetry()
+            if session:
+                self._telemetry["coffee_session"] = {"level": session.level.id, "claim": session.claim}
             eff_tier = resolve_effective_difficulty_tier(rcfg.opponent_id, rcfg.difficulty, self.rules)
             self._telemetry["total_rounds"] = int(
                 self.rules["difficulties"].get(eff_tier, {}).get("regular_rounds", 8)
@@ -621,12 +646,30 @@ class GuiController:
 
         hwnd = int(gw["hwnd"]) if gw.get("hwnd") else 0
 
-        if gw.get("found") and hwnd > 0 and not gw.get("focused") and not rcfg.dry_run and rcfg.auto_focus_game:
+        if session and self._minimize_window_fn:
+            self._minimize_window_fn()
+            if stop_ev.wait(0.3):
+                return {"ok": False, "error": "cancelled"}
+
+        if (gw.get("found") and hwnd > 0 and (session or not gw.get("focused"))
+                and not rcfg.dry_run and rcfg.auto_focus_game):
             focus_fn = self._focus_window_fn or focus_game_window
             try:
                 focused_ok = bool(focus_fn(hwnd))
             except Exception:
                 focused_ok = False
+            if session and not focused_ok:
+                # Windows may still be switching from the minimized console.
+                # Observe the original game window without requesting focus again.
+                for _ in range(5):
+                    if stop_ev.wait(0.1):
+                        break
+                    current = detect_game_window()
+                    if current.get("hwnd") != hwnd:
+                        break
+                    if current.get("focused"):
+                        focused_ok = True
+                        break
             if stop_ev.is_set():
                 return {"ok": False, "error": "cancelled"}
             if focused_ok:
@@ -660,11 +703,12 @@ class GuiController:
         avail_stages = self.rules.get("opponents", {}).get(rcfg.opponent_id, {}).get("available_difficulties") or ["I", "VIII"]
         stage_range = f"{avail_stages[0]}→{avail_stages[-1]}"
         diff_desc = f"自动顺序推关 ({stage_range})" if rcfg.auto_progress else f"难度={rcfg.difficulty}"
-        self._append_log(
-            "success",
-            "runner",
-            f"已启动 [{mode_label}] · 对手={rcfg.opponent_id} {diff_desc}（切回游戏窗口即可自动执行）",
-        )
+        description = ("咖啡工坊 · 单局制作，营业完成后停止" if rcfg.activity == "coffee"
+                       else f"对手={rcfg.opponent_id} {diff_desc}（切回游戏窗口即可自动执行）")
+        if session:
+            reward = f"本局领奖一次，消耗 {session.level.cost} 空闲行程" if session.claim else "不领奖"
+            description = f"咖啡工坊 · {session.level.zh} · {reward}"
+        self._append_log("success", "runner", f"已启动 [{mode_label}] · {description}")
 
         replay_cfg = ReplayConfig.from_env() if self._runner_factory is None else ReplayConfig(enabled=False)
 
@@ -677,19 +721,26 @@ class GuiController:
                     source = LiveWindowFrameSource(hwnd, stop_event=stop_ev)
                     driver = Win32InputDriver(hwnd, dry_run=rcfg.dry_run, stop_event=stop_ev,
                                               viewport_at_capture=lambda: source.viewport)
-                    replay_recorder = ReplayRecorder(replay_cfg) if replay_cfg.enabled else None
-                    assistant = ScarletGambitAssistant(
-                        rcfg,
-                        source,
-                        driver,
-                        card_db=self.card_db,
-                        rules=self.rules,
-                        logger=self._runner_logger,
-                        on_telemetry=self._on_telemetry,
-                        stop_event=stop_ev,
-                        anomaly_collector=self.anomaly_collector,
-                        replay_recorder=replay_recorder,
-                    )
+                    if rcfg.activity == "coffee":
+                        assistant = CoffeeAssistant(
+                            source, driver, dry_run=rcfg.dry_run, stop_event=stop_ev,
+                            session=session,
+                            logger=self._runner_logger, on_telemetry=self._on_telemetry,
+                        )
+                    else:
+                        replay_recorder = ReplayRecorder(replay_cfg) if replay_cfg.enabled else None
+                        assistant = ScarletGambitAssistant(
+                            rcfg,
+                            source,
+                            driver,
+                            card_db=self.card_db,
+                            rules=self.rules,
+                            logger=self._runner_logger,
+                            on_telemetry=self._on_telemetry,
+                            stop_event=stop_ev,
+                            anomaly_collector=self.anomaly_collector,
+                            replay_recorder=replay_recorder,
+                        )
                 assistant.run()
             except Exception as exc:
                 with self._lock:
@@ -782,6 +833,7 @@ class GuiController:
 
         return {
             "opponents": opponents,
+            "coffee": {"levels": [asdict(level) for level in LEVELS]},
             "difficulties": difficulties,
             "hand_types": self.rules.get("hand_types", {}),
             "editions": self.rules.get("editions", {}),
@@ -849,6 +901,10 @@ class GuiController:
                 continue
             if st not in ("pending", "待识别"):
                 continue
+            name = r.get("name_guess") or r.get("名称猜测") or ""
+            category = r.get("category_hint") or r.get("候选类别") or "unknown"
+            if self.card_db.is_known_shop_capture(name, category):
+                continue
             rel = str(r.get("card_image_rel") or "").replace("\\", "/")
             has_img = False
             img_url = None
@@ -864,14 +920,14 @@ class GuiController:
             pending.append(
                 {
                     "queue_id": r.get("id", ""),
-                    "name_guess": r.get("name_guess") or r.get("名称猜测") or "",
-                    "category_hint": r.get("category_hint") or r.get("候选类别") or "informant",
+                    "name_guess": name,
+                    "category_hint": category,
                     "price": r.get("price", r.get("价格")),
                     "effect_ocr": r.get("effect_ocr") or r.get("OCR原文") or "",
                     "round": r.get("round"),
-                    "slot": r.get("slot"),
+                    "slot": r.get("slot_index", r.get("slot")),
                     "locale": r.get("locale", "zh_CN"),
-                    "seen_at": r.get("seen_at", ""),
+                    "seen_at": r.get("timestamp") or r.get("seen_at", ""),
                     "has_image": has_img,
                     "image_url": img_url,
                 }

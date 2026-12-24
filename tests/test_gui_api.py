@@ -99,6 +99,9 @@ class TestGuiServerAndController(unittest.TestCase):
             self.assertIn("红藤秘弈", html)
             self.assertIn("1920×1080", html)
             self.assertIn('src="/opponent-select.webp"', html)
+            for view in ("catalog", "simulator"):
+                self.assertRegex(html, rf'<button\b(?=[^>]*data-view="{view}")(?=[^>]*\bhidden\b)[^>]*>')
+                self.assertRegex(html, rf'<section\b(?=[^>]*id="view-{view}")(?=[^>]*\bhidden\b)[^>]*>')
         with urllib.request.urlopen(f"{self.base_url}/opponent-select.webp", timeout=5) as resp:
             self.assertEqual(resp.headers.get_content_type(), "image/webp")
             self.assertEqual(resp.read(12)[8:], b"WEBP")
@@ -239,6 +242,42 @@ class TestGuiServerAndController(unittest.TestCase):
         time.sleep(0.1)
         _, snap2 = _http_json(f"{self.base_url}/api/state")
         self.assertEqual(snap2["runner"]["status"], "idle")
+
+    def test_pending_capture_metadata_preserves_old_and_current_records(self) -> None:
+        qpath = self.pending_dir / "queue.jsonl"
+        records = [
+            {"id": "new", "status": "pending", "timestamp": "2026-01-02T09:10:11+08:00", "slot_index": 0, "round": 2},
+            {"id": "old", "status": "pending", "seen_at": "2025-12-01T07:08:09", "slot": 2, "round": 8},
+            {"id": "ignored", "status": "dismissed", "slot_index": 1},
+        ]
+        original = b"".join(json.dumps(row).encode() + b"\n" for row in records)
+        qpath.write_bytes(original)
+        code, pending = _http_json(f"{self.base_url}/api/pending")
+        self.assertEqual(code, 200)
+        self.assertEqual(pending["pending_count"], 2)
+        self.assertEqual(
+            [(item["seen_at"], item["round"], item["slot"]) for item in pending["items"]],
+            [(records[0]["timestamp"], 2, 0), (records[1]["seen_at"], 8, 2)],
+        )
+        _, state = _http_json(f"{self.base_url}/api/state")
+        self.assertEqual(state["counts"]["pending_total"], 2)
+        self.assertEqual(qpath.read_bytes(), original)
+
+    def test_review_filters_old_catalogued_titles_without_touching_records(self) -> None:
+        rows = [
+            {"id": "known", "status": "pending", "name_guess": "笼 络", "category_hint": "informant"},
+            {"id": "new", "status": "pending", "name_guess": "笼络者", "category_hint": "informant"},
+            {"id": "conflict", "status": "pending", "name_guess": "笼络", "category_hint": "seal"},
+            {"id": "blank", "status": "pending", "name_guess": "", "category_hint": "unknown"},
+        ]
+        path = self.pending_dir / "queue.jsonl"
+        original = b"".join(json.dumps(item).encode() + b"\n" for item in rows)
+        path.write_bytes(original)
+        _, pending = _http_json(f"{self.base_url}/api/pending")
+        self.assertEqual([item["queue_id"] for item in pending["items"]], ["new", "conflict", "blank"])
+        _, state = _http_json(f"{self.base_url}/api/state")
+        self.assertEqual(state["counts"]["pending_total"], 3)
+        self.assertEqual(path.read_bytes(), original)
 
     def test_pending_queue_ingest_and_dismiss(self) -> None:
         qpath = self.pending_dir / "queue.jsonl"

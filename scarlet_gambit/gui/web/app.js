@@ -9,7 +9,7 @@ const I18N = {
     nav_workspace: "工作台",
     nav_console: "挂机控制台",
     nav_catalog: "卡牌图鉴",
-    nav_pending: "待入库审核",
+    nav_pending: "卡牌识别审核",
     nav_simulator: "策略模拟",
     nav_feedback: "异常反馈",
     pref_theme: "外观",
@@ -76,9 +76,53 @@ const I18N = {
     btn_elevate: "以管理员重启",
     btn_mini: "迷你胶囊",
     uipi_title: "当前以普通权限运行（默认已安全开启「只读演练」模式）",
-    uipi_desc: "如果《白银之城》以管理员身份运行，Windows 会拦截低权限程序的鼠标点击。需要自动代打时，点击右侧按钮一键提权即可；普通权限下可正常预览、逛图鉴和跑模拟。",
+    uipi_desc: "只读演练可直接使用。如果游戏以管理员身份运行，请先点击「以管理员重启」，再使用自动实战。",
     mode_dry: "只读演练",
     mode_live: "自动实战",
+    activity_cards: "红藤秘弈",
+    activity_coffee: "咖啡工坊",
+    coffee_order: "当前订单",
+    coffee_beans: "选豆与杯型",
+    coffee_extras: "加配料",
+    coffee_heat: "控火",
+    coffee_froth: "打发",
+    coffee_daily: "日常营业",
+    coffee_peak: "峰值营业",
+    coffee_level: "关卡",
+    coffee_goals: "营业目标",
+    coffee_targets: ["达到 {revenue} 营收", "在 {seconds} 秒内达成 {revenue} 营收", "完成超过 {streak} 次连续订单制作"],
+    coffee_peak_heading: "传声管咖啡厅",
+    coffee_peak_details: ["高峰时段，顾客购买任意饮品都能获得积分", "按订单制作饮品，挑战最高营收"],
+    coffee_reward: "本局自动领奖",
+    coffee_cost: "领取一次消耗 {cost} 点空闲行程",
+    coffee_peak_reward: "本局自动领取 1 份奖励",
+    coffee_peak_cost: "每份消耗 {cost} 点空闲行程。关闭后可在结算页自选份数。",
+    coffee_once: "开始制作",
+    coffee_once_dry: "切换至自动实战",
+    coffee_once_claim: "制作并领奖",
+    coffee_pending: "正在启动…",
+    coffee_start: "切回游戏，等待首张订单。",
+    coffee_idle: "请在游戏中打开咖啡工坊选关页",
+    coffee_observe: "只读演练下，在首张订单出现后按 F9 观察",
+    coffee_takeover: "已手动开局？首张订单出现后按 F9 接管，结算时不领奖。",
+    coffee_no_game: "请先打开游戏，再进入咖啡工坊",
+    coffee_selecting: "正在核对关卡",
+    coffee_loading: "等待首张订单",
+    coffee_menu_error: "未确认关卡，请检查选关页和解锁状态",
+    coffee_timeout: "等待首张订单超时，已停止",
+    coffee_stalled: "制作已停止，请检查当前订单",
+    coffee_interrupted: "操作中断，已停止",
+    coffee_claiming: "正在核对领奖条件",
+    coffee_claimed: "已领取本局奖励",
+    coffee_unclaimed: "未确认领奖条件，已停在结算页",
+    coffee_uncertain: "已点一次领取，请检查到账情况",
+    coffee_dry: "只显示订单和制作进度，操作由你完成。",
+    coffee_live: "正在识别订单和制作步骤。按 F12 急停。",
+    coffee_unknown: "等待清晰画面",
+    coffee_empty: "识别到订单后，这里会显示配方和已选材料。",
+    coffee_complete: "营业完成",
+    coffee_items: { fruit: "果香型", wine: "酒香型", wood: "木香型", small: "小杯", medium: "中杯", large: "大杯",
+      milk: "牛奶", ice: "冰块", water: "热水", vanilla: "经典香草", hazelnut: "馥郁榛果", caramel: "琥珀焦糖", cream: "雪顶" },
     m_round: "当前回合",
     m_score: "本局得分 / 目标",
     m_clues: "秘密线索",
@@ -127,11 +171,16 @@ const I18N = {
     cat_informant: "线人",
     cat_lager: "拉格",
     cat_seal: "火漆印",
-    pending_empty_title: "当前没有待审核的新卡牌",
-    pending_empty_desc: "运行助手逛商店时，如果遇到卡库里尚未收录的新卡，系统会自动去重并截取无 UID 卡牌图加入这里，方便你一键补充中英文名与效果。",
+    pending_empty_title: "当前没有待审核的识别记录",
+    pending_empty_desc: "助手无法确认商店卡牌时，会在这里保留卡面截图和识别文字。",
     btn_manual_add: "手动录入新卡牌",
     btn_manual_add_short: "+ 手动新增",
-    pending_queue_title: "待审核队列",
+    pending_queue_title: "待审核记录",
+    pending_count: "{count} 条商店识别记录待审核",
+    pending_latest: "最近采集",
+    pending_location: "第 {round} 回合 · 商店第 {slot} 格",
+    pending_untitled: "未识别卡名",
+    cat_unknown: "类别待确认",
     btn_dismiss: "忽略此条",
     pending_ocr_raw: "商店识别原文",
     pf_card_id: "卡牌编号（如 inf_new_card）",
@@ -164,7 +213,7 @@ const I18N = {
     page_titles: {
       console: ["挂机控制台", "纯截屏识别与系统模拟输入 · 绝不抢占游戏焦点"],
       catalog: ["卡牌图鉴", "V2 双语结构化卡库 · 含局部无 UID 立绘与效果原语"],
-      pending: ["待入库审核", "商店未知卡牌自动去重入队与一键补录"],
+      pending: ["卡牌识别审核", "对照商店截图核对卡名和效果"],
       simulator: ["策略模拟", "零 UI 离线引擎批量压测 · 实时统计胜率与构筑分布"],
       feedback: ["异常反馈", "默认关闭的隐私脱敏自检队列 · 审核后一键前往 GitHub 提交"],
     },
@@ -232,7 +281,7 @@ const I18N = {
     nav_workspace: "Workspace",
     nav_console: "Console",
     nav_catalog: "Card Catalog",
-    nav_pending: "Pending Review",
+    nav_pending: "Card Review",
     nav_simulator: "Simulator",
     nav_feedback: "Feedback",
     pref_theme: "Theme",
@@ -299,9 +348,53 @@ const I18N = {
     btn_elevate: "Relaunch as Admin",
     btn_mini: "Mini Pill",
     uipi_title: "Running with standard privileges (Dry-Run enabled safely by default)",
-    uipi_desc: "If Silver Palace runs as Administrator, Windows blocks clicks from non-admin apps. Relaunch as Admin for live auto-play; preview, catalog, and simulator work anytime.",
+    uipi_desc: "Dry-Run works with standard privileges. If Silver Palace runs as administrator, choose Relaunch as Admin before using Live Auto.",
     mode_dry: "Dry-Run",
     mode_live: "Live Auto",
+    activity_cards: "Scarlet Gambit",
+    activity_coffee: "Coffee Workshop",
+    coffee_order: "Current order",
+    coffee_beans: "Beans & cup",
+    coffee_extras: "Extras",
+    coffee_heat: "Heat",
+    coffee_froth: "Froth",
+    coffee_daily: "Daily Service",
+    coffee_peak: "Peak Hours",
+    coffee_level: "Stage",
+    coffee_goals: "Service goals",
+    coffee_targets: ["Earn {revenue} in revenue", "Earn {revenue} within {seconds} seconds", "Serve more than {streak} orders in a row"],
+    coffee_peak_heading: "Café service",
+    coffee_peak_details: ["During peak hours, every drink earns customers points", "Serve orders and aim for a new revenue record"],
+    coffee_reward: "Auto-claim this session",
+    coffee_cost: "One claim costs {cost} Free Time",
+    coffee_peak_reward: "Auto-claim 1 reward this session",
+    coffee_peak_cost: "Each reward costs {cost} Free Time. Turn off auto-claim to choose the quantity in-game.",
+    coffee_once: "Start brewing",
+    coffee_once_dry: "Use Live Auto",
+    coffee_once_claim: "Brew & claim",
+    coffee_pending: "Starting…",
+    coffee_start: "Switch to the game to read the first order.",
+    coffee_idle: "Open Coffee Workshop in the Chinese game menu.",
+    coffee_observe: "Press F9 on the first order to observe a dry run.",
+    coffee_takeover: "Already in game? Press F9 on the first order to take over without claiming.",
+    coffee_no_game: "Open the game and enter Coffee Workshop.",
+    coffee_selecting: "Checking stage",
+    coffee_loading: "Waiting for the first order",
+    coffee_menu_error: "Check the stage menu and unlock status.",
+    coffee_timeout: "No order appeared. Session stopped.",
+    coffee_stalled: "Stopped. Check the current order.",
+    coffee_interrupted: "Session interrupted",
+    coffee_claiming: "Checking the reward and balance",
+    coffee_claimed: "Reward claimed",
+    coffee_unclaimed: "Could not verify the reward. No claim made.",
+    coffee_uncertain: "Claim clicked once. Check the results.",
+    coffee_dry: "Follow the order and progress here while you make the drinks.",
+    coffee_live: "Reading orders and preparing drinks. Press F12 to stop immediately.",
+    coffee_unknown: "Waiting for a clear view",
+    coffee_empty: "The recipe and selected ingredients will appear here.",
+    coffee_complete: "Session complete",
+    coffee_items: { fruit: "Fruity", wine: "Wine", wood: "Woody", small: "Small", medium: "Medium", large: "Large",
+      milk: "Milk", ice: "Ice", water: "Hot water", vanilla: "Vanilla", hazelnut: "Hazelnut", caramel: "Caramel", cream: "Cream top" },
     m_round: "Current Round",
     m_score: "Score / Target",
     m_clues: "Secret Clues",
@@ -350,11 +443,16 @@ const I18N = {
     cat_informant: "Informants",
     cat_lager: "Lagers",
     cat_seal: "Wax Seals",
-    pending_empty_title: "No pending unknown cards",
-    pending_empty_desc: "When the assistant spots an uncatalogued card in the shop, its UID-free portrait crop and OCR text are deduplicated and queued here for one-click ingestion.",
+    pending_empty_title: "No shop captures to review",
+    pending_empty_desc: "When the assistant cannot identify a shop card, it saves the card image and detected text here.",
     btn_manual_add: "Add Card Manually",
     btn_manual_add_short: "+ Add Card",
     pending_queue_title: "Review Queue",
+    pending_count: "Shop captures to review · {count}",
+    pending_latest: "Last captured",
+    pending_location: "Round {round} · Shop slot {slot}",
+    pending_untitled: "Unreadable title",
+    cat_unknown: "Unknown category",
     btn_dismiss: "Dismiss",
     pending_ocr_raw: "Raw Shop OCR",
     pf_card_id: "Card ID (e.g. inf_new_card)",
@@ -387,7 +485,7 @@ const I18N = {
     page_titles: {
       console: ["Console", "Pure screen-capture vision & OS input · never steals game focus"],
       catalog: ["Card Catalog", "V2 bilingual structured database with cropped UID-free artwork"],
-      pending: ["Pending Review", "Deduplicated unknown shop cards with one-click ingestion"],
+      pending: ["Card Review", "Check names and effects against shop captures"],
       simulator: ["Strategy Simulator", "Headless batch win-rate & archetype benchmark"],
       feedback: ["Anomaly Feedback", "Opt-in UID-redacted diagnostic queue with one-click GitHub issue export"],
     },
@@ -464,6 +562,10 @@ const state = {
   catFilter: "all",
   catSearch: "",
   snapshot: null,
+  coffeeLevel: "theory",
+  coffeeDaily: "theory",
+  coffeePending: false,
+  coffeeActive: false,
   miniMode: false,
   welcomeDismissedLocally: false,
   userInitiatedUpdate: false,
@@ -563,6 +665,7 @@ function updateTopbarTitle() {
 }
 
 function switchView(view) {
+  if (!$$(".nav-item").some((button) => !button.hidden && button.dataset.view === view)) return;
   state.view = view;
   $$(".nav-item").forEach((btn) => btn.classList.toggle("active", btn.dataset.view === view));
   $$(".view-panel").forEach((p) => p.classList.toggle("active", p.id === `view-${view}`));
@@ -646,6 +749,110 @@ function updateConfigFieldHints(cfg, active) {
   }
 }
 
+function renderWorkshop(snap, active) {
+  const menu = state.meta?.coffee;
+  const levels = menu?.levels || [];
+  const session = active && snap.telemetry?.coffee_session;
+  if (session) state.coffeeLevel = session.level;
+  const level = levels.find((item) => item.id === state.coffeeLevel) || levels[0];
+  const launch = $("#btn-coffee-once");
+  const claim = $("#coffee-claim");
+  const dry = snap.config.dry_run;
+  const gw = snap.env?.game_window || {};
+  const stage = snap.telemetry?.coffee?.stage;
+  const busy = active || state.coffeePending;
+  const list = $("#coffee-levels");
+  if (!level) {
+    launch.disabled = claim.disabled = true;
+    return;
+  }
+  const peak = level.id === "peak";
+  if (!peak) state.coffeeDaily = level.id;
+  $(".workshop").classList.toggle("is-peak", peak);
+  for (const button of $$(".workshop-tabs button")) {
+    button.setAttribute("aria-pressed", String(button.dataset.service === (peak ? "peak" : "daily")));
+    button.disabled = busy;
+  }
+  if (list.dataset.lang !== state.lang) {
+    list.dataset.lang = state.lang;
+    list.innerHTML = levels.filter((item) => item.id !== "peak").map((item, index) =>
+      `<button type="button" class="workshop-ticket" data-level="${escapeHtml(item.id)}">
+         <span aria-hidden="true">${String(index + 1).padStart(2, "0")}</span>
+         <strong>${escapeHtml(item[state.lang])}</strong>
+         <svg aria-hidden="true"><use href="#brew-cup"/></svg>
+       </button>`
+    ).join("");
+  }
+  for (const button of $$("#coffee-levels button")) {
+    button.setAttribute("aria-pressed", String(button.dataset.level === level.id));
+    button.disabled = busy;
+  }
+  const board = $(".workshop-board");
+  const key = state.lang + "/" + level.id;
+  if (board.dataset.level !== key) {
+    board.dataset.level = key;
+    $("#coffee-level-number").textContent = peak ? t("activity_coffee")
+      : t("coffee_level") + "  " + String(levels.indexOf(level) + 1).padStart(2, "0");
+    $("#coffee-level-title").textContent = level[state.lang];
+    const goals = peak ? t("coffee_peak_details") : t("coffee_targets").map((text) =>
+      text.replace("{revenue}", level.revenue.toLocaleString("en-US"))
+        .replace("{seconds}", level.seconds).replace("{streak}", level.streak));
+    $("#coffee-objective-title").textContent = t(peak ? "coffee_peak_heading" : "coffee_goals");
+    $("#coffee-objectives").innerHTML = goals.map((goal) =>
+      `<li><svg aria-hidden="true"><use href="#brew-leaf"/></svg>${escapeHtml(goal)}</li>`
+    ).join("");
+    $("#coffee-reward-label").textContent = t(peak ? "coffee_peak_reward" : "coffee_reward");
+    $("#coffee-cost").textContent = t(peak ? "coffee_peak_cost" : "coffee_cost").replace("{cost}", level.cost);
+  }
+  if (active || state.coffeeActive || dry) claim.checked = Boolean(session?.claim) && !dry;
+  state.coffeeActive = active;
+  claim.disabled = busy || dry;
+  const blocked = !gw.found || gw.aspect === "blocked";
+  const stopping = snap.runner?.status === "stopping";
+  launch.disabled = state.coffeePending || stopping || (!active && blocked && !dry);
+  launch.classList.toggle("is-stop", active);
+  $("#coffee-launch-label").textContent = t(stopping ? "status_stopping_h" : active ? "stop_btn"
+    : state.coffeePending ? "coffee_pending" : dry ? "coffee_once_dry"
+    : claim.checked ? "coffee_once_claim" : "coffee_once");
+  const result = ["complete", "claimed", "unclaimed", "uncertain", "menu_error", "stalled", "interrupted", "timeout"].includes(stage);
+  const notice = $("#coffee-notice");
+  notice.textContent = snap.runner?.error || t(active ? (snap.runner.status === "standby" ? "coffee_start" : "coffee_" + (stage || "unknown"))
+    : !gw.found ? "coffee_no_game" : blocked ? "aspect_short" : dry ? "coffee_observe"
+    : result && !board.dataset.changed ? "coffee_" + stage : "coffee_idle");
+  $("#coffee-progress").hidden = !active;
+  $(".workshop-copy").hidden = active;
+}
+
+function renderCoffee(data, active) {
+  const stage = data?.stage || "unknown";
+  const order = data?.order || [];
+  const ticket = $("#coffee-ticket");
+  $("#coffee-status").textContent = active || stage === "complete" ? t("coffee_" + stage) : t("status_idle_h");
+  ticket.textContent = order.length ? "" : t("coffee_empty");
+  for (const item of order) {
+    const chip = document.createElement("span");
+    const selected = data.selected?.includes(item);
+    chip.classList.toggle("selected", selected);
+    chip.textContent = (selected ? "✓ " : "") + (t("coffee_items")[item] || item);
+    ticket.appendChild(chip);
+  }
+  const session = state.snapshot?.telemetry?.coffee_session;
+  const level = state.meta?.coffee?.levels?.find((item) => item.id === session?.level);
+  for (const step of $$("#coffee-steps li")) {
+    step.hidden = (step.dataset.stage === "froth" && order.length > 0 && !order.includes("cream"))
+      || (step.dataset.stage === "heat" && level?.heat === false && stage !== "heat");
+    step.classList.toggle("current", active && step.dataset.stage === stage);
+  }
+  const meter = $("#coffee-meter");
+  meter.hidden = !active || data?.position == null || data?.target == null;
+  if (!meter.hidden) {
+    const percent = (y) => Math.min(100, Math.max(0, (795 - y) / 5.2)) + "%";
+    $("#coffee-zone").style.left = percent(data.target);
+    $("#coffee-zone").style.width = stage === "heat" ? "3%" : "20%";
+    $("#coffee-pointer").style.left = percent(data.position);
+  }
+}
+
 function renderSnapshot(snap) {
   state.snapshot = snap;
   const env = snap.env || {};
@@ -660,6 +867,7 @@ function renderSnapshot(snap) {
   const pCount = counts.pending_total ?? 0;
   const pBadge = $("#badge-pending");
   pBadge.textContent = pCount;
+  pBadge.title = t("pending_count").replace("{count}", pCount);
   pBadge.classList.toggle("has-pending", pCount > 0);
   const fbCount = counts.feedback_total ?? snap.app?.feedback_count ?? 0;
   const fbBadge = $("#badge-feedback");
@@ -715,6 +923,20 @@ function renderSnapshot(snap) {
   // Hero Status
   const st = runner.status || "idle";
   const active = st === "running" || st === "standby" || st === "stopping";
+  const coffee = cfg.activity === "coffee";
+  $("#view-console").classList.toggle("coffee-mode", coffee);
+  for (const button of $$("#seg-activity button")) {
+    const selected = button.dataset.activity === (cfg.activity || "cards");
+    button.classList.toggle("active", selected);
+    button.setAttribute("aria-pressed", String(selected));
+    button.disabled = active;
+  }
+  if (coffee) {
+    renderWorkshop(snap, active);
+    renderCoffee(tel.coffee, active);
+  } else {
+    $("#coffee-claim").checked = false;
+  }
   const orb = $("#hero-orb");
   orb.className = `hero-orb ${waiting ? "aspect" : st}`;
 
@@ -723,10 +945,10 @@ function renderSnapshot(snap) {
     $("#hero-sub").textContent = aspectText;
   } else if (st === "running") {
     $("#hero-headline").textContent = t("status_running_h");
-    $("#hero-sub").textContent = t("status_running_s");
+    $("#hero-sub").textContent = t(coffee ? (cfg.dry_run ? "coffee_dry" : "coffee_live") : "status_running_s");
   } else if (st === "standby") {
     $("#hero-headline").textContent = t("status_standby_h");
-    $("#hero-sub").textContent = t("status_standby_s");
+    $("#hero-sub").textContent = t(coffee ? "coffee_start" : "status_standby_s");
   } else if (st === "stopping") {
     $("#hero-headline").textContent = t("status_stopping_h");
     $("#hero-sub").textContent = t("status_stopping_s");
@@ -735,7 +957,7 @@ function renderSnapshot(snap) {
     $("#hero-sub").textContent = runner.error || "—";
   } else {
     $("#hero-headline").textContent = t("status_idle_h");
-    $("#hero-sub").textContent = t("status_idle_s");
+    $("#hero-sub").textContent = t(coffee ? "coffee_idle" : "status_idle_s");
   }
 
   // Primary Start/Stop CTA
@@ -893,7 +1115,9 @@ function renderSnapshot(snap) {
       : "var(--text-muted)";
 
   const miniTitle =
-    st === "running"
+    coffee && st === "running"
+      ? t("activity_coffee") + " · " + t("coffee_" + (tel.coffee?.stage || "unknown"))
+      : st === "running"
       ? `${state.lang === "zh" ? `第${rNum || 1}/${rTot}回合` : `R${rNum || 1}/${rTot}`} · ${screenMap[tel.screen_state] || t("status_running_h")}`
       : st === "standby"
       ? t("status_standby_h")
@@ -918,7 +1142,7 @@ function renderSnapshot(snap) {
   }
 
   // Simulator live update
-  if (snap.simulation) renderSimulation(snap.simulation);
+  if (state.view === "simulator" && snap.simulation) renderSimulation(snap.simulation);
 }
 
 let lastLogCount = -1;
@@ -1057,6 +1281,10 @@ async function loadPending() {
   renderPendingView();
 }
 
+function captureTime(value) {
+  return String(value || "").replace("T", " ").slice(0, 19);
+}
+
 function renderPendingView() {
   const items = state.pendingData?.items || [];
   const showWorkbench = items.length > 0 || state.manualAddMode;
@@ -1065,6 +1293,8 @@ function renderPendingView() {
   if (!showWorkbench) return;
 
   const listEl = $("#pending-list");
+  const last = items.map((item) => captureTime(item.seen_at)).sort().pop();
+  $("#pending-summary").textContent = last ? `${t("pending_latest")} · ${last}` : "";
   if (!items.length) {
     listEl.innerHTML = `<div class="card-caption" style="padding:10px;">${
       state.lang === "zh" ? "队列为空，正在手动录入新卡牌。" : "Queue empty · Manual entry mode."
@@ -1077,10 +1307,10 @@ function renderPendingView() {
       .map(
         (it) => `
         <button class="pending-item ${!state.manualAddMode && it.queue_id === state.selectedPendingId ? "active" : ""}" data-qid="${escapeHtml(it.queue_id)}">
-          ${it.has_image ? `<img src="${it.image_url}" alt="" />` : ""}
+          ${it.has_image ? `<img src="${escapeHtml(it.image_url)}" alt="" />` : ""}
           <div style="min-width:0;">
-            <div class="catalog-name-zh">${escapeHtml(it.name_guess || it.queue_id)}</div>
-            <div class="catalog-name-en tabular">${escapeHtml(it.category_hint)} · ${it.price ?? "?"}</div>
+            <div class="catalog-name-zh">${escapeHtml(it.name_guess || t("pending_untitled"))}</div>
+            <div class="catalog-name-en tabular">${escapeHtml(t("cat_" + it.category_hint))} · ${escapeHtml(it.price ?? "?")}</div>
           </div>
         </button>`
       )
@@ -1099,7 +1329,7 @@ function renderPendingView() {
     $("#btn-manual-cancel").style.display = "none";
     const cur = items.find((i) => i.queue_id === state.selectedPendingId);
     if (!cur) return;
-    $("#pending-editor-title").textContent = `${cur.name_guess || cur.queue_id}`;
+    $("#pending-editor-title").textContent = cur.name_guess || t("pending_untitled");
     $("#btn-pending-dismiss").style.display = "inline-flex";
     $("#pf-queue-id").value = cur.queue_id;
     $("#pf-id").value = "";
@@ -1120,7 +1350,9 @@ function renderPendingView() {
       img.style.display = "none";
     }
     $("#pending-ocr-text").textContent = cur.effect_ocr || "—";
-    $("#pending-meta-line").textContent = `Queue ${cur.queue_id} · R${cur.round ?? "?"} Slot ${cur.slot ?? "?"} · ${cur.seen_at || ""}`;
+    const slot = Number.isInteger(cur.slot) && cur.slot >= 0 ? cur.slot + 1 : "?";
+    const location = t("pending_location").replace("{round}", cur.round ?? "?").replace("{slot}", slot);
+    $("#pending-meta-line").textContent = [captureTime(cur.seen_at), location].filter(Boolean).join(" · ");
   }
 }
 
@@ -1261,6 +1493,23 @@ function renderAppMeta(appMeta) {
 
 const BUILTIN_CHANGELOG = [
   {
+    version: "v1.1.0",
+    zh: [
+      "新增咖啡工坊。在中文游戏中打开选关页，在助手里点选日常营业七关之一或峰值营业，即可自动完成一局。",
+      "咖啡工坊默认不领奖。峰值营业每份消耗 2 点空闲行程，开启自动领取只领 1 份，关闭后可在结算页自选份数。",
+      "卡库新增亲与爱、白银生长、同盟、互斥集，补全取悦的中文名和效果。卡牌识别审核会核对已收录卡牌，显示完整截图、采集时间和商店位置。",
+      "修正公信之冠计分和守财奴的次数识别，改善中英文卡面识别。异常反馈保留采集版本和计分信息，超长报告可复制。",
+      "侧栏隐藏卡牌图鉴和策略模拟，保留挂机控制台、卡牌识别审核和异常反馈。",
+    ],
+    en: [
+      "Coffee Workshop supports all seven Daily Service stages and Peak Hours. Open stage selection in the Chinese game client and pick a stage in the assistant to brew for one session.",
+      "Auto-claim is off by default. Peak Hours costs 2 Free Time per reward. Auto-claim collects one reward. Leave it off to choose the quantity in-game.",
+      "The database now contains 87 cards and a Chinese entry for Ingratiation. Card Review checks for duplicates and shows the full card image, capture time and shop slot.",
+      "Improved scoring, play and discard counts, and bilingual card recognition. Feedback reports retain the original version and scoring details. Long reports can be copied.",
+      "The sidebar now shows Console, Card Review and Feedback. Card Catalog and Strategy Simulator are hidden.",
+    ],
+  },
+  {
     version: "v1.0.7",
     zh: [
       "游戏画面仅支持 16:9。助手会检查黑边和窗口尺寸，无法确认画面比例时暂停操作，避免点偏。",
@@ -1281,13 +1530,13 @@ const BUILTIN_CHANGELOG = [
       "中文商店和知情者弹窗使用 PP-OCRv5 读字，保留原有文字定位和战斗数字识别。读数不清时会重新核对原图。",
       "新卡按完整说明判断触发条件和加成顺序，区分同花色张数与同族牌型。支持的成长卡会核对当前数值后再估价和计分。",
       "商店价格缺失时单独识别购买按钮。出牌和弃牌后等待游戏确认，再更新手牌和成长状态。",
-      "改善混沌牌、宽屏窗口和结算过场识别，减少重复操作和通关误判。图鉴收录 83 张卡牌。",
+      "改善混沌牌、宽屏窗口和结算过场识别，减少重复操作和通关误判。内置卡库收录 83 张卡牌。",
     ],
     en: [
       "Chinese shop descriptions and Informant tooltips use PP-OCRv5 with the existing text detector and combat HUD reader. Ambiguous values are checked against the image.",
       "New card rules distinguish same-suit counts from Flush hands and preserve effect order. Supported growth cards use observed values for valuation and scoring.",
       "Missing prices are read from the Buy button. The assistant waits for confirmation after playing or discarding before updating the hand and growth counters.",
-      "Improved Chaos card detection, widescreen input alignment and final-round recognition. The catalog contains 83 cards.",
+      "Improved Chaos card detection, widescreen input alignment and final-round recognition. The built-in database contains 83 cards.",
     ],
   },
   {
@@ -1376,7 +1625,7 @@ function renderUpdateChangelog(upd) {
   const badge = $("#upd-changelog-badge");
   if (!box) return;
   const zh = state.lang === "zh";
-  const curVer = `v${state.snapshot?.app?.version || "1.0.7"}`;
+  const curVer = state.snapshot?.app?.version ? `v${state.snapshot.app.version}` : BUILTIN_CHANGELOG[0].version;
   const latest = String(upd?.latest_version || "").trim();
   const remoteNotes = String(upd?.release_notes || "").trim();
   const hasRemoteUpdate = Boolean(
@@ -1680,8 +1929,59 @@ function bindEvents() {
     if (!res.ok && res.message) showToast(res.message);
   };
   $("#btn-start-stop").addEventListener("click", doToggle);
+  const chooseCoffee = (id) => {
+    if (!state.snapshot || state.coffeePending || state.coffeeActive) return;
+    if (id !== state.coffeeLevel) $("#coffee-claim").checked = false;
+    state.coffeeLevel = id;
+    $(".workshop-board").dataset.changed = "true";
+    renderSnapshot(state.snapshot);
+  };
+  $$(".workshop-tabs button").forEach((button) => {
+    button.addEventListener("click", () => chooseCoffee(button.dataset.service === "peak" ? "peak" : state.coffeeDaily));
+  });
+  $("#coffee-levels").addEventListener("click", (event) => {
+    const button = event.target.closest("button[data-level]");
+    if (button && !button.disabled) chooseCoffee(button.dataset.level);
+  });
+  $("#coffee-claim").addEventListener("change", () => renderSnapshot(state.snapshot));
+  const levelList = $("#coffee-levels");
+  if (window.ResizeObserver) {
+    new ResizeObserver(() => {
+      const chosen = levelList.querySelector('[aria-pressed="true"]');
+      if (chosen && levelList.scrollWidth > levelList.clientWidth) {
+        levelList.scrollLeft += chosen.getBoundingClientRect().left - levelList.getBoundingClientRect().left - 4;
+      }
+    }).observe(levelList);
+  }
+  $("#btn-coffee-once").addEventListener("click", async () => {
+    const snap = state.snapshot;
+    if (!snap || state.coffeePending || snap.config.activity !== "coffee") return;
+    const active = ["standby", "running"].includes(snap.runner.status);
+    const claim = $("#coffee-claim");
+    const payload = { coffee_level: state.coffeeLevel, coffee_claim: claim.checked && !claim.disabled };
+    state.coffeePending = true;
+    delete $(".workshop-board").dataset.changed;
+    renderSnapshot(snap);
+    try {
+      const res = active ? await apiPost("/api/runner/stop")
+        : snap.config.dry_run ? await apiPost("/api/runner/config", { dry_run: false })
+        : await apiPost("/api/runner/start", payload);
+      if (!res.ok) showToast(res.message || res.error);
+      renderSnapshot(await apiGet("/api/state"));
+    } catch (error) {
+      showToast(error.message);
+    } finally {
+      state.coffeePending = false;
+      claim.checked = false;
+      renderSnapshot(state.snapshot);
+    }
+  });
   $("#mini-btn-toggle").addEventListener("click", doToggle);
   $("#mini-p-toggle").addEventListener("click", doToggle);
+
+  $$("#seg-activity button").forEach((b) => {
+    b.addEventListener("click", () => apiPost("/api/runner/config", { activity: b.dataset.activity }));
+  });
 
   // Run mode segmented
   $$("#seg-run-mode button").forEach((b) => {

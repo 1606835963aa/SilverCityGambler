@@ -408,18 +408,82 @@
       "category": "seal",
       "rarity": "none",
       "base_price": 7,
-      "name": { "en": "Ingratiation", "zh": "" },
+      "name": { "en": "Ingratiation", "zh": "取悦" },
       "ocr_aliases": { "zh": [], "en": [] },
       "effect_text": {
         "en": "Add Delight effect (x1.5 Integrity) to 1 selected card",
-        "zh": ""
+        "zh": "为1张选定传闻添加愉悦效果（愉悦：x1.5可信度）"
       },
       "upgrade_hand_type": null,
       "effects": [{ "trigger": "on_use_cards", "op": "add_insignia", "insignia": "delight", "max_targets": 1 }],
-      "confirmed": { "en": true, "zh": false },
-      "notes": "Verified from AllThingsHow/NerdsChalk; awaiting Chinese screenshot."
+      "confirmed": { "en": true, "zh": true },
+      "notes": ""
     },
 
+    {
+      "id": "inf_kinship_and_love",
+      "category": "informant",
+      "rarity": "rare",
+      "base_price": 8,
+      "name": { "en": "Kinship and Love", "zh": "亲与爱" },
+      "ocr_aliases": { "zh": [], "en": [] },
+      "effect_text": {
+        "en": "x2 Integrity if the played hand contains a Flush",
+        "zh": "如果打出的传闻包含同族类型，则给予x2可信度"
+      },
+      "upgrade_hand_type": null,
+      "effects": [{ "trigger": "on_hand_played", "condition": { "contains_hand": "flush" }, "op": "mul_mult", "value": 2 }],
+      "confirmed": { "en": false, "zh": true },
+      "notes": ""
+    },
+    {
+      "id": "inf_silver_growth",
+      "category": "informant",
+      "rarity": "common",
+      "base_price": 6,
+      "name": { "en": "Silver Growth", "zh": "白银生长" },
+      "ocr_aliases": { "zh": [], "en": [] },
+      "effect_text": {
+        "en": "At the end of the round, gain 4 Insider Info",
+        "zh": "回合结束时获得4则秘密线索。"
+      },
+      "upgrade_hand_type": null,
+      "effects": [{ "trigger": "on_round_end", "op": "grant_clues", "value": 4 }],
+      "confirmed": { "en": false, "zh": true },
+      "notes": ""
+    },
+    {
+      "id": "inf_alliance",
+      "category": "informant",
+      "rarity": "uncommon",
+      "base_price": 7,
+      "name": { "en": "Alliance", "zh": "同盟" },
+      "ocr_aliases": { "zh": [], "en": [] },
+      "effect_text": {
+        "en": "Moon and Rose count as the same suit, Snowflake and Feather count as the same suit",
+        "zh": "月牙和蔷薇视为同一花色，雪花和羽毛视为同一花色。"
+      },
+      "upgrade_hand_type": null,
+      "effects": [{ "trigger": "passive_rule", "op": "modify_rule", "rule": "merged_suits", "groups": [["moon", "rose"], ["snowflake", "feather"]] }],
+      "confirmed": { "en": false, "zh": true },
+      "notes": ""
+    },
+    {
+      "id": "inf_disjoint_set",
+      "category": "informant",
+      "rarity": "common",
+      "base_price": 3,
+      "name": { "en": "Disjoint Set", "zh": "互斥集" },
+      "ocr_aliases": { "zh": [], "en": [] },
+      "effect_text": {
+        "en": "+60 Chips if at least 2 cards score and all scoring ranks are distinct",
+        "zh": "若打出的可计分传闻不少于2张且点数各不相同时，+60传闻"
+      },
+      "upgrade_hand_type": null,
+      "effects": [{ "trigger": "on_hand_played", "condition": { "distinct_scoring_ranks_min": 2 }, "op": "add_chips", "value": 60 }],
+      "confirmed": { "en": false, "zh": true },
+      "notes": ""
+    },
     {
       "id": "inf_bandit",
       "category": "informant",
