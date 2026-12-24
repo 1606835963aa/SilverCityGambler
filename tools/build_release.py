@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Reproducible Windows portable package builder for 白银城赌神 (Silver City Gambler).
+"""Reproducible Windows portable package builder for 阿芙小助手 (Alf Assistant).
 
 Builds a fast-starting `--onedir` GUI bundle via PyInstaller, embeds `assets/app_icon.ico`,
 includes AGPL-3.0 license & quickstart notes, compresses into a portable ZIP archive, and
@@ -21,16 +21,17 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from scarlet_gambit import DISPLAY_NAME_EN, DISPLAY_NAME_ZH
+from scarlet_gambit.updater import APP_NAME, parse_semver
 from scarlet_gambit.vision.card_text_model import MODEL_NAME, verified_model
-APP_NAME = "SilverCityGambler"
 
-QUICKSTART_TXT = """============================================================
-  白银城赌神 (Silver City Gambler) · Windows 便携版使用说明
+QUICKSTART_TXT = f"""============================================================
+  {DISPLAY_NAME_ZH} ({DISPLAY_NAME_EN}) · Windows 便携版使用说明
 ============================================================
 
 1. 快速启动
    - 请先将整个压缩包完整解压到普通目录（不要直接在压缩包内双击运行）。
-   - 双击 `SilverCityGambler.exe` 即可打开现代桌面控制中心。
+   - 双击 `{APP_NAME}.exe` 打开{DISPLAY_NAME_ZH}。
    - 在控制台打开「新手指南」查看画面比例与开始位置。游戏画面仅支持 16:9。
    - 在游戏中按 Esc，选择「设置 → 图像 → 基础」。非 16:9 屏幕可用窗口模式，
      选择能完整显示的 1920×1080、1600×900 或 1280×720。
@@ -44,7 +45,7 @@ QUICKSTART_TXT = """============================================================
 2. 管理员权限提示（重要）
    - 「只读演练」模式使用普通权限即可运行。
    - 如需「自动实战」向以管理员权限运行的《白银之城》发送点击，
-     请点击软件顶部的「以管理员重启」按钮，或右键 `SilverCityGambler.exe`
+     请点击软件顶部的「以管理员重启」按钮，或右键 `{APP_NAME}.exe`
      选择「以管理员身份运行」。
 
 3. 随时安全急停
@@ -65,6 +66,33 @@ QUICKSTART_TXT = """============================================================
      https://github.com/1606835963aa/SilverCityGambler
    - 完整开源协议见同目录 `LICENSE` 文件。
 """
+
+
+def _write_version_file(build_dir: Path, version: str) -> Path:
+    """Set localized Windows display names while keeping the executable name used by the updater."""
+    parsed = parse_semver(version)
+    numbers = parsed[:4] if parsed else (0, 0, 0, 0)
+    label = version.lstrip("vV")
+    tables = []
+    for locale, name in (("080404B0", DISPLAY_NAME_ZH), ("040904B0", DISPLAY_NAME_EN)):
+        fields = {
+            "ProductName": name,
+            "FileDescription": name,
+            "OriginalFilename": f"{APP_NAME}.exe",
+            "FileVersion": label,
+            "ProductVersion": label,
+        }
+        strings = ", ".join(f"StringStruct({key!r}, {value!r})" for key, value in fields.items())
+        tables.append(f"StringTable({locale!r}, [{strings}])")
+    build_dir.mkdir(parents=True, exist_ok=True)
+    path = build_dir / "version_info.txt"
+    path.write_text(
+        f"VSVersionInfo(ffi=FixedFileInfo(filevers={numbers}, prodvers={numbers}), "
+        f"kids=[StringFileInfo([{', '.join(tables)}]), "
+        "VarFileInfo([VarStruct('Translation', [2052, 1200, 1033, 1200])])])",
+        encoding="utf-8",
+    )
+    return path.resolve()
 
 
 def _sha256_file(path: Path) -> str:
@@ -118,6 +146,8 @@ def build_release(
             "--windowed",
             "--name",
             APP_NAME,
+            "--version-file",
+            str(_write_version_file(build_dir, version)),
             "--icon",
             str(REPO_ROOT / "assets" / "app_icon.ico"),
             "--workpath",
@@ -247,7 +277,7 @@ def build_release(
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Build portable Windows release ZIP for SilverCityGambler.")
+    parser = argparse.ArgumentParser(description=f"Build the {DISPLAY_NAME_EN} portable Windows ZIP.")
     parser.add_argument("--version", default="v1.0.0", help="Release tag version (default: v1.0.0)")
     parser.add_argument("--zip-only", action="store_true", help="Skip PyInstaller and re-zip existing dist/SilverCityGambler")
     parser.add_argument("--dist-dir", type=Path, default=None, help="Optional alternate output directory (useful if dist/ exe is running)")

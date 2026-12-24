@@ -16,6 +16,7 @@ from typing import Any, Callable, Protocol
 import cv2
 import numpy as np
 
+from scarlet_gambit import DISPLAY_NAME_EN
 from scarlet_gambit.data_loader import (
     CardDatabase,
     LocalePack,
@@ -3208,7 +3209,7 @@ def _find_game_window() -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Scarlet Gambit bilingual automation assistant.")
+    parser = argparse.ArgumentParser(description=f"{DISPLAY_NAME_EN} · Scarlet Gambit")
     parser.add_argument("--locale", choices=["auto", "zh_CN", "en_US"], default="auto")
     parser.add_argument("--opponent", default="red_rose", choices=["red_rose", "alf", "lorin", "bentham", "argos", "gratia"])
     parser.add_argument("--difficulty", default="II", choices=["I", "II", "III", "IV", "V", "VI", "VII", "VIII"])
@@ -3273,7 +3274,7 @@ def main(argv: list[str] | None = None) -> int:
     source = LiveWindowFrameSource(hwnd)
     driver = Win32InputDriver(hwnd, dry_run=args.dry_run, viewport_at_capture=lambda: source.viewport)
     assistant = ScarletGambitAssistant(cfg, source, driver, replay_recorder=replay_recorder)
-    print("Scarlet Gambit Assistant started. Move mouse to top-left corner or press F12/Pause for emergency stop.")
+    print(f"{DISPLAY_NAME_EN} started. Move mouse to top-left corner or press F12/Pause for emergency stop.")
     return assistant.run()
 
 

@@ -1,8 +1,8 @@
 <div align="center">
 
-<img src="assets/logo.png" alt="白银城赌神 Silver City Gambler Logo" width="152" />
+<img src="assets/logo.png" alt="阿芙小助手图标" width="152" />
 
-# 白银城赌神 · Silver City Gambler
+# 阿芙小助手 · Alf Assistant
 
 **《白银之城（Silver Palace）》红藤秘弈与咖啡工坊桌面助手**
 
@@ -42,7 +42,7 @@
 ---
 
 <p align="center">
-  <img src="docs/images/preview_console_light.webp" alt="白银城赌神 浅色模式挂机控制台" />
+  <img src="docs/images/preview_console_light.webp" alt="阿芙小助手 浅色模式挂机控制台" />
 </p>
 
 > [!IMPORTANT]
@@ -59,7 +59,7 @@
 无需安装 Python，直接下载独立桌面软件即可使用：
 
 1. 前往 **[GitHub Releases 最新版本](https://github.com/1606835963aa/SilverCityGambler/releases/latest)** 下载 `SilverCityGambler-v1.1.0-win64.zip`。
-2. **完整解压**到任意目录（支持中文路径，请勿在压缩包内直接双击），双击 **`SilverCityGambler.exe`** 启动独立桌面窗口（不弹浏览器、不弹黑框）。
+2. **完整解压**到任意目录，双击 **`SilverCityGambler.exe`** 启动阿芙小助手。支持中文路径。
 3. **游戏画面只支持 16:9**。在非战斗场景按 Esc，打开「设置 → 图像 → 基础」。16:9 屏幕可用全屏，其他屏幕请把显示模式设为「窗口」，选择能完整显示的 16:9 分辨率。例如 2560×1600 屏幕可选 2560×1440 或 1920×1080。无需更改 Windows 分辨率。
 4. 玩[咖啡工坊](#咖啡工坊)时，先在游戏里打开选关页，再到助手中选关并点击「开始制作」。玩红藤秘弈时，到牌桌旁按 **F**，停在右下角显示「挑战」的对手选择页。在助手中选择对手、难度和模式，切回游戏按 **F9**。
 5. 打开控制台的「新手指南」查看当前窗口尺寸。点击第 2 步右侧的实机截图，可以放大对照「对手选择」界面。若窗口带黑边，助手会检查中间的画面。未确认 16:9 时暂停操作，切回符合要求的游戏画面后继续。
@@ -273,7 +273,7 @@ python -X utf8 tools/card_ingest.py apply pending_cards/review.json
 <div align="center">
 
 <sub>
-  关键词索引：白银之城 · Silver Palace · 红藤秘弈 · Scarlet Gambit · 白银之城小丑牌 · 白银城赌神 · Silver City Gambler · 自动推关助手 · Balatro-like AI · WinRT OCR · 开源独立桌面软件 (AGPL-3.0)
+  阿芙小助手 · Alf Assistant · 白银之城 · Silver Palace · 红藤秘弈 · Scarlet Gambit · 咖啡工坊 · Coffee Workshop · WinRT OCR · AGPL-3.0
 </sub>
 
 </div>

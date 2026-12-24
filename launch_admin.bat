@@ -1,10 +1,10 @@
 @echo off
 setlocal
 cd /d "%~dp0"
-title Scarlet Gambit Auto Assistant
+title Alf Assistant
 
 echo ============================================================
-echo  Scarlet Gambit Auto Assistant
+echo  Alf Assistant - Scarlet Gambit
 echo  Right-click -^> Run as Administrator if game runs elevated.
 echo  Emergency Stop: Move mouse to top-left corner or press F12.
 echo ============================================================

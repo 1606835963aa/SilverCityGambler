@@ -1,11 +1,11 @@
-/* Scarlet Gambit Apple-Inspired GUI Frontend (Zero-build vanilla ES module) */
+/* Alf Assistant desktop interface */
 
 const SESSION_TOKEN = document.querySelector('meta[name="sg-token"]')?.content || "";
 
 const I18N = {
   zh: {
-    brand_title: "白银城赌神",
-    brand_sub: "红藤秘弈 · 自动策略助手",
+    brand_title: "阿芙小助手",
+    brand_sub: "白银之城",
     nav_workspace: "工作台",
     nav_console: "挂机控制台",
     nav_catalog: "卡牌图鉴",
@@ -276,8 +276,8 @@ const I18N = {
     sim_status_labels: { idle: "空闲", running: "推演中", done: "已完成", cancelled: "已取消", error: "异常" },
   },
   en: {
-    brand_title: "Silver City Gambler",
-    brand_sub: "Scarlet Gambit · Assistant",
+    brand_title: "Alf Assistant",
+    brand_sub: "Silver Palace",
     nav_workspace: "Workspace",
     nav_console: "Console",
     nav_catalog: "Card Catalog",
@@ -628,8 +628,15 @@ function applyTheme(theme) {
   });
 }
 
+function syncWindowTitle() {
+  document.title = `${t("brand_title")} · ${t("brand_sub")}`;
+  const api = window.pywebview?.api;
+  if (api?.set_title_language) api.set_title_language(state.lang).catch(console.warn);
+}
+
 function applyLang(lang) {
   state.lang = lang === "en" ? "en" : "zh";
+  syncWindowTitle();
   document.documentElement.lang = state.lang === "zh" ? "zh-CN" : "en";
   localStorage.setItem("sg_lang", state.lang);
   $$("#seg-lang button").forEach((b) => {
@@ -2441,6 +2448,7 @@ function connectEventStream() {
 }
 
 async function bootstrap() {
+  window.addEventListener("pywebviewready", syncWindowTitle, { once: true });
   applyTheme(state.theme);
   bindEvents();
   applyLang(state.lang);

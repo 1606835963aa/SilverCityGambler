@@ -1,4 +1,4 @@
-"""PyInstaller frozen entry point for 白银城赌神 (Silver City Gambler)."""
+"""PyInstaller frozen entry point for 阿芙小助手 (Alf Assistant)."""
 
 from __future__ import annotations
 

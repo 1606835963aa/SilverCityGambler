@@ -1,8 +1,8 @@
 <div align="center">
 
-<img src="assets/logo.png" alt="Silver City Gambler Logo" width="152" />
+<img src="assets/logo.png" alt="Alf Assistant logo" width="152" />
 
-# Silver City Gambler · 白银城赌神
+# Alf Assistant · 阿芙小助手
 
 **Desktop assistant for Scarlet Gambit and Coffee Workshop in Silver Palace**
 
@@ -42,7 +42,7 @@ Scarlet Gambit supports English and Chinese card recognition and automatic progr
 ---
 
 <p align="center">
-  <img src="docs/images/preview_console_light.webp" alt="Silver City Gambler Light Mode Console" />
+  <img src="docs/images/preview_console_light.webp" alt="Alf Assistant console in light mode" />
 </p>
 
 > [!IMPORTANT]
@@ -59,7 +59,7 @@ Scarlet Gambit supports English and Chinese card recognition and automatic progr
 No Python installation required — download the standalone Windows desktop app:
 
 1. Download `SilverCityGambler-v1.1.0-win64.zip` from **[GitHub Releases](https://github.com/1606835963aa/SilverCityGambler/releases/latest)**.
-2. **Extract the entire ZIP** to any folder (both ASCII and CJK paths supported), then double-click **`SilverCityGambler.exe`** to open the native desktop app (no browser tab, no console window).
+2. **Extract the entire ZIP** to any folder, then double-click **`SilverCityGambler.exe`** to open Alf Assistant. Folder names can include Chinese characters.
 3. **A 16:9 game picture is required.** Outside combat, press Esc → Settings → Graphics → Basic. Use Full Screen on a 16:9 display. On other displays, choose Windowed and apply a 16:9 resolution that fits. For example, on a 2560×1600 screen, try 2560×1440 or 1920×1080. Leave your Windows resolution unchanged.
 4. For [Coffee Workshop](#coffee-workshop), open stage selection in the game, pick a stage in the assistant and click **Start brewing**. For *Scarlet Gambit*, press **F** at the table. Stay on the opponent screen with **Challenge** at the bottom right. Choose an opponent, difficulty and mode in the console, return to the game and press **F9**.
 5. Open **Quick start** to check the current window size. Click the in-game screenshot next to step 2 to enlarge the opponent selection screen. The assistant checks the picture between black bars. It pauses if it cannot confirm a 16:9 picture and resumes when the game returns to a supported layout.
@@ -273,7 +273,7 @@ Licensed under the **[GNU Affero General Public License v3.0 (AGPL-3.0)](LICENSE
 <div align="center">
 
 <sub>
-  Keywords: Silver Palace · 白银之城 · Scarlet Gambit · 红藤秘弈 · Silver Palace Balatro · 白银之城小丑牌 · Silver City Gambler · 白银城赌神 · Deckbuilder AI · Computer Vision · WinRT OCR · Windows Desktop App (AGPL-3.0)
+  Alf Assistant · 阿芙小助手 · Silver Palace · 白银之城 · Scarlet Gambit · 红藤秘弈 · Coffee Workshop · 咖啡工坊 · WinRT OCR · AGPL-3.0
 </sub>
 
 </div>

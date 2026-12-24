@@ -26,12 +26,18 @@ class TestBuildRelease(unittest.TestCase):
 
     def test_build_release_zip_only_manifest_rejects_modified_untracked_or_symlink(self) -> None:
         self.assertIn("Pause", build_release_mod.QUICKSTART_TXT)
+        self.assertIn("阿芙小助手", build_release_mod.QUICKSTART_TXT)
+        self.assertIn("Alf Assistant", build_release_mod.QUICKSTART_TXT)
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             dist_dir, app_dir, manifest = self._seed_fake_repo(root)
 
             def _fake_pyinstaller(cmd, **kwargs):
+                details = Path(cmd[cmd.index("--version-file") + 1]).read_text(encoding="utf-8")
+                self.assertIn("阿芙小助手", details)
+                self.assertIn("Alf Assistant", details)
+                self.assertIn("(1, 0, 2, 0)", details)
                 app_dir.mkdir(parents=True, exist_ok=True)
                 (app_dir / f"{build_release_mod.APP_NAME}.exe").write_bytes(b"MZ-fake-exe-v1")
                 return mock.MagicMock(returncode=0)
@@ -41,6 +47,7 @@ class TestBuildRelease(unittest.TestCase):
                 with mock.patch("tools.build_release.subprocess.run", side_effect=_fake_pyinstaller):
                     zip0, sums0 = build_release_mod.build_release("v1.0.2", skip_pyinstaller=False)
                 self.assertTrue(zip0.is_file())
+                self.assertEqual(zip0.name, "SilverCityGambler-v1.0.2-win64.zip")
                 self.assertTrue(manifest.is_file())
                 expected_sha0 = hashlib.sha256(zip0.read_bytes()).hexdigest()
                 self.assertEqual(sums0.read_text("utf-8").strip(), f"{expected_sha0}  {zip0.name}")

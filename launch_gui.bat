@@ -1,7 +1,7 @@
 @echo off
 setlocal
 cd /d "%~dp0"
-title Scarlet Gambit GUI
+title Alf Assistant
 
 set "PY_EXE="
 set "PY_ARGS="

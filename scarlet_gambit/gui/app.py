@@ -16,10 +16,13 @@ import webbrowser
 from pathlib import Path
 from typing import Any
 
+from scarlet_gambit import DISPLAY_NAME_EN, DISPLAY_NAME_ZH
 from scarlet_gambit.paths import resource_path
 from scarlet_gambit.runner.assistant import _enable_dpi_awareness
 from .controller import GuiController, is_process_admin
 from .server import WEB_DIR, LocalGuiServer
+
+WINDOW_TITLES = {"zh": f"{DISPLAY_NAME_ZH} · 白银之城", "en": f"{DISPLAY_NAME_EN} · Silver Palace"}
 
 
 def _webview_storage_dir() -> Path:
@@ -46,6 +49,10 @@ class WindowBridge:
 
     def _attach(self, window: Any) -> None:
         self._window = window
+
+    def set_title_language(self, lang: str) -> None:
+        if self._window is not None and lang in ("zh", "en"):
+            self._window.set_title(WINDOW_TITLES[lang])
 
     def _win32_hwnd_and_scale(self) -> tuple[int | None, float]:
         if sys.platform != "win32" or self._window is None:
@@ -143,7 +150,7 @@ def _serve_in_browser(
     print(f"GUI_READY_URL={server.url}", flush=True)
     if open_browser:
         webbrowser.open(server.url)
-        print(f"Scarlet Gambit GUI running in browser at {server.url} (Press Ctrl+C to quit).", flush=True)
+        print(f"{DISPLAY_NAME_EN} running in browser at {server.url} (Press Ctrl+C to quit).", flush=True)
     try:
         while stop_event is None or not stop_event.is_set():
             if stop_event is not None:
@@ -275,7 +282,7 @@ def _apply_window_icon(bridge: WindowBridge) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Scarlet Gambit Modern Apple-Style Desktop GUI.")
+    parser = argparse.ArgumentParser(description=WINDOW_TITLES["en"])
     parser.add_argument("--web", action="store_true", help="Open in default web browser instead of native desktop window.")
     parser.add_argument("--no-window", action="store_true", help="Start local HTTP server only without opening any window/browser.")
     parser.add_argument("--port", type=int, default=0, help="Localhost port (0 = auto ephemeral port).")
@@ -318,14 +325,14 @@ def main(argv: list[str] | None = None) -> int:
             import webview
         except Exception as exc:
             _show_native_error(
-                "白银城赌神 · 桌面窗口组件加载失败",
+                f"{DISPLAY_NAME_ZH} · 桌面窗口组件加载失败",
                 f"无法初始化独立桌面窗口运行时：{exc}\n\n请确认系统已安装 Microsoft Edge WebView2 Runtime。",
             )
             return 1
 
         try:
             window = webview.create_window(
-                title="白银城赌神 · 红藤秘弈控制中心",
+                title=WINDOW_TITLES["zh"],
                 url=url,
                 js_api=bridge,
                 width=1200,
@@ -354,7 +361,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         except Exception as exc:
             _show_native_error(
-                "白银城赌神 · 独立桌面窗口启动失败",
+                f"{DISPLAY_NAME_ZH} · 独立桌面窗口启动失败",
                 f"无法启动原生桌面窗口：{exc}\n\n请确认系统已安装 Microsoft Edge WebView2 Runtime。",
             )
             return 1

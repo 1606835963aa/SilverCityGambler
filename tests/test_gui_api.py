@@ -94,6 +94,8 @@ class TestGuiServerAndController(unittest.TestCase):
             html = resp.read().decode("utf-8")
             self.assertIn(self.server.token, html)
             self.assertNotIn("__SG_SESSION_TOKEN__", html)
+            self.assertIn("<title>阿芙小助手 · 白银之城</title>", html)
+            self.assertIn('data-i18n="brand_title">阿芙小助手</div>', html)
             self.assertIn('id="btn-guide"', html)
             self.assertIn('id="guide-status"', html)
             self.assertIn("红藤秘弈", html)
@@ -109,6 +111,20 @@ class TestGuiServerAndController(unittest.TestCase):
             with urllib.request.urlopen(f"{self.base_url}{asset}", timeout=5) as resp:
                 self.assertEqual(resp.status, 200)
                 self.assertGreater(len(resp.read()), 100)
+
+    def test_desktop_title_follows_language_and_accepts_only_supported_locales(self):
+        from unittest.mock import Mock
+        from scarlet_gambit.gui.app import WindowBridge
+
+        bridge = WindowBridge()
+        native = Mock()
+        bridge._attach(native)
+        bridge.set_title_language("en")
+        native.set_title.assert_called_once_with("Alf Assistant · Silver Palace")
+        bridge.set_title_language("zh")
+        native.set_title.assert_called_with("阿芙小助手 · 白银之城")
+        bridge.set_title_language("arbitrary title")
+        self.assertEqual(native.set_title.call_count, 2)
 
     def test_game_picture_status_tracks_the_verified_window_and_waits_for_support(self):
         from unittest.mock import patch

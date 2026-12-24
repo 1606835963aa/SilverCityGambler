@@ -1,4 +1,4 @@
-# AGENTS.md — SilverCityGambler (白银城赌神)
+# AGENTS.md — 阿芙小助手 (Alf Assistant)
 
 Modular, bilingual (ZH/EN) visual automation assistant and strategy engine for *Silver Palace* ("Scarlet Gambit" / 红藤秘弈).
 
