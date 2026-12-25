@@ -9,7 +9,7 @@ import re
 import sys
 import threading
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Callable, Protocol
 
@@ -82,6 +82,7 @@ from scarlet_gambit.vision.shop_vision import (
     HudDigitBank,
     clue_delta_visible,
     compute_color_phash,
+    has_shop_layout,
     informant_centers,
     locate_informant_after_drag,
     parse_shop_offers,
@@ -92,6 +93,7 @@ from scarlet_gambit.vision.stage_vision import (
     english_difficulty_strokes_match,
     format_stage_progress_bar,
     inspect_level_select_stages,
+    plain_round_panel,
     pick_next_uncleared_stage,
 )
 from .hand_control import SELECTION_FAILURES, WAIT_REASONS, PendingHandAction, hand_signature
@@ -295,6 +297,7 @@ class ScarletGambitAssistant:
         self._in_active_run: bool = False
         self._session_run_entered: bool = False
         self._post_play_navigation: str | None = None
+        self._visual_round_panel: str | None = None
         self._in_defeat_settlement: bool = False
         self._saw_clear_victory: bool = False
         self._confirmed_clear_summary: bool = False
@@ -1240,10 +1243,11 @@ class ScarletGambitAssistant:
             icon_bank=self.icon_bank,
             digit_bank=self.digit_bank,
         )
-        unknown_slots = tuple(
-            (o.slot_index, o.category, o.price, normalize_text(o.raw_name))
+        uncertain_slots = tuple(
+            (o.slot_index, o.category, o.price, o.card_id or normalize_text(o.raw_name),
+             o.edition, o.fated, o.review_reason, o.price_conflict)
             for o in offers
-            if (not o.sold_out) and (o.card_id is None)
+            if not o.sold_out and (not o.purchasable or o.identified_by_art)
         )
         has_sold_out_marker = False
         for ln in obs.ocr_lines:
@@ -1279,26 +1283,29 @@ class ScarletGambitAssistant:
             or (self.anomaly_collector is not None and self.anomaly_collector.enabled)
         )
         unsettled_sig: Any = (
-            ("unknown", unknown_slots)
-            if (unknown_slots and should_track_unknown)
+            ("verify", uncertain_slots)
+            if (uncertain_slots and should_track_unknown)
             else (("blank",) if is_blank_transition else None)
         )
         if unsettled_sig is None:
             self._reset_shop_settle_state(leaving_shop=False)
             self._shop_saw_settled_offers = True
         elif unsettled_sig != self._shop_confirmed_unsettled_sig:
-            confirmed = (
-                (unsettled_sig != ("blank",) and unsettled_sig == self._shop_settle_sig)
-                or self._shop_settle_waits >= SHOP_MAX_SETTLE_WAITS
-            )
-            if not confirmed:
+            repeated = unsettled_sig != ("blank",) and unsettled_sig == self._shop_settle_sig
+            if not repeated and self._shop_settle_waits < SHOP_MAX_SETTLE_WAITS:
+                self._shop_confirmed_unsettled_sig = None
                 self._shop_settle_sig = unsettled_sig
                 self._shop_settle_waits += 1
+                self._invalidate_ocr_shop_cache()
                 self.log(
-                    f"[shop] 商店画面可能处于切入/刷新淡入动画，等待稳定后识别 "
+                    f"[shop] 等待商店画面稳定，复核卡图与价格 "
                     f"({self._shop_settle_waits}/{SHOP_MAX_SETTLE_WAITS})"
                 )
                 return "shop_waiting_settle"
+            if not repeated:
+                # A timeout can unblock a visit, but cannot authorize spending on a changing portrait.
+                offers = [replace(o, review_reason="unstable_art") if o.identified_by_art and o.purchasable else o
+                          for o in offers]
             self._shop_confirmed_unsettled_sig = unsettled_sig
             self._shop_settle_sig = None
             self._shop_settle_waits = 0
@@ -1655,6 +1662,9 @@ class ScarletGambitAssistant:
                     "category": o.category,
                     "price": o.price,
                     "sold_out": o.sold_out,
+                    "identified_by_art": o.identified_by_art,
+                    "review_reason": o.review_reason,
+                    "price_conflict": o.price_conflict,
                     "edition": o.edition,
                     "fated": o.fated,
                     "raw_name": o.raw_name,
@@ -2462,6 +2472,16 @@ class ScarletGambitAssistant:
             obs.ocr_lines, self.locale_list, has_hand_cards=has_hand,
             confirmed_clear=self._confirmed_clear_summary and not self._in_defeat_settlement,
         )
+        prior_panel = self._visual_round_panel
+        self._visual_round_panel = None
+        if state == "unknown" and not has_hand and obs.frame_rgb is not None:
+            if has_shop_layout(obs.frame_rgb):
+                state = "shop"
+            elif panel := plain_round_panel(obs.frame_rgb):
+                self._visual_round_panel = panel
+                if panel != prior_panel:
+                    return "waiting_round_panel"
+                state = panel
         # P0-2 guard: If WinRT drops stylized '竞秘失败' on post-claim 2-button defeat screen,
         # keep routing through defeat settlement unless explicit First-Clear marker is present.
         if state == "clear_first_reward" and self._in_defeat_settlement:

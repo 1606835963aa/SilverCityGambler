@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import re
+import unicodedata
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
 import cv2
 import numpy as np
 
-from scarlet_gambit.data_loader import CardDatabase, CardDef, LocalePack, edition_markups, normalize_text
+from scarlet_gambit.data_loader import CardDatabase, CardDef, LocalePack, edition_markups, load_rules, normalize_text
 from scarlet_gambit.engine.models import OwnedInformant, ShopOffer
 from scarlet_gambit.engine.growth import GrowthRule, growth_rule
 from .cards_vision import normalize_to_logical_1080p
@@ -105,8 +107,19 @@ class HudDigitBank:
         if not self.labels or not crop.size:
             return None
         red, green, blue = cv2.split(crop.astype(np.int16))
-        mask = (crop.min(axis=2) > 135) | ((red > 100) & (red - green > 28) & (green > blue))
-        return self._read_mask(mask.astype(np.uint8), 11, 19, 0.40, require_complete=True)
+        disabled = (red > 100) & (red - green > 28) & (green > blue)
+        light = crop.min(axis=2)
+
+        def read(threshold: int) -> int | None:
+            mask = (light > threshold) | disabled
+            return self._read_mask(mask.astype(np.uint8), 11, 19, 0.40, require_complete=True)
+
+        price = read(135)
+        if price is not None or not _purchase_visible(rgb1080, sx, sy):
+            return price
+        # Resampling can thin strokes. Require agreement across brightness levels.
+        lower = [value for cutoff in (125, 115, 105) if (value := read(cutoff)) is not None]
+        return lower[0] if len(lower) >= 2 and len(set(lower)) == 1 else None
 
     def _read_mask(
         self, mask: np.ndarray, min_h: int, max_h: int, max_rmse: float, *, require_complete: bool = False
@@ -296,7 +309,7 @@ class CardIconBank:
         self,
         portrait_rgb: np.ndarray,
         category_hint: str | None = None,
-        max_rmse: float = 0.14,
+        max_rmse: float = 0.040,
         min_margin: float = 0.015,
     ) -> dict[str, Any] | None:
         """Match cropped portrait RGB against icon bank using RGB RMSE (sensitive to gem colors!)."""
@@ -330,6 +343,57 @@ class CardIconBank:
             "margin": margin,
             "ok": ok,
         }
+
+
+def red_book_pixels(patch: np.ndarray) -> int:
+    red, green, blue = cv2.split(patch.astype(np.int16))
+    return int(np.count_nonzero((red > 60) & (red * 5 > green * 8) & (red * 5 > blue * 7)))
+
+
+def _purchase_visible(rgb: np.ndarray, x: int, y: int) -> bool:
+    """The clue icon and price divider survive translation and disabled buttons."""
+    book = rgb[y+182:y+210, x+357:x+380]
+    divider = rgb[y+184:y+207, x+408:x+416]
+    columns = divider.min(axis=2).mean(axis=0)
+    return (red_book_pixels(book) >= 80 and columns[2:6].max() >= 85
+            and columns[2:6].max() - max(columns[0], columns[-1]) >= 24)
+
+
+def has_shop_layout(frame_rgb: np.ndarray) -> bool:
+    """Check the two bottom controls and a separate price button without reading a label."""
+    rgb = normalize_to_logical_1080p(frame_rgb)
+    return bool(
+        rgb[945:988, 1068:1110].min(axis=2).mean() > 155
+        and rgb[945:988, 1280:1322].min(axis=2).mean() > 105
+        and rgb[945:988, 675:711].min(axis=2).mean() < 65
+        and red_book_pixels(rgb[948:987, 582:620]) >= 190
+        and any(_purchase_visible(rgb, x, y) for x, y, _, _ in SHOP_SLOT_BOXES)
+    )
+
+
+def _modifier_divider(rgb: np.ndarray, x: int, y: int) -> int | None:
+    """A horizontal bronze rule separates bonus lines from the base description."""
+    red, green, blue = cv2.split(rgb[y+40:y+173, x+147:x+482])
+    rule = (red > 40) & (red < 94) & (red > green) & (green > blue)
+    rows = np.flatnonzero(rule.sum(axis=1) > 250)
+    return y + 40 + int(rows[-1]) if rows.size else None
+
+
+@lru_cache(maxsize=1)
+def _edition_signatures() -> dict[tuple[int, str], str]:
+    return {
+        (spec["price_markup"], ("x" if spec["op"] == "mul_mult" else "+") + str(spec["value"])): key
+        for key, spec in load_rules()["editions"].items() if spec.get("price_markup", 0) > 0
+    }
+
+
+def _numeric_edition(parts: list[str], markup: int) -> str | None:
+    """A single signed bonus below the separator must agree with the observed surcharge."""
+    text = unicodedata.normalize("NFKC", " ".join(parts)).casefold().replace("×", "x")
+    match = re.fullmatch(r"[^:0-9+]+:[^\d+]*?([+x])\s*(\d+(?:[.,]\d+)?)[^\d+]*", text)
+    if match:
+        return _edition_signatures().get((markup, match[1] + match[2].replace(",", ".")))
+    return None
 
 
 def prepare_upscaled_ocr_crop(rgb: np.ndarray, scale: int = 2) -> np.ndarray:
@@ -455,8 +519,11 @@ def _resolve_screen_card(
         return known
     readable = re.search(r"[\u4e00-\u9fff]{2}|[a-zA-Z]{3}", normalize_text(title))
     if not readable:
-        if artwork_id:
-            return card_db.get(artwork_id)
+        if artwork_id and (art := card_db.get(artwork_id)):
+            # Never let artwork override a complete contradictory printed rule.
+            parsed = parse_generic_card(raw_name=title, effect_body=body, category_hint=art.category,
+                                        locales=locales) if body else None
+            return None if parsed and parsed.effects != art.effects else art
         if body:
             # Fuzzy matches are suggestions, never an authority for the effect on an unseen card.
             normalized = normalize_rule(body).casefold()
@@ -537,7 +604,7 @@ def parse_shop_offers(
         tx0, ty0, tx1, ty1 = SHOP_TITLE_REL
         bx0, by0, bx1, by1 = SHOP_PRICE_BTN_REL
 
-        title_candidates: list[tuple[float, str]] = []
+        title_candidates: list[tuple[float, float, str]] = []
         button_texts: list[str] = []
         body_texts: list[str] = []
 
@@ -558,12 +625,14 @@ def parse_shop_offers(
                 # Strip leading OCR bullets like "》三位之冠"
                 clean_title = re.sub(r"^[》>《<·•\-\s]+", "", txt).strip()
                 if clean_title:
-                    title_candidates.append((rel_cy, clean_title))
+                    title_candidates.append((rel_cy, rel_x, clean_title))
                 continue
 
             body_texts.append(txt)
 
-        if not title_candidates and not body_texts and not button_texts and border_cat == "unknown":
+        art = card_db.get(icon_match["card_id"]) if icon_match and icon_match["ok"] else None
+        visible_button = rgb1080 is not None and _purchase_visible(rgb1080, sx0, sy0)
+        if not title_candidates and not body_texts and not button_texts and border_cat == "unknown" and not visible_button:
             # Slot is empty / sold out
             offers.append(
                 ShopOffer(slot_index=slot_idx, card_id=None, category="unknown", price=0, sold_out=True)
@@ -571,10 +640,10 @@ def parse_shop_offers(
             continue
 
         # Explicit sold-out detection ("暂无道具" / "暫无道具" / "Sold Out" or empty slot with no button & no card frame)
-        joined_slot_norm = normalize_text(" ".join([t for _, t in title_candidates] + body_texts + button_texts))
+        joined_slot_norm = normalize_text(" ".join([t for _, _, t in title_candidates] + body_texts + button_texts))
         sold_out_confirmed = any(mk in joined_slot_norm for mk in SOLD_OUT_MARKERS)
         if sold_out_confirmed or (
-            not button_texts and border_cat == "unknown" and rgb1080 is not None
+            not button_texts and not visible_button and border_cat == "unknown" and rgb1080 is not None
         ):
             offers.append(
                 ShopOffer(
@@ -594,13 +663,19 @@ def parse_shop_offers(
             price = _extract_price_from_button_text(bt)
             if price is not None:
                 break
-        if price is None and button_texts and rgb1080 is not None and digit_bank is not None:
-            price = digit_bank.read_shop_price(rgb1080, sx0, sy0)
+        visual_price = None
+        if (button_texts or visible_button) and rgb1080 is not None and digit_bank is not None:
+            visual_price = digit_bank.read_shop_price(rgb1080, sx0, sy0)
+            if price is None:
+                price = visual_price
+        live_price = price
 
-        raw_title = title_candidates[0][1] if title_candidates else ""
-        if len(title_candidates) > 1:
-            # Never drop the first effect-body line if its y sits near the bottom of the title band
-            body_texts = [t for _, t in title_candidates[1:]] + body_texts
+        raw_title = ""
+        if title_candidates:
+            top = min(y for y, _, _ in title_candidates)
+            row = sorted((x, t) for y, x, t in title_candidates if y - top <= 9)
+            raw_title = " ".join(t for _, t in row)
+            body_texts = [t for y, _, t in title_candidates if y - top > 9] + body_texts
         # Guard: if title accidentally got glued with rarity like "辐射 《0一普通", strip right part
         for loc in locales:
             for rwords in loc.rarities.values():
@@ -611,10 +686,21 @@ def parse_shop_offers(
         full_body = " ".join(body_texts)
         full_slot_text = " ".join([raw_title, full_body])
 
+        printed = card_db.lookup_exact(raw_title)
+        use_art = bool(art and not printed and visible_button and visual_price is not None)
+        # A localized title can be arbitrary. A matching portrait plus an independently
+        # measured purchase button identifies the card. The text can still veto its rule.
         card_def = _resolve_screen_card(
-            card_db, locales, raw_title, full_body, border_cat, price=price,
-            artwork_id=icon_match["card_id"] if icon_match and icon_match["ok"] else None,
+            card_db, locales, "" if use_art else raw_title, full_body, border_cat, price=price,
+            artwork_id=art.id if art else None,
         )
+        by_art = bool(art and card_def and art.id == card_def.id and not printed)
+        review = ""
+        if (art and card_def and art.id != card_def.id
+                and (visible_button or (icon_bank and card_def.id in icon_bank.card_ids))):
+            review = "identity_conflict"
+        if art and not card_def and visible_button:
+            review = "rule_conflict"
 
         category = card_def.category if card_def else border_cat
         if category == "unknown":
@@ -630,6 +716,17 @@ def parse_shop_offers(
                 category = "informant"
 
         scoring_edition, fated = _informant_badges(card_def, full_body, locales) if category == "informant" else (None, False)
+        if art and card_def == art and category == "informant" and rgb1080 is not None:
+            divider = _modifier_divider(rgb1080, sx0, sy0)
+            if divider is not None and not (scoring_edition or fated):
+                if visible_button and visual_price is not None and art.base_price is not None:
+                    panel_lines = [
+                        text for cx, cy, _, _, text in slot_lines
+                        if cy > divider and (cy < sy0 + by0 - 8 or cx < sx0 + bx0 - 40)
+                    ]
+                    scoring_edition = _numeric_edition(panel_lines, visual_price - art.base_price)
+                if not scoring_edition:
+                    review = "unread_modifier"
 
         # Read the live instance, never a previously cached description for a matching card.
         observed_multiplier = observed_chips = observed_mult = None
@@ -640,14 +737,16 @@ def parse_shop_offers(
                 card_def = None
             else:
                 observed_multiplier, observed_chips, observed_mult = values
-        price_conflict = price is None and card_def is not None and card_def.id.startswith("dyn_")
+        price_conflict = price is None and card_def is not None and (
+            card_def.id.startswith("dyn_") or rgb1080 is not None
+        )
         if card_def is not None and card_def.base_price is not None:
             markup = edition_markups().get(scoring_edition or "", 0)
             expected_price = card_def.base_price + markup
-            if price != expected_price and rgb1080 is not None and digit_bank is not None:
-                visual_price = digit_bank.read_shop_price(rgb1080, sx0, sy0)
-                if visual_price == expected_price:
-                    price = visual_price
+            if visual_price == expected_price:
+                price = visual_price
+            elif art and visible_button and visual_price is not None and visual_price != expected_price:
+                price_conflict = True
             if price is None:
                 price = expected_price
             elif category in ("lager", "seal"):
@@ -660,7 +759,9 @@ def parse_shop_offers(
         if price is None:
             price = 3 if category in ("lager", "seal") else 5
 
-        sold_out = (not button_texts) and (not raw_title) and (not body_texts)
+        sold_out = not (button_texts or raw_title or body_texts or visible_button)
+        if visible_button and live_price is None:
+            review = "unread_price"
         offers.append(
             ShopOffer(
                 slot_index=slot_idx,
@@ -672,6 +773,8 @@ def parse_shop_offers(
                 raw_name=raw_title or (card_def.display_name("zh") if card_def else ""),
                 sold_out=sold_out,
                 price_conflict=price_conflict,
+                identified_by_art=by_art,
+                review_reason=review,
                 observed_multiplier=observed_multiplier,
                 observed_chips=observed_chips,
                 observed_mult=observed_mult,

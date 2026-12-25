@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import unicodedata
 from dataclasses import dataclass
 from typing import Any, Sequence
 
@@ -623,6 +624,55 @@ def parse_victory_clue_gain(ocr_or_lines: Any) -> int | None:
     return None
 
 
+def _positioned_counts(lines: list[dict[str, Any]], state: str) -> dict[str, tuple[int, ...]]:
+    """Accept only unambiguous numeric shapes in the corresponding 1080p HUD boxes."""
+    readings: dict[str, set[tuple[int, ...]]] = {}
+    if state not in ("in_game", "shop", "round_banner"):
+        return {}
+    for ln in lines:
+        x, y = _line_center(ln)
+        if not x:
+            continue
+        text = unicodedata.normalize("NFKC", ln.get("text") or "").strip()
+        ratio = re.fullmatch(r"[^\d/]*(\d{1,2})\s*/\s*(\d{1,2})", text)
+        if state == "round_banner":
+            if ratio and 330 <= x <= 575 and 552 <= y <= 605 and 1 <= int(ratio[1]) <= int(ratio[2]) < 40:
+                readings.setdefault("round", set()).add((int(ratio[1]), int(ratio[2])))
+            if 1510 <= x <= 1660 and 502 <= y <= 553 and re.fullmatch(r"\d{3,7}|\d{1,3}[ ,.]\d{3}", text):
+                target = int(re.sub(r"\D", "", text))
+                if target >= 100:
+                    readings.setdefault("target", set()).add((target,))
+            continue
+        if ratio:
+            a, b = map(int, ratio.groups())
+            if not 0 <= a <= b:
+                continue
+            if state == "in_game" and 1605 <= x <= 1775 and 70 <= y <= 108 and 1 <= a <= b < 40:
+                readings.setdefault("round", set()).add((a, b))
+            elif 245 <= x <= 440 and (110 <= y <= 163 if state == "in_game" else 205 <= y <= 260) and 1 <= b <= 12:
+                readings.setdefault("informants", set()).add((a, b))
+            elif 1490 <= x <= 1740 and (315 <= y <= 382 if state == "in_game" else 388 <= y <= 535) and 1 <= b <= 8:
+                readings.setdefault("seals", set()).add((a, b))
+        if state != "in_game":
+            continue
+        if 670 <= y <= 714:
+            counter = re.fullmatch(r"[^\d()]*\(\s*(\d{1,2})\s*\)", text)
+            if counter and int(counter[1]) <= 15:
+                if 590 <= x <= 795:
+                    readings.setdefault("discards", set()).add((int(counter[1]),))
+                elif 1120 <= x <= 1335:
+                    readings.setdefault("plays", set()).add((int(counter[1]),))
+        if 140 <= y <= 174:
+            score = re.fullmatch(r"[^\d/+\-]*(\d{1,9}|\d{1,3}(?:[ ,.\u202f]\d{3}){1,2})", text)
+            if score:
+                value = int(re.sub(r"\D", "", score[1]))
+                if 1485 <= x <= 1680:
+                    readings.setdefault("current", set()).add((value,))
+                elif 1718 <= x <= 1912 and value >= 100:
+                    readings.setdefault("target", set()).add((value,))
+    return {k: next(iter(v)) for k, v in readings.items() if len(v) == 1}
+
+
 def parse_hud_snapshot(
     ocr_or_lines: Any,
     screen_state: str = "in_game",
@@ -727,6 +777,21 @@ def parse_hud_snapshot(
                         score_tgt = val
                         break
 
+    counts = _positioned_counts(lines, screen_state)
+    if round_num is None and "round" in counts:
+        round_num, total_rounds = counts["round"]
+    if inf_owned is None and "informants" in counts:
+        inf_owned, inf_max = counts["informants"]
+    if seal_owned is None and "seals" in counts:
+        seal_owned, seal_max = counts["seals"]
+    if plays_left is None and "plays" in counts:
+        plays_left = counts["plays"][0]
+    if discards_left is None and "discards" in counts:
+        discards_left = counts["discards"][0]
+    if score_cur is None and "current" in counts:
+        score_cur = counts["current"][0]
+    if score_tgt is None and "target" in counts:
+        score_tgt = counts["target"][0]
     clues = parse_clue_balance(lines, screen_state=screen_state)
     return HudSnapshot(
         round_num=round_num,
@@ -768,7 +833,10 @@ def compute_shop_snapshot(
                 "p": o.price,
                 "ed": o.edition,
                 "sold": o.sold_out,
-                "name": normalize_text(o.raw_name),
+                "name": "" if o.card_id else normalize_text(o.raw_name),
+                "fated": o.fated,
+                "review": o.review_reason,
+                "price_conflict": o.price_conflict,
             }
             for o in offers
         ],

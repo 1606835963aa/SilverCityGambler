@@ -16,6 +16,33 @@ import numpy as np
 
 from .cards_vision import normalize_to_logical_1080p
 from .coordinates import HIGH_OPPONENT_DIFFICULTY_ROWS, RED_ROSE_DIFFICULTY_ROWS
+from .shop_vision import red_book_pixels
+
+
+def plain_round_panel(frame_rgb: np.ndarray) -> str | None:
+    """Identify only intermediate round panels with a single blank-area continue prompt."""
+    rgb = normalize_to_logical_1080p(frame_rgb)
+    # The two finale choices share the gold victory banner. Reject their dark
+    # buttons and require the centered continue prompt in the clear gap.
+    for left in (605, 1180):
+        if np.mean(rgb[949:980, left:left+105].max(axis=2) < 20) > 0.30:
+            return None
+    if np.count_nonzero(rgb[947:990, 889:1028].min(axis=2) > 124) < 110:
+        return None
+    # Paired ornaments flank the round ratio, independent of the text in the header.
+    for left in (319, 547):
+        if not 22 <= np.count_nonzero(rgb[570:584, left:left+30].min(axis=2) > 90) <= 155:
+            return None
+    if np.count_nonzero(rgb[568:589, 385:514].min(axis=2) > 140) < 130:
+        return None
+    red, green, blue = rgb[438:475, 262:324].mean(axis=(0, 1))
+    reward = red_book_pixels(rgb[586:619, 1578:1629])
+    earned = red_book_pixels(rgb[442:476, 1545:1605])
+    if red > blue > green and reward >= 190 and earned < 80:
+        return "round_banner"
+    if red > green > blue * 1.6 and earned >= 140 and reward < 80:
+        return "victory"
+    return None
 
 
 @dataclass(frozen=True)

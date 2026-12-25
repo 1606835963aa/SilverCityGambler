@@ -5,6 +5,11 @@
     "icon": "data/card_icons/inf_acquaintances.png"
   },
   {
+    "id": "inf_alliance",
+    "category": "informant",
+    "icon": "data/card_icons/inf_alliance.png"
+  },
+  {
     "id": "inf_asceticism",
     "category": "informant",
     "icon": "data/card_icons/inf_asceticism.png"
@@ -105,9 +110,19 @@
     "icon": "data/card_icons/inf_higher_education.png"
   },
   {
+    "id": "inf_kinship_and_love",
+    "category": "informant",
+    "icon": "data/card_icons/inf_kinship_and_love.png"
+  },
+  {
     "id": "inf_last_stand",
     "category": "informant",
     "icon": "data/card_icons/inf_last_stand.png"
+  },
+  {
+    "id": "inf_leap",
+    "category": "informant",
+    "icon": "data/card_icons/inf_leap.png"
   },
   {
     "id": "inf_multitude_crown",
@@ -143,6 +158,11 @@
     "id": "inf_shared_joy_crown",
     "category": "informant",
     "icon": "data/card_icons/inf_shared_joy_crown.png"
+  },
+  {
+    "id": "inf_silver_growth",
+    "category": "informant",
+    "icon": "data/card_icons/inf_silver_growth.png"
   },
   {
     "id": "inf_solitary_crown",
@@ -233,6 +253,11 @@
     "id": "seal_empowerment",
     "category": "seal",
     "icon": "data/card_icons/seal_empowerment.png"
+  },
+  {
+    "id": "seal_ingratiation",
+    "category": "seal",
+    "icon": "data/card_icons/seal_ingratiation.png"
   },
   {
     "id": "seal_moonlight_fervour",

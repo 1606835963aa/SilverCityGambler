@@ -17,6 +17,7 @@ from scarlet_gambit.vision.coordinates import (
     SHOP_PORTRAIT_REL, SHOP_PRICE_DIGITS_REL, SHOP_SLOT_BOXES, SHOP_TITLE_REL,
 )
 from scarlet_gambit.vision.ocr_worker import OcrResult, PersistentWinRTOcr
+from scarlet_gambit.vision.shop_vision import has_shop_layout
 
 _COUNTER_LINE = re.compile(r"(当前可信度|当前传闻|当前秘密线索|currentintegrity|currentmult|currentchips)([a-z¥+*?.0-9]+)")
 _SIGNED_NUMBER = re.compile(r"[x+]\d+(?:\.\d+)?")
@@ -570,7 +571,8 @@ class HybridOcrEngine:
 
             shop_title_txt = (roi_map.get("shop_title") or {}).get("text", "")
             next_rnd_txt = (roi_map.get("btn_next_round") or {}).get("text", "")
-            is_shop = bool(_RX_SHOP_TITLE.search(shop_title_txt) or _RX_NEXT_ROUND.search(next_rnd_txt))
+            is_shop = bool(_RX_SHOP_TITLE.search(shop_title_txt) or _RX_NEXT_ROUND.search(next_rnd_txt)
+                           or has_shop_layout(rgb1080))
 
             if is_shop:
                 # Keep shop action buttons from batch pass + shift-immune wide det+rec HUD zones + cached slot OCR.
@@ -600,7 +602,11 @@ class HybridOcrEngine:
             has_controls = bool(_RX_PLAY_OR_DISC.search(play_txt) or _RX_PLAY_OR_DISC.search(disc_txt))
             has_scores = bool(_RX_SCORE_LABEL.search(me_txt) or _RX_SCORE_LABEL.search(opp_txt))
 
-            if has_round and has_controls:
+            numeric_controls = (
+                re.search(r"\d{1,2}\s*[/／]\s*\d{1,2}\s*$", round_txt)
+                and all(re.search(r"[(（]\s*\d{1,2}\s*[)）]", text) for text in (play_txt, disc_txt))
+            )
+            if (has_round and has_controls) or numeric_controls:
                 # Active combat screen with visible Play/Discard controls (never fires on victory/defeat/banner overlays)
                 self.invalidate_shop_cache()
                 lines = [

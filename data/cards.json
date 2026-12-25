@@ -1427,6 +1427,22 @@
       "notes": "Verified from live Alf run (uncommon, base price 7) and Silver Palace wiki."
     },
     {
+      "id": "inf_frugality",
+      "category": "informant",
+      "rarity": "common",
+      "base_price": 5,
+      "name": { "en": "Frugality", "zh": "节俭" },
+      "ocr_aliases": { "zh": [], "en": [] },
+      "effect_text": {
+        "en": "This Informant gains +25 Chips for each remaining discard.",
+        "zh": "每有1次剩余弃牌次数，这名知情者获得+25传闻"
+      },
+      "upgrade_hand_type": null,
+      "effects": [{ "trigger": "on_hand_played", "op": "add_chips_per_remaining_discard", "value": 25 }],
+      "confirmed": { "en": true, "zh": true },
+      "notes": "The bonus uses the remaining discards on each play."
+    },
+    {
       "id": "inf_canvassing",
       "category": "informant",
       "rarity": "common",

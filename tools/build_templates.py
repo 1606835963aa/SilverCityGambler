@@ -8,6 +8,7 @@ even when OCR drops short titles or runs on an untranslated locale.
 
 from __future__ import annotations
 
+import argparse
 import json
 import shutil
 import sys
@@ -28,6 +29,7 @@ from scarlet_gambit.vision.shop_vision import (
     HudDigitBank,
     _extract_icon_feature,
     _normalize_hud_digit,
+    classify_card_border_category,
 )
 
 LEGACY_TEMPLATES_DIR = REPO_ROOT / "自动化" / "templates"
@@ -125,6 +127,50 @@ def _crop_portrait_from_full_shop(full_rgb: np.ndarray, slot_idx: int) -> np.nda
     return rgb[sy0 + py0 : sy0 + py1, sx0 + px0 : sx0 + px1]
 
 
+def _save_icon_bank(bank: CardIconBank, folder: Path) -> None:
+    bank.save(folder / "card_icons.npz")
+    metadata = [
+        {"id": cid, "category": category, "icon": f"data/card_icons/{cid}.png"}
+        for cid, category in zip(bank.card_ids, bank.categories)
+    ]
+    (folder / "card_icons_index.json").write_text(
+        json.dumps(metadata, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n",
+    )
+
+
+def add_reviewed_slot(db: CardDatabase, card_id: str, source: Path, data: Path) -> None:
+    """Register one confirmed shop-slot capture for all languages. Retain no text or source path."""
+    card = db.get(card_id)
+    if not card or card not in db.cards or not card_id.isascii() or not card_id.replace("_", "").isalnum():
+        raise ValueError("Expected a catalog card ID")
+    icons, templates = data / "card_icons", data / "templates"
+    dest = icons / f"{card_id}.png"
+    bank = CardIconBank.load(templates / "card_icons.npz")
+    existing = set(bank.card_ids) if bank else set()
+    if card_id in existing or dest.exists():
+        raise ValueError("This card already has a portrait")
+    if existing != {path.stem for path in icons.glob("*.png")}:
+        raise ValueError("Check existing icons and bank before adding artwork")
+    rgb = load_rgb_image(source)
+    left, top, right, bottom = SHOP_SLOT_BOXES[0]
+    if rgb.shape[:2] != (bottom-top, right-left):
+        raise ValueError("Expected a single uncropped shop slot, not an entire screenshot")
+    x, y, x1, y1 = SHOP_PORTRAIT_REL
+    portrait = rgb[y:y1, x:x1]
+    if classify_card_border_category(portrait) != card.category:
+        raise ValueError("Portrait frame and catalog category differ")
+    thumb = cv2.resize(portrait, (96, 128), interpolation=cv2.INTER_AREA)
+    features = dict(zip(bank.card_ids, bank.features)) if bank else {}
+    features[card_id] = _extract_icon_feature(thumb)
+    ids = sorted(features)
+    updated = CardIconBank(np.stack([features[i] for i in ids]), ids, [db.get(i).category for i in ids])
+    match = updated.match(portrait)
+    if not match or not match["ok"] or match["card_id"] != card_id:
+        raise ValueError("Portrait is ambiguous or duplicates another card")
+    _save_png(thumb, dest)
+    _save_icon_bank(updated, templates)
+
+
 def build_card_icon_bank() -> int:
     db = CardDatabase.load()
     CARD_ICONS_DIR.mkdir(parents=True, exist_ok=True)
@@ -150,7 +196,7 @@ def build_card_icon_bank() -> int:
 
     for cid, rel in PENDING_CARD_SOURCES:
         p = REPO_ROOT / rel
-        if not p.exists():
+        if not p.is_file() or p.stat().st_size < 8:
             continue
         rgb = load_rgb_image(p)
         register(cid, _crop_portrait_from_pending_card(rgb))
@@ -181,14 +227,7 @@ def build_card_icon_bank() -> int:
 
     if features:
         bank = CardIconBank(np.stack(features, axis=0), card_ids, categories)
-        bank.save(TARGET_TEMPLATES_DIR / "card_icons.npz")
-        index_meta = [
-            {"id": cid, "category": cat, "icon": f"data/card_icons/{cid}.png"}
-            for cid, cat in zip(card_ids, categories)
-        ]
-        (TARGET_TEMPLATES_DIR / "card_icons_index.json").write_text(
-            json.dumps(index_meta, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
-        )
+        _save_icon_bank(bank, TARGET_TEMPLATES_DIR)
         print(f"Built card icon bank: {len(card_ids)} unique card artwork icons -> data/templates/card_icons.npz")
     return len(card_ids)
 
@@ -238,6 +277,15 @@ def build_hud_digits_bank() -> int:
 
 
 if __name__ == "__main__":
-    migrate_glyph_templates()
-    build_card_icon_bank()
-    build_hud_digits_bank()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--add-reviewed-slot", nargs=2, metavar=("CARD_ID", "SLOT_PNG"),
+                        help="Add one reviewed catalog portrait from a local shop slot")
+    args = parser.parse_args()
+    if args.add_reviewed_slot:
+        cid, source_path = args.add_reviewed_slot
+        add_reviewed_slot(CardDatabase.load(), cid, Path(source_path), REPO_ROOT / "data")
+        print(f"Registered artwork for {cid}")
+    else:
+        migrate_glyph_templates()
+        build_card_icon_bank()
+        build_hud_digits_bank()

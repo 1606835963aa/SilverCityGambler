@@ -209,6 +209,14 @@ class ShopOffer:
     # Additive values exclude the fixed bonus applied by the scoring rules.
     observed_chips: float | None = None
     observed_mult: float | None = None
+    # A visible offer may be identified yet unsafe to buy, e.g. an unreadable modifier.
+    identified_by_art: bool = False
+    review_reason: str = ""
+
+    @property
+    def purchasable(self) -> bool:
+        return bool(self.card_id and not self.sold_out and self.price > 0
+                    and not self.price_conflict and not self.review_reason)
 
     def as_informant(self, *, multiplier: float | None = None) -> OwnedInformant:
         if not self.card_id or self.category != "informant":
@@ -231,7 +239,7 @@ def automated_offers(
     can_buy_data_leak = allow_data_leak and not seals_full
     return [
         replace(o, sold_out=True)
-        if o.price_conflict or o.slot_index == rejected_slot
+        if o.price_conflict or o.review_reason or o.slot_index == rejected_slot
         or (o.category == "seal" and not (can_buy_data_leak and o.card_id == "seal_data_leak"))
         else o
         for o in offers
