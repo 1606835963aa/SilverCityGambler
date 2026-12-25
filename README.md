@@ -60,7 +60,7 @@
 
 无需安装 Python，直接下载独立桌面软件即可使用：
 
-1. 前往 **[GitHub Releases 最新版本](https://github.com/1606835963aa/SilverCityGambler/releases/latest)** 下载 `SilverCityGambler-v1.1.0-win64.zip`。
+1. 前往 **[GitHub Releases 最新版本](https://github.com/1606835963aa/SilverCityGambler/releases/latest)** 下载 `SilverCityGambler-v1.2.0-win64.zip`。
 2. **完整解压**到任意目录，双击 **`SilverCityGambler.exe`** 启动阿芙小助手。支持中文路径。
 3. **游戏画面只支持 16:9**。在非战斗场景按 Esc，打开「设置 → 图像 → 基础」。16:9 屏幕可用全屏，其他屏幕请把显示模式设为「窗口」，选择能完整显示的 16:9 分辨率。例如 2560×1600 屏幕可选 2560×1440 或 1920×1080。无需更改 Windows 分辨率。
 4. 玩[咖啡工坊](#咖啡工坊)时，先在游戏里打开选关页，再到助手中选关并点击「开始制作」。玩红藤秘弈时，在牌桌旁按 **F**，停在右下角显示「挑战」的对手选择页。
@@ -183,8 +183,8 @@ python -X utf8 -m scarlet_gambit.gui.app
 python -X utf8 -m scarlet_gambit.runner.assistant --locale auto --opponent red_rose --auto-shop --auto-progress
 python -X utf8 -m scarlet_gambit.runner.assistant --dry-run
 
-# 4. 自行打包免安装 Windows 独立桌面版（输出至 dist/SilverCityGambler-v1.1.0-win64.zip）
-python -X utf8 tools/build_release.py --version v1.1.0
+# 4. 自行打包免安装 Windows 独立桌面版（输出至 dist/SilverCityGambler-v1.2.0-win64.zip）
+python -X utf8 tools/build_release.py --version v1.2.0
 ```
 
 </details>

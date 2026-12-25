@@ -1605,7 +1605,7 @@ function openGuide() {
 }
 
 function renderAppMeta(appMeta) {
-  const ver = appMeta.version || "1.0.0";
+  const ver = appMeta.version || BUILTIN_CHANGELOG[0].version.slice(1);
   const verEl = $("#sidebar-version");
   if (verEl) verEl.textContent = `v${ver}`;
   const modalVerEl = $("#upd-modal-ver");
@@ -1641,6 +1641,23 @@ function renderAppMeta(appMeta) {
 }
 
 const BUILTIN_CHANGELOG = [
+  {
+    version: "v1.2.0",
+    zh: [
+      "助手更名为「阿芙小助手」，启用透明背景图标。原来的「只读演练」更名为「辅助提示」，咖啡工坊不再显示模式选择。",
+      "红藤秘弈可直接点选六位对手的立绘，查看包厢、难度和回合数，选择单关或自动推关。竞秘奖励默认不领取。",
+      "修复英文界面卡在选关页、通关后重复挑战同一关的问题。计分期间会复核菜单按钮，减少中途误停。",
+      "卡库收录 94 张牌和 89 张卡图。商店结合卡图、价格和附加效果识别商品，改善英文卡名和成长加成识别。",
+      "剩两次出牌时会检查两手能否过关，商店会优先考虑下一回合的得分需求。修正累计倍率取整，中途接手时可根据实得分校准牌型等级。",
+    ],
+    en: [
+      "Meet Alf Assistant and its new transparent icon. The suggestion mode is now called Hints Only. Coffee Workshop hides the mode selector.",
+      "Pick one of six opponents by portrait in Scarlet Gambit. Preview the lounge, difficulty and round count, then choose a single stage or Auto Progress. Rewards default to Skip.",
+      "Fixed stalls on Level Selection and repeated retries of cleared stages in English. The assistant checks for menu buttons during scoring to avoid stopping mid-run.",
+      "The catalog includes 94 cards and 89 portraits. Shop recognition checks artwork, prices and modifiers together, with better handling of English names and current bonuses.",
+      "The planner checks two-play finishes and prioritizes next-round scoring in the shop. Improved rounding of accumulated multipliers and hand-level recovery when joining a run in progress.",
+    ],
+  },
   {
     version: "v1.1.0",
     zh: [

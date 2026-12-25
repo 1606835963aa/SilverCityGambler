@@ -60,7 +60,7 @@ Scarlet Gambit supports English and Chinese card recognition and automatic progr
 
 No Python installation required — download the standalone Windows desktop app:
 
-1. Download `SilverCityGambler-v1.1.0-win64.zip` from **[GitHub Releases](https://github.com/1606835963aa/SilverCityGambler/releases/latest)**.
+1. Download `SilverCityGambler-v1.2.0-win64.zip` from **[GitHub Releases](https://github.com/1606835963aa/SilverCityGambler/releases/latest)**.
 2. **Extract the entire ZIP** to any folder, then double-click **`SilverCityGambler.exe`** to open Alf Assistant. Folder names can include Chinese characters.
 3. **A 16:9 game picture is required.** Outside combat, press Esc → Settings → Graphics → Basic. Use Full Screen on a 16:9 display. On other displays, choose Windowed and apply a 16:9 resolution that fits. For example, on a 2560×1600 screen, try 2560×1440 or 1920×1080. Leave your Windows resolution unchanged.
 4. For [Coffee Workshop](#coffee-workshop), open stage selection in the game, pick a stage in the assistant and click **Start brewing**. For *Scarlet Gambit*, press **F** at the table. Stay on the opponent screen with **Challenge** at the bottom right.
@@ -183,8 +183,8 @@ python -X utf8 -m scarlet_gambit.gui.app
 python -X utf8 -m scarlet_gambit.runner.assistant --locale auto --opponent red_rose --auto-shop --auto-progress
 python -X utf8 -m scarlet_gambit.runner.assistant --dry-run
 
-# 4. Build portable standalone Windows ZIP (outputs to dist/SilverCityGambler-v1.1.0-win64.zip)
-python -X utf8 tools/build_release.py --version v1.1.0
+# 4. Build portable standalone Windows ZIP (outputs to dist/SilverCityGambler-v1.2.0-win64.zip)
+python -X utf8 tools/build_release.py --version v1.2.0
 ```
 
 </details>
