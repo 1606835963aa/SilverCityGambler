@@ -102,6 +102,44 @@ class GrowthEvidence(unittest.TestCase):
                         "CurrentChipsxO", "CurrentIntegrity+15", "CurrentChips+O CurrentChips+15"):
             self.assertIsNone(read(invalid), invalid)
 
+    def test_english_twin_crown_uses_the_printed_pair_growth_in_both_views(self):
+        body = "ThisInformantgains+8 Integrityifthecards playedincludeaOnePair."
+        for current, total in (("CurrentIntegrity+56", 56), ("Current Integrity +64", 64),
+                               ("CurrentIntegrity+O", 0)):
+            with self.subTest(current=current):
+                tooltip = popup_lines("TwinCrown", body, current)
+                observed = parse_informant_popup(tooltip, self.db, self.locales)
+                self.assertIsNotNone(observed)
+                self.assertEqual((observed.card_id, observed.scaled_mult), ("inf_bijection_crown", total))
+        for balance in ("", "CurrentIntegrity+0"):
+            self.assertEqual(self.offer(body, balance, "Twin Crown").card_id, "inf_bijection_crown")
+        self.assertIsNone(parse_informant_popup(popup_lines("Twin Crown", body, ""), self.db, self.locales))
+        self.assertIsNone(parse_informant_popup(
+            popup_lines("Twin Crown", "This Informant gains +8", "CurrentIntegrity+56"), self.db, self.locales))
+        fixed = "+8 Integrity if played hand contains a One Pair"
+        self.assertEqual(self.offer(fixed, "", "Twin Crown").card_id, "inf_twin_crown")
+        self.assertEqual(self.offer("打出的传闻包含成对类型 +8可信度", "", "双子之冠").card_id, "inf_twin_crown")
+
+    def test_english_pair_growth_and_cunning_stack_across_consecutive_plays(self):
+        twin = parse_informant_popup(popup_lines(
+            "Twin Crown", "This Informant gains +8 Integrity if the cards played include a One Pair.",
+            "Current Integrity +104"), self.db, self.locales)
+        frost = parse_informant_popup(popup_lines(
+            "FrostCrown", "Snowflakecardsgrant +3Integrity during scoring.",
+            "Cunning:+10Integrity. Fate:Cannotbesoldor destroyed."), self.db, self.locales)
+        self.assertEqual((frost.edition, frost.fated), ("cunning", True))
+        owned = [twin, OwnedInformant("inf_bloodrose_crown"), frost,
+                 OwnedInformant("inf_cornered_crown"), OwnedInformant("inf_coronation")]
+        for ranks, suits, balance, points in (
+            ("KKQQ", ("moon", "rose", "snowflake", "feather"), 112, 15200),
+            ("44", ("rose", "snowflake"), 120, 11952),
+            ("66", ("moon", "rose"), 128, 12963),
+        ):
+            played = [PlayingCard(rank, suit) for rank, suit in zip(ranks, suits)]
+            score = self.engine.score_play(played, hand_levels={"one_pair": 4}, informants=owned,
+                                           discards_left=0, mutate_informants=True)
+            self.assertEqual((twin.scaled_mult, score.total_score), (balance, points))
+
     def test_shop_and_popup_accept_printed_counter_separators_and_ocr_plus(self):
         rhythm = self.db.get("inf_rhythm_crown").effect_text["zh"]
         for title, body, current, chips, multiplier in (

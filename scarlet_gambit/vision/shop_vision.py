@@ -427,6 +427,15 @@ def _resolve_screen_card(
     if known := card_db.lookup_exact(title):
         if owned and known.category != "informant":
             return None
+        # English Twin Crown also labels the card that accumulates Integrity.
+        # Match its complete printed effect before using the fixed pair bonus.
+        if known.id == "inf_twin_crown" and normalize_text(title) == "twincrown":
+            meta = rule_metadata(normalize_rule(body))
+            core = re.sub(r"\s+", "", meta[0]).casefold() if meta else ""
+            if core == "thisinformantgains+8integrityifthecardsplayedincludeaonepair":
+                return card_db.get("inf_bijection_crown")
+            if "currentintegrity" in normalize_text(body) or core.startswith("thisinformantgains"):
+                return None
         if body:
             # A complete conflicting description takes precedence over a familiar title.
             parsed = parse_generic_card(raw_name=title, effect_body=body, category_hint=known.category, locales=locales)
