@@ -5,6 +5,7 @@ from __future__ import annotations
 import itertools
 import random
 from collections import Counter
+from dataclasses import replace
 from typing import Sequence
 
 from .models import (
@@ -17,6 +18,48 @@ from .models import (
     ScoreBreakdown,
 )
 from .scoring import ScoringEngine, suit_equivalence_groups
+
+
+# Highest chip ranks for each natural hand in a single standard deck.
+# An ace-high non-straight flush must omit at least one ten-point card.
+_TOP_HANDS = tuple(
+    tuple(PlayingCard(rank, "moon" if suited else ("moon", "rose", "snowflake", "feather")[i % 4])
+          for i, rank in enumerate(ranks.split()))
+    for ranks, suited in (
+        ("A", False), ("A A", False), ("A A K K", False), ("A A A", False),
+        ("A K Q J 10", False), ("A K Q J 9", True), ("A A A K K", False),
+        ("A A A A", False), ("A K Q J 10", True),
+    )
+)
+
+
+def final_play_ceiling(scoring: ScoringEngine, state: RoundState) -> int | None:
+    """Optimistic single-play bound when effects only depend on natural hand types.
+
+    Allow even exhausted ranks. A missing bound never rules out an action.
+    """
+    if (state.plays_left != 1 or state.opponent.deck_preset != "standard_52"
+            or state.deck_insignia_count or state.deck_chaos_count or state.deck_insignia_types
+            or any(c.insignia for c in (*state.hand, *state.deck_remaining))):
+        return None
+    for inst in state.informants:
+        card = scoring.card_db.get(inst.card_id)
+        if not card or inst.growth_unconfirmed:
+            return None
+        for effect in card.effects:
+            if effect.get("trigger") == "on_round_end":
+                continue
+            if (effect.get("trigger") != "on_hand_played"
+                    or effect.get("op") not in {"add_chips", "add_mult", "mul_mult", "scale_stat",
+                                                "add_scaled_chips", "add_scaled_mult", "mul_scaled_mult",
+                                                "add_chips_per_remaining_discard", "grant_clues"}
+                    or effect.get("basis")
+                    or set(effect.get("condition") or {}) - {"contains_hand", "hand_type", "scoring_count_eq",
+                                                            "is_last_play", "remaining_discards_gte"}):
+                return None
+    return max(scoring.score_play(cards, hand_levels=state.hand_levels, informants=state.informants,
+                                  plays_left=1, discards_left=state.discards_left).total_score
+               for cards in _TOP_HANDS)
 
 
 class PlayPlanner:
@@ -422,6 +465,52 @@ class PlayPlanner:
 
         return candidates
 
+    def _finish_from_hand(
+        self, state: RoundState, best: tuple[int, ...],
+        plays: list[tuple[tuple[int, ...], ScoreBreakdown]],
+    ) -> tuple[PlayDecision | None, int | None]:
+        """Compare opening types with the exact best finish from cards kept in hand."""
+        # Bound work on large hands. Include the preferred lead and the top scoring
+        # representative of each type, preferring to preserve unscored cards on ties.
+        leads = [best]
+        types = set()
+        for indices, result in sorted(plays, key=lambda p: (-p[1].total_score, len(p[0]))):
+            if result.hand_type not in types:
+                types.add(result.hand_type)
+                if indices != best:
+                    leads.append(indices)
+        ceiling = None
+        for lead in leads:
+            held = [c for i, c in enumerate(state.hand) if i not in lead]
+            copies = [inst.clone() for inst in state.informants]
+            first = self.scoring.score_play(
+                [state.hand[i] for i in lead], held=held, hand_levels=state.hand_levels,
+                informants=copies, plays_left=2, discards_left=state.discards_left,
+                consecutive_high_card=state.consecutive_high_card, deck_chaos_count=state.deck_chaos_count,
+                deck_insignia_types=state.deck_insignia_types, deck_insignia_count=state.deck_insignia_count,
+                deck_shortfall=state.deck_shortfall, mutate_informants=True,
+            )
+            levels = dict(state.hand_levels)
+            if upgrade := first.hand_upgrade_triggered:
+                levels[upgrade] = levels.get(upgrade, 1) + 1
+            tail = replace(
+                state, hand=held, hand_levels=levels, informants=copies, plays_left=1,
+                score_current=state.score_current + first.total_score,
+                discards_left=state.discards_left + first.discards_gained,
+                consecutive_high_card=state.consecutive_high_card + 1 if first.hand_type == "high_card" else 0,
+            )
+            if lead == best:
+                ceiling = final_play_ceiling(self.scoring, tail)
+            if not held:
+                continue
+            _, last, _ = self.best_play_exact(tail)
+            if last.total_score >= tail.deficit:
+                return PlayDecision(
+                    action="play", indices=lead, hand_type=first.hand_type, expected_score=float(first.total_score),
+                    reason=f"two plays in hand: {first.total_score} + {last.total_score} >= {state.deficit}",
+                ), ceiling
+        return None, ceiling
+
     def choose_action(
         self,
         state: RoundState,
@@ -475,6 +564,13 @@ class PlayPlanner:
                         reason=f"stage combo for Last Stand x3 ({last_br.total_score} >= {deficit})",
                     )
 
+        ceiling = None
+        if state.score_target_verified and state.plays_left == 2:
+            finish, ceiling = self._finish_from_hand(state, best_idxs, all_plays)
+            if finish:
+                return finish
+        losing_lead = ceiling is not None and best_br.total_score + ceiling < deficit
+
         # 3. Consider Monte Carlo EV Discard when discards_left > 0 and deck has unseen cards
         if state.discards_left > 0 and state.deck_remaining:
             needed_per_play = deficit / max(1, state.plays_left)
@@ -492,13 +588,10 @@ class PlayPlanner:
                 and best_br.total_score * state.plays_left >= deficit * 0.95
             )
             # Also don't waste discards if our current play easily beats per-play pace (unless we can chase 1-shot!)
-            should_evaluate_discard = (not protect_asceticism) and (not protect_cornered) and (
-                best_br.total_score < deficit
-                and (
-                    best_br.total_score < needed_per_play * 1.10
-                    or state.plays_left == 1
-                    or (best_br.total_score < deficit and state.discards_left >= 2)
-                )
+            off_pace = best_br.total_score < needed_per_play * 1.10
+            should_evaluate_discard = losing_lead or (
+                not protect_asceticism and not protect_cornered and best_br.total_score < deficit
+                and (off_pace or state.plays_left == 1 or state.discards_left >= 2)
             )
 
             if should_evaluate_discard:
@@ -534,13 +627,15 @@ class PlayPlanner:
                 best_win_disc: tuple[int, ...] | None = None
                 best_win_rate = 0.0
                 best_win_ev = -1.0
+                preserving_disc = None
+                preserving_ev = -1.0
 
                 samples = self.mc_samples
                 for disc in candidates:
                     disc_set = set(disc)
                     kept = [state.hand[i] for i in range(len(state.hand)) if i not in disc_set]
-                    draw_k = min(len(disc), deck_len)
-                    if draw_k <= 0:
+                    draw_k = len(disc)
+                    if draw_k <= 0 or draw_k > deck_len:
                         continue
 
                     # Betrayer bonus for discarding face cards (all non-chaos cards count when Ensemble is owned)
@@ -584,6 +679,8 @@ class PlayPlanner:
 
                     win_rate = wins / samples
                     ev = (total_ev / samples) + betrayer_bonus + chronicle_bonus
+                    if losing_lead and disc_set.isdisjoint(best_idxs) and ev > preserving_ev:
+                        preserving_ev, preserving_disc = ev, disc
                     if ev > best_disc_ev:
                         best_disc_ev = ev
                         best_disc = disc
@@ -610,6 +707,14 @@ class PlayPlanner:
                             f"final-play survival discard (win prob {best_win_rate:.0%}, "
                             f"EV {best_win_ev:.0f} vs losing play {baseline_val:.0f} < {deficit})"
                         ),
+                    )
+
+                if losing_lead and best_disc is not None:
+                    keep = preserving_disc is not None and best_disc_ev <= baseline_val + hurdle
+                    return PlayDecision(
+                        action="discard", indices=preserving_disc if keep else best_disc,
+                        hand_type=best_br.hand_type, expected_score=preserving_ev if keep else best_disc_ev,
+                        reason=f"redraw before a losing lead: {best_br.total_score} + {ceiling} < {deficit}",
                     )
 
                 if best_disc is not None and best_disc_ev > baseline_val + hurdle:

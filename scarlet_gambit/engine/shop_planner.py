@@ -210,8 +210,9 @@ class ShopPlanner:
         discards_per_round: int,
         project_scaling: bool = False,
         deck_insignia_types: int = 0,
+        include_utility: bool = True,
     ) -> float:
-        """Estimate expected average round score of a build (in optimal Informant order)."""
+        """Estimate scoring capacity, optionally adding utility for comparing investments."""
         if not probes:
             return 0.0
         eval_infs = (
@@ -249,6 +250,9 @@ class ShopPlanner:
             round_score = avg_hand * (effective_plays - 1.0 + 3.0)
         else:
             round_score = avg_hand * effective_plays
+
+        if not include_utility:
+            return round_score
 
         # Add passive economy/utility value for pure economy/upgrade/discard Informants
         owned_set = {i.card_id for i in ordered}
@@ -314,7 +318,7 @@ class ShopPlanner:
         # Exact breakeven: spending price (4) leaves (clues - 4), doubling adds min(20, clues - 4).
         # Net clue profit = min(20, clues - price) - price > 0 iff clues > 2 * price (e.g. >= 9 for price 4).
         for offer in state.offers:
-            if offer.sold_out or offer.card_id != "seal_data_leak":
+            if not offer.purchasable or offer.card_id != "seal_data_leak":
                 continue
             if state.clues >= offer.price and state.clues > offer.price * 2:
                 net_gain = min(20, state.clues - offer.price) - offer.price
@@ -350,27 +354,29 @@ class ShopPlanner:
         remaining_rounds = max(1, state.total_rounds - state.round_completed)
         probes = self._build_probe_hands(deck, hand_size=hand_size, probe_count=22)
 
-        base_power_actual = self.evaluate_build_power(
-            probes,
-            state.hand_levels,
-            state.informants,
-            remaining_rounds=remaining_rounds,
-            plays_per_round=state.opponent.plays_per_round,
-            discards_per_round=discards_cap,
-            project_scaling=False,
-            deck_insignia_types=deck_insignia_types,
-        )
-        base_power_proj = self.evaluate_build_power(
-            probes,
-            state.hand_levels,
-            state.informants,
-            remaining_rounds=remaining_rounds,
-            plays_per_round=state.opponent.plays_per_round,
-            discards_per_round=discards_cap,
-            project_scaling=True,
-            deck_insignia_types=deck_insignia_types,
-        )
-        safety_ratio = base_power_actual / max(1.0, float(state.next_round_target))
+        def estimate(levels: dict[str, int], lineup: list[OwnedInformant], future: bool) -> float:
+            return self.evaluate_build_power(
+                probes, levels, lineup, remaining_rounds=remaining_rounds,
+                plays_per_round=state.opponent.plays_per_round, discards_per_round=discards_cap,
+                project_scaling=future, include_utility=future, deck_insignia_types=deck_insignia_types,
+            )
+
+        # Only points that can be earned with the current stacks pay the next target.
+        current_score = estimate(state.hand_levels, state.informants, False)
+        safety_ratio = current_score / max(1.0, float(state.next_round_target))
+        # The projection includes growth triggered during the next round itself
+        # (e.g. discarding face cards). A static probe misses those gains completely.
+        future_weight = min(1.0, max(0.5, safety_ratio))
+
+        def value(levels: dict[str, int], lineup: list[OwnedInformant]) -> float:
+            now = 0.0
+            if future_weight < 1:
+                now = (current_score if levels is state.hand_levels and lineup is state.informants
+                       else estimate(levels, lineup, False))
+            later = estimate(levels, lineup, True)
+            return now * (1 - future_weight) + later * future_weight
+
+        base_value = value(state.hand_levels, state.informants)
         interest_floor = self._effective_interest_floor(state, safety_ratio)
         ecstatic_owned = sum(1 for i in state.informants if i.edition == "ecstatic")
         effective_slots = max(state.opponent.informant_slots + ecstatic_owned, state.max_informant_slots or 0)
@@ -386,17 +392,7 @@ class ShopPlanner:
                 if inst.fated or inst.edition == "ecstatic" or inst.growth_unconfirmed:
                     continue
                 without = [x for i, x in enumerate(state.informants) if i != idx]
-                p_without = self.evaluate_build_power(
-                    probes,
-                    state.hand_levels,
-                    without,
-                    remaining_rounds=remaining_rounds,
-                    plays_per_round=state.opponent.plays_per_round,
-                    discards_per_round=discards_cap,
-                    project_scaling=True,
-                    deck_insignia_types=deck_insignia_types,
-                )
-                loss = base_power_proj - p_without
+                loss = base_value - value(state.hand_levels, without)
                 if loss < weakest_loss:
                     weakest_loss = loss
                     weakest_idx = idx
@@ -406,10 +402,10 @@ class ShopPlanner:
         best_buy: tuple[float, ShopOffer, str, bool] | None = None  # (score, offer, reason, need_sell)
 
         for offer in state.offers:
-            if offer.sold_out or offer.card_id is None:
+            if not offer.purchasable or offer.card_id is None:
                 continue
             cdef = self.card_db.get(offer.card_id)
-            if not cdef or offer.price_conflict:
+            if not cdef:
                 continue
 
             if offer.category == "lager" and cdef.upgrade_hand_type:
@@ -418,18 +414,8 @@ class ShopPlanner:
                 new_levels = dict(state.hand_levels)
                 ht = cdef.upgrade_hand_type
                 new_levels[ht] = new_levels.get(ht, 1) + 1
-                new_power = self.evaluate_build_power(
-                    probes,
-                    new_levels,
-                    state.informants,
-                    remaining_rounds=remaining_rounds,
-                    plays_per_round=state.opponent.plays_per_round,
-                    discards_per_round=discards_cap,
-                    project_scaling=True,
-                    deck_insignia_types=deck_insignia_types,
-                )
-                gain = new_power - base_power_proj
-                rel_gain = gain / max(200.0, base_power_proj)
+                gain = value(new_levels, state.informants) - base_value
+                rel_gain = gain / max(200.0, base_value)
                 value_per_clue = gain / max(1, offer.price)
 
                 # Respect interest floor unless strong relative boost or low safety
@@ -443,6 +429,11 @@ class ShopPlanner:
                     best_buy = (score, offer, f"lager {ht} (+{gain:.0f} power, +{rel_gain:.0%})", False)
 
             elif offer.category == "informant":
+                # Income starts after survival. Scoring editions can still save the round.
+                if (safety_ratio < 1 or remaining_rounds == 1) and offer.edition not in ("fear", "cunning", "delight"):
+                    if cdef.effects and all(e.get("op") in ("grant_clues", "grant_clues_per_lager_used")
+                                           for e in cdef.effects):
+                        continue
                 # Avoid duplicate passive rule Informants (e.g. two Radiations / Ensembles / Leaps)
                 if offer.card_id in ("inf_radiation", "inf_clemency", "inf_ensemble", "inf_leap") and any(
                     i.card_id == offer.card_id for i in state.informants
@@ -459,18 +450,8 @@ class ShopPlanner:
                     if offer.price > state.clues:
                         continue
                     new_infs = state.informants + [cand_inst]
-                    new_power = self.evaluate_build_power(
-                        probes,
-                        state.hand_levels,
-                        new_infs,
-                        remaining_rounds=remaining_rounds,
-                        plays_per_round=state.opponent.plays_per_round,
-                        discards_per_round=discards_cap,
-                        project_scaling=True,
-                        deck_insignia_types=deck_insignia_types,
-                    )
-                    gain = new_power - base_power_proj
-                    rel_gain = gain / max(200.0, base_power_proj)
+                    gain = value(state.hand_levels, new_infs) - base_value
+                    rel_gain = gain / max(200.0, base_value)
                     value_per_clue = gain / max(1, offer.price)
 
                     # Fated guard on Diff VI+: demand higher quality before permanently locking a slot!
@@ -514,18 +495,8 @@ class ShopPlanner:
                     if offer.price > state.clues + weakest_refund:
                         continue
                     swapped = [x for i, x in enumerate(state.informants) if i != weakest_idx] + [cand_inst]
-                    new_power = self.evaluate_build_power(
-                        probes,
-                        state.hand_levels,
-                        swapped,
-                        remaining_rounds=remaining_rounds,
-                        plays_per_round=state.opponent.plays_per_round,
-                        discards_per_round=discards_cap,
-                        project_scaling=True,
-                        deck_insignia_types=deck_insignia_types,
-                    )
-                    net_gain = new_power - base_power_proj
-                    rel_gain = net_gain / max(250.0, base_power_proj)
+                    net_gain = value(state.hand_levels, swapped) - base_value
+                    rel_gain = net_gain / max(250.0, base_value)
                     min_swap_rel = 0.30 if offer.fated else 0.18
                     if rel_gain < min_swap_rel:
                         continue
