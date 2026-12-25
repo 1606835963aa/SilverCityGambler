@@ -497,6 +497,33 @@ class HandEvidence(unittest.TestCase):
         self.assertIsNotNone(hand, meta)
         self.assertEqual([(c.rank, c.suit) for c in hand], cards)
 
+    def test_menu_flash_during_scoring_cannot_stop_or_restart_a_run(self):
+        cards = [("A", "rose"), ("A", "moon"), ("K", "feather"), ("K", "moon")] + HAND[4:]
+        for auto_progress in (False, True):
+            with self.subTest(auto_progress=auto_progress):
+                src = Frames(combat(table(cards)))
+                bot = runner(src, auto_progress=auto_progress, auto_continue=False)
+                self.assertEqual(bot.step_once(), "in_game_play")
+                before = list(bot.input_sink.physical_clicks)
+                for label in ("Opponent", "Start", "Opponent"):
+                    src.frame = FrameObservation(None, [line(label, 1710, 144)])
+                    self.assertEqual(bot.step_once(), "waiting_scoring_animation")
+                    self.assertEqual(bot.input_sink.physical_clicks, before)
+                src.frame = FrameObservation(None, [line("Round 4/12", 390, 570),
+                                                     line("Victory Rewards", 1260, 500)])
+                self.assertEqual(bot.step_once(), "victory_continue")
+                self.assertEqual(len(bot.input_sink.physical_clicks), len(before) + 1)
+
+    def test_confirmed_menu_after_play_still_stops_a_single_run(self):
+        src = Frames(combat(table()))
+        bot = runner(src, auto_progress=False, auto_continue=False)
+        self.assertEqual(bot.step_once(), "in_game_play")
+        before = list(bot.input_sink.physical_clicks)
+        src.frame = FrameObservation(None, [line("Level Selection", 120, 55), line("Begin", 1660, 933)])
+        self.assertEqual(bot.step_once(), "waiting_scoring_animation")
+        self.assertEqual(bot.step_once(), "stopped_single_run_done")
+        self.assertEqual(bot.input_sink.physical_clicks, before)
+
     def test_stale_hand_cannot_be_played_or_scored_twice(self):
         cards = [("A", "rose"), ("A", "moon"), ("K", "feather"), ("K", "moon")] + HAND[4:]
         src = Frames(combat(table(cards)))

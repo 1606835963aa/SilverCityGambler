@@ -294,6 +294,7 @@ class ScarletGambitAssistant:
         self._last_dry_play_log_key: str = ""
         self._in_active_run: bool = False
         self._session_run_entered: bool = False
+        self._post_play_menu: str | None = None
         self._in_defeat_settlement: bool = False
         self._saw_clear_victory: bool = False
         self._confirmed_clear_summary: bool = False
@@ -359,6 +360,7 @@ class ScarletGambitAssistant:
         self._round_discards_left = self._default_round_discards()
         self._last_play_ts = 0.0
         self._last_play_lethal = False
+        self._post_play_menu = None
         self._last_score_change_ts = 0.0
         self._stable_small_hand_sig = None
         self._stable_small_hand_ticks = 0
@@ -2460,6 +2462,14 @@ class ScarletGambitAssistant:
             obs.ocr_lines, self.locale_list, has_hand_cards=has_hand,
             confirmed_clear=self._confirmed_clear_summary and not self._in_defeat_settlement,
         )
+        # A fading score HUD can leave just "Opponent" or "Start". Confirm a
+        # return to the same menu before ending the run or navigating again.
+        previous_menu = self._post_play_menu
+        self._post_play_menu = None
+        if self._in_active_run and self._last_play_ts > 0 and state in ("opponent_select", "level_select"):
+            self._post_play_menu = state
+            if previous_menu != state:
+                return "waiting_scoring_animation"
         # P0-2 guard: If WinRT drops stylized '竞秘失败' on post-claim 2-button defeat screen,
         # keep routing through defeat settlement unless explicit First-Clear marker is present.
         if state == "clear_first_reward" and self._in_defeat_settlement:
