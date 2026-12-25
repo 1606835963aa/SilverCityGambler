@@ -10,6 +10,17 @@ from scarlet_gambit.vision.rapid_ocr import HybridOcrEngine
 
 
 class CardTextModels(unittest.TestCase):
+    def test_tooltip_divider_before_edition_and_fate_is_not_the_bottom(self):
+        reader = Mock()
+        engine = HybridOcrEngine(rapid=reader)
+        frame = np.full((1080, 1920, 3), (16, 16, 17), np.uint8)
+        cy = 408
+        frame[cy + 163:cy + 165, 435:652] = (53, 43, 35)
+        frame[cy + 267:cy + 269, 411:681] = (64, 52, 35)
+        reader.recognize_crop.return_value = []
+        engine.recognize_informant_popup(frame, cy)
+        self.assertEqual(reader.recognize_crop.call_args.args[1][3], cy + 267)
+
     def test_popup_stops_at_its_own_border_before_the_shop_underneath(self):
         reader = Mock()
         engine = HybridOcrEngine(rapid=reader)

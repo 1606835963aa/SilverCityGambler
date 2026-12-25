@@ -540,11 +540,14 @@ class HybridOcrEngine:
         y0 = max(140, int(slot_cy) + 12)
         y1 = min(1060, int(slot_cy) + 255)
         start = int(slot_cy) + 105
-        strip = rgb1080[start - 5:min(1060, start + 230), 443:664:2].astype(np.int16)
+        strip = rgb1080[start - 5:min(1060, start + 230), 417:664:2].astype(np.int16)
         if len(strip) > 5:
             r, g, b = strip.transpose(2, 0, 1)
             rim = (r - b >= 7) & (r - g >= 3) & (r > 27) & (r < 125)
-            edges = np.flatnonzero((rim[5:] & (r[5:] - r[:-5] > 9)).mean(axis=1) > 0.73)
+            # A divider above edition text also spans the center, but stops
+            # short of the left margin at x=417..433.
+            edge = rim[5:] & (r[5:] - r[:-5] > 9)
+            edges = np.flatnonzero((edge.mean(axis=1) > 0.73) & (edge[:, :9].mean(axis=1) > 0.5))
             if edges.size:
                 y1 = start + int(edges[0])
         return self._read_card_text(rgb1080, (415, y0, 676, y1))
