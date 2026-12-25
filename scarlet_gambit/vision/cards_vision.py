@@ -239,6 +239,13 @@ def _glyph_mask_from_roi(roi_gray: np.ndarray, threshold: int = 110) -> np.ndarr
     y1 = min(int(stats[j][1]) for j in keep)
     x2 = max(int(stats[j][0] + stats[j][2]) for j in keep)
     y2 = max(int(stats[j][1] + stats[j][3]) for j in keep)
+    # Resampling can split the diagonal of K into two shorter strokes. Include
+    # the neighbouring fragment on the same baseline before matching the stem.
+    if (x2 - x1) * 2 < y2 - y1:
+        for x, y, w, h, area in stats[1:]:
+            if (x1 < x <= x2 + 4 and area >= 40 and h * 2 >= y2 - y1
+                    and y >= y1 and abs(y + h - y2) <= 2 and x + w - x1 <= y2 - y1 + 4):
+                x2 = max(x2, int(x + w))
     # A glyph must be anchored near this slot's leading edge. Drifting anchors indicate a wrong grid.
     if x1 > 18 or x2 >= roi_gray.shape[1]:
         return None
@@ -391,9 +398,7 @@ class HandVisionReader:
         clean_rows = np.where(paper_row_sums >= clean_row_thresh)[0]
         clean_top = int(clean_rows.min() + SEARCH_Y0) if len(clean_rows) else main_top
 
-        # 2. Detect genuinely raised/selected cards strictly above clean_top (a raised card lifts
-        # ~50-75px above the unselected row and has a solid >=75px-wide flat paper face for >=12 rows,
-        # preventing bright outfits or collars hugging y~780-804 from polluting clean_top or faking selection).
+        # Look for a sustained patch of card paper above the unselected row.
         raised_limit = max(0, clean_top - 22 - SEARCH_Y0)
         raised_above = paper_row_sums[:raised_limit] > 72
         has_raised = False
@@ -413,6 +418,19 @@ class HandVisionReader:
                         break
                 else:
                     run_len = 0
+
+        if has_raised and raised_top >= SEARCH_Y0 + 2:
+            # A bright outfit can cross several slots. A lifted card normally
+            # exposes a flat top edge or leaves a gap at the bottom of its slot.
+            y = raised_top - SEARCH_Y0
+            edge_width = np.count_nonzero(paper_sub[y + 1] & ~paper_sub[y - 2])
+            if edge_width < 48:
+                # Require continuous coverage along the lower band, allowing
+                # narrow gaps at dividers and printed corner symbols.
+                base = paper_sub[-36:-4].sum(axis=0) >= 12
+                coverage = np.convolve(base, np.ones(48, dtype=np.int32), mode="valid")
+                if coverage.min() >= 24:
+                    has_raised = False
 
         top = raised_top if has_raised else clean_top
         height = bottom - top + 1

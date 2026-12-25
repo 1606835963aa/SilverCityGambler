@@ -457,6 +457,46 @@ class HandEvidence(unittest.TestCase):
         src.frame = combat(table())
         self.assertEqual(bot.step_once(), "in_game_play")
 
+    def test_alf_outfit_above_an_intact_row_does_not_block_play(self):
+        cards = [("A", "moon"), ("K", "moon"), ("9", "moon"), ("8", "moon"),
+                 ("8", "snowflake"), ("6", "moon"), ("6", "snowflake"), ("3", "snowflake")]
+
+        def deal(raised=()):
+            rgb = table(cards, raised=raised)
+            fabric = np.array([(910, 741), (930, 744), (1018, 764), (1031, 803), (900, 803)])
+            mask = np.zeros(rgb.shape[:2], np.uint8)
+            cv2.fillConvexPoly(mask, fabric, 1)
+            rgb[(mask == 1) & (rgb[:, :, 0] == 38)] = (234, 216, 200)
+            return cv2.resize(rgb, (1280, 720), interpolation=cv2.INTER_AREA)
+
+        src = Frames(combat(deal((3,))))
+        bot = runner(src, opponent_id="alf", difficulty="II")
+        self.assertEqual(bot.step_once(), "waiting_manual_selection")
+        self.assertFalse(bot.input_sink.physical_clicks)
+        src.frame = combat(deal())
+        self.assertEqual(bot.step_once(), "in_game_play")
+        hand = bot._last_telemetry["hand"]
+        self.assertEqual([(c["rank"], c["suit"]) for c in hand], cards)
+        self.assertTrue(bot.input_sink.physical_clicks)
+
+    def test_gap_under_a_lifted_card_preserves_manual_control_against_a_light_background(self):
+        rgb = table(raised=(3,))
+        rgb[725:734, 864:934] = (234, 216, 200)
+        bot = runner(Frames(combat(rgb)), opponent_id="alf")
+        self.assertEqual(bot.step_once(), "waiting_manual_selection")
+        self.assertFalse(bot.input_sink.physical_clicks)
+
+    def test_split_diagonal_of_a_scaled_king_is_distinct_from_a_jack(self):
+        cards = [("K", "moon"), ("J", "rose")] + HAND[2:]
+        rgb = table(cards)
+        glyph = rgb[814:844, 530:562].copy()
+        glyph[8:10, 10:] = (238, 236, 232)
+        rgb[814:844, 530:562] = (238, 236, 232)
+        rgb[814:839, 530:555] = cv2.resize(glyph, (25, 25), interpolation=cv2.INTER_AREA)
+        hand, meta = HandVisionReader().read_hand(rgb, expected_count=8)
+        self.assertIsNotNone(hand, meta)
+        self.assertEqual([(c.rank, c.suit) for c in hand], cards)
+
     def test_stale_hand_cannot_be_played_or_scored_twice(self):
         cards = [("A", "rose"), ("A", "moon"), ("K", "feather"), ("K", "moon")] + HAND[4:]
         src = Frames(combat(table(cards)))
