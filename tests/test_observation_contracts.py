@@ -524,6 +524,19 @@ class HandEvidence(unittest.TestCase):
         self.assertEqual(bot.step_once(), "stopped_single_run_done")
         self.assertEqual(bot.input_sink.physical_clicks, before)
 
+    def test_round_number_alone_during_scoring_does_not_press_continue(self):
+        src = Frames(combat(table()))
+        bot = runner(src)
+        self.assertEqual(bot.step_once(), "in_game_play")
+        before = list(bot.input_sink.physical_clicks)
+        src.frame = FrameObservation(None, [line("Round 4/12", 1650, 70)])
+        self.assertEqual(bot.step_once(), "waiting_scoring_animation")
+        self.assertEqual(bot.input_sink.physical_clicks, before)
+        src.frame = FrameObservation(None, [line("Round 5/12", 1650, 70), line("Round Start", 305, 530)])
+        self.assertEqual(bot.step_once(), "banner_continue")
+        self.assertEqual(bot.current_round, 5)
+        self.assertEqual(len(bot.input_sink.physical_clicks), len(before) + 1)
+
     def test_stale_hand_cannot_be_played_or_scored_twice(self):
         cards = [("A", "rose"), ("A", "moon"), ("K", "feather"), ("K", "moon")] + HAND[4:]
         src = Frames(combat(table(cards)))
