@@ -589,6 +589,7 @@ class TestGuiServerAndController(unittest.TestCase):
         self.assertIn('<fieldset id="cfg-difficulty"', html)
         self.assertIn('id="cfg-auto-progress"', html)
         self.assertIn('id="gambit-stages"', html)
+        self.assertIn('id="gambit-deck"', html)
         self.assertEqual(html.count('id="btn-start-stop"'), 1)
         self.assertEqual(html.count('id="cfg-claim-limit"'), 1)
         for mode in ("off", "count", "drain"):
@@ -649,6 +650,9 @@ class TestGuiServerAndController(unittest.TestCase):
         for lang in ("zh", "en"):
             for opponent in meta["opponents"]:
                 self.assertTrue(i18n[lang]["gambit_abilities"][opponent["ability"]])
+                self.assertTrue(i18n[lang]["gambit_decks"][opponent["ability"]])
+        self.assertEqual([i18n["zh"]["gambit_decks"][o["ability"]] for o in meta["opponents"]],
+                         ["孤棘牌组", "求知牌组", "无冕牌组", "逢源牌组", "会饮牌组", "纯心牌组"])
 
     def test_config_hints_update_dynamically_for_auto_progress_runner_state_and_locale(self) -> None:
         """A stage can be picked directly in auto mode. Both selectors lock while running."""
@@ -2122,6 +2126,7 @@ const click = async (el, dataset = {}) => {
 const rose = getEl("#gambit-stages").innerHTML;
 await click(getEl("#gambit-roster"), {opponent: "alf"});
 const alf = getEl("#gambit-stages").innerHTML;
+const deck = getEl("#gambit-deck").textContent;
 await click(getEl("#gambit-stages"), {stageId: "II"});
 const detail = getEl("#gambit-detail").textContent;
 await click(claims[1]);
@@ -2129,7 +2134,7 @@ const showLimit = !getEl("#cfg-claim-limit-wrap").hidden;
 await click(getEl("#cfg-auto-progress"));
 await click(modes[0]);
 console.log(JSON.stringify({
-  rose, alf, detail, showLimit, lockedRewards: claims.every(c => c.disabled),
+  rose, alf, deck, detail, showLimit, lockedRewards: claims.every(c => c.disabled),
   zhTitle: I18N.zh.cfg_auto_focus_game || "",
   zhDesc: I18N.zh.cfg_auto_focus_game_desc || "",
   enTitle: I18N.en.cfg_auto_focus_game || "",
@@ -2159,6 +2164,11 @@ console.log(JSON.stringify({
         self.assertTrue(out["checkedWhenTrue"])
         self.assertEqual(out["rose"].count("data-stage-id="), 8)
         self.assertEqual(out["alf"].count("data-stage-id="), 3)
+        self.assertEqual(out["deck"], "求知牌组")
+        self.assertIn(">门外人大厅<", out["rose"])
+        self.assertNotIn("门外人大厅", out["alf"])
+        for name in ("丝绒耳室", "烛照之台", "红藤深处"):
+            self.assertIn(f">{name}<", out["alf"])
         self.assertEqual(out["detail"], "II · 烛照之台 · 常规回合数 14")
         self.assertTrue(out["showLimit"])
         self.assertTrue(out["lockedRewards"])

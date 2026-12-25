@@ -81,6 +81,10 @@ const I18N = {
     mode_live: "自动实战",
     activity_cards: "红藤秘弈",
     gambit_stages: "关卡选择",
+    gambit_decks: {
+      lone_thorn: "孤棘牌组", unsated_curiosity: "求知牌组", the_crownless: "无冕牌组",
+      flowing_source: "逢源牌组", hearty_banquet: "会饮牌组", pure_of_heart: "纯心牌组",
+    },
     gambit_abilities: {
       lone_thorn: "开局额外获得 {bonus} 则秘密线索",
       unsated_curiosity: "最多可收买 {slots} 名知情者，每回合可出牌 {plays} 次",
@@ -95,7 +99,7 @@ const I18N = {
     gambit_start: "开始竞秘",
     gambit_auto: "开始推关",
     gambit_dry: "辅助提示下由你领奖，切换到「自动实战」可设置自动领奖。",
-    gambit_preview: "点编号预览关卡，自动实战时由助手推关。",
+    gambit_preview: "点选包厢可预览关卡。切换到「自动实战」即可自动推关。",
     gambit_ready_hints: "手动开局后按 F9，查看出牌和商店建议。",
     gambit_waiting: "等待识别游戏关卡",
     gambit_no_game: "请先打开游戏，进入红藤秘弈对手选择页。",
@@ -160,7 +164,7 @@ const I18N = {
     cfg_opponent_hint: "选择目标对手，进局后自动识别实际对手。",
     cfg_opponent_hint_running: "对手已锁定，停止后可切换。",
     cfg_difficulty: "难度阶梯",
-    cfg_difficulty_hint_auto: "按顺序挑战未通关的关卡，点编号可指定关卡。",
+    cfg_difficulty_hint_auto: "按顺序挑战未通关的包厢。点选包厢可指定关卡。",
     cfg_difficulty_hint_manual: "挑战指定关卡，点「自动推关」恢复顺序挑战。",
     cfg_ocr_lang: "游戏文字识别",
     opt_auto: "自动中英双语",
@@ -374,6 +378,10 @@ const I18N = {
     mode_live: "Live Auto",
     activity_cards: "Scarlet Gambit",
     gambit_stages: "Stage Select",
+    gambit_decks: {
+      lone_thorn: "Lone Thorn", unsated_curiosity: "Unsated Curiosity", the_crownless: "The Crownless",
+      flowing_source: "Flowing Source", hearty_banquet: "Hearty Banquet", pure_of_heart: "Pure of Heart",
+    },
     gambit_abilities: {
       lone_thorn: "Start with {bonus} extra Insider Info.",
       unsated_curiosity: "{slots} Informant slots and {plays} plays per round.",
@@ -760,7 +768,7 @@ function gambitStages(opponent) {
     const lounge = rule?.lounge?.[state.lang];
     const rounds = rule?.regular_rounds;
     const detail = [lounge, rounds && t("gambit_rounds").replace("{n}", rounds)].filter(Boolean).join(" · ");
-    return { id, detail, estimated: rule?.thresholds_verified === false };
+    return { id, lounge, detail, estimated: rule?.thresholds_verified === false };
   });
 }
 
@@ -816,6 +824,7 @@ function renderGambit(snap, active) {
   }
   $("#gambit-index").textContent = opponentNumber(opponent);
   $("#gambit-name").textContent = opponent.name[state.lang];
+  $("#gambit-deck").textContent = t("gambit_decks")[opponent.ability] || "";
   $("#gambit-ability").textContent = (t("gambit_abilities")[opponent.ability] || "")
     .replace("{bonus}", opponent.starting_clues_bonus).replace("{slots}", opponent.informant_slots)
     .replace("{plays}", opponent.plays_per_round).replace("{hand}", opponent.hand_size);
@@ -830,8 +839,10 @@ function renderGambit(snap, active) {
   if (list.dataset.key !== key) {
     list.dataset.key = key;
     list.dataset.count = stages.length;
-    list.innerHTML = stages.map(({ id, detail }) =>
-      `<button type="button" data-stage-id="${escapeHtml(id)}" data-detail="${escapeHtml(detail)}">${escapeHtml(id)}</button>`
+    list.innerHTML = stages.map(({ id, lounge, detail }) =>
+      `<button type="button" data-stage-id="${escapeHtml(id)}" data-detail="${escapeHtml(detail)}">
+         <span>${escapeHtml(id)}</span><strong>${escapeHtml(lounge)}</strong>
+       </button>`
     ).join("");
   }
   $("#cfg-auto-progress").setAttribute("aria-pressed", String(auto));

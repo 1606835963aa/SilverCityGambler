@@ -147,8 +147,15 @@
   gap: var(--space-4);
 }
 .gambit-profile { padding-bottom: var(--space-3); border-bottom: 1px solid var(--rule); }
-.gambit-profile h3 { gap: var(--space-3); font: 700 var(--text-3xl)/1.25 var(--serif); }
+.gambit-profile h3 { flex-wrap: wrap; gap: var(--space-2) var(--space-3); font: 700 var(--text-3xl)/1.25 var(--serif); }
 #gambit-index { color: var(--gold); font: 400 36px/1 Georgia, serif; }
+#gambit-deck {
+  color: var(--gold);
+  font: 600 var(--text-sm)/1.4 var(--serif);
+  padding-left: var(--space-3);
+  border-left: 1px solid var(--rule);
+}
+#gambit-deck:empty { display: none; }
 #gambit-ability { margin-top: var(--space-2); color: var(--pale); }
 #gambit-ability::before { content: "✦"; margin-right: 6px; color: var(--gold); }
 .gambit h4 { font: 700 var(--text-lg)/1.25 var(--serif); }
@@ -160,7 +167,7 @@
 #gambit-stages {
   display: grid;
   gap: var(--space-2);
-  grid-template-columns: repeat(8, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   margin: var(--space-2) 0;
 }
 #gambit-stages[data-count="3"] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -168,11 +175,30 @@
   position: relative;
   font: 700 var(--text-lg)/1 Georgia, serif;
   padding: 0;
-  min-height: 44px;
+  min-height: 40px;
   background: linear-gradient(115deg, #232435, #3a2231 55%, #631e32);
   border-color: #c7ab748c;
   box-shadow: inset 0 0 0 3px #100c1447;
 }
+#gambit-stages button span { color: var(--gold); min-width: 1.9em; font-size: var(--text-base); }
+#gambit-stages button strong {
+  font: 600 var(--text-sm)/1.3 var(--font-sans);
+  min-width: 0;
+  text-wrap: balance;
+}
+#gambit-stages button[aria-current="step"] span { color: inherit; }
+#cfg-difficulty { container-type: inline-size; }
+@container (max-width: 474px) {
+  #gambit-stages[data-count="8"] button { flex-direction: column; padding-block: 6px; }
+  #gambit-stages button strong { font-size: var(--text-xs); }
+}
+@container (max-width: 352px) {
+  #gambit-stages[data-count="8"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #gambit-stages[data-count="8"] button { flex-direction: row; }
+  #gambit-stages[data-count="3"] button { flex-direction: column; padding-block: 6px; }
+}
+#gambit-stages:lang(en) button { flex-direction: column; padding: 6px 4px; }
+#gambit-stages:lang(en) button strong { font-size: var(--text-xs); }
 #gambit-stages button[aria-current="step"] {
   background: var(--paper);
   color: var(--ink);
@@ -253,10 +279,6 @@
   .gambit #btn-start-stop { min-width: 136px; padding-inline: var(--space-3); }
   .gambit .gambit-card:lang(en) { font-size: var(--text-sm); }
 }
-@container (min-width: 666px) and (max-width: 830px) {
-  .gambit.is-running #gambit-stages[data-count="8"] { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
-  .gambit.is-running #gambit-stages button { min-height: 36px; }
-}
 @container (max-width: 665px) {
   .gambit .gambit-body, .gambit.is-running .gambit-board { grid-template-columns: minmax(0, 1fr); }
   .gambit.is-running .gambit-board > :is(#cfg-difficulty, .gambit-rewards, .gambit-footer) { grid-area: auto; }
@@ -282,7 +304,6 @@
   .gambit .gambit-body, .gambit-heading { padding: var(--space-3); }
 }
 @container (max-width: 410px) {
-  #gambit-stages:not([data-count="3"]) { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .gambit #cfg-claim-mode, .gambit #btn-start-stop { width: 100%; }
   .gambit #cfg-claim-mode button { flex: 1; padding-inline: 2px; }
   .gambit h4 { font-size: var(--text-base); }
