@@ -6,7 +6,7 @@
 
 **Desktop assistant for Scarlet Gambit and Coffee Workshop in Silver Palace**
 
-Scarlet Gambit supports English and Chinese card recognition and automatic progression. Coffee Workshop supports stage selection and single-session brewing in the Chinese game client.
+Pick a portrait to play one of 23 Scarlet Gambit stages, or choose a Coffee Workshop ticket and let Alf handle the orders for one session.
 
 <p>
   <a href="README.md">简体中文</a> &nbsp;|&nbsp; <b>English</b>
@@ -23,23 +23,34 @@ Scarlet Gambit supports English and Chinese card recognition and automatic progr
     <img src="https://img.shields.io/badge/License-AGPL--3.0-2F6FEB?style=flat-square" alt="License: AGPL-3.0" />
   </a>
   <img src="https://img.shields.io/badge/Windows-10%20%2F%2011-0078D6?style=flat-square" alt="Windows 10/11" />
-  <a href="#benchmarks">
-    <img src="https://img.shields.io/badge/Live%20Cleared-Red%20Rose%20I--VIII-1F883D?style=flat-square" alt="Live Verified Red Rose I-VIII" />
-  </a>
-</p>
-
-<p>
-  <a href="#quick-start">📥 Download</a> &nbsp;·&nbsp;
-  <a href="#highlights">✨ Highlights</a> &nbsp;·&nbsp;
-  <a href="#benchmarks">🏆 Benchmarks</a> &nbsp;·&nbsp;
-  <a href="#roadmap">🗺️ Roadmap</a> &nbsp;·&nbsp;
-  <a href="#dev">🛠️ Build & Dev</a> &nbsp;·&nbsp;
-  <a href="README.md">🇨🇳 简体中文文档</a>
 </p>
 
 </div>
 
----
+**[Download for Windows](https://github.com/1606835963aa/SilverCityGambler/releases/latest)** · [Setup](#quick-start) · [Scarlet Gambit](#scarlet) · [Coffee Workshop](#coffee) · [Live tests](#benchmarks) · [Development](#dev)
+
+| Mode | Game language | What Alf can do |
+| --- | --- | --- |
+| [Scarlet Gambit](#scarlet) | English or Chinese | Play a selected stage, progress automatically, handle discards and shopping, or show suggestions only |
+| [Coffee Workshop](#coffee) | Chinese | Select any of seven Daily Service stages or Peak Hours and brew for one session |
+
+> Both modes skip rewards that cost Free Time by default. Press **F12** or **Pause** to stop immediately.
+
+<a id="quick-start"></a>
+
+## Setup
+
+1. Get the file ending in `-win64.zip` from the [latest release](https://github.com/1606835963aa/SilverCityGambler/releases/latest). **Alf Assistant** keeps the `SilverCityGambler` name for the repository and executable.
+2. Extract the entire archive and run **`SilverCityGambler.exe`** on Windows 10 or 11. No Python installation is required. You can check for updates in the app. When moving to another folder, keep `user_cards.json` beside the executable.
+3. Use a **16:9 game picture**, preferably **1920×1080**. On other displays, choose Windowed under **Settings → Graphics → Basic**. Leave your Windows resolution unchanged. Check the window size in **Quick start**.
+4. Keep the game in the foreground. If the game runs as administrator, click **Relaunch as Admin** before starting automation. **Hints Only** works with standard permissions.
+
+Alf uses screen captures, local image and text recognition, and Windows mouse input. It never reads game memory or injects code. The desktop app offers English and Chinese menus, a compact always-on-top view and updates verified with SHA-256. Diagnostic feedback is off by default.
+
+<a id="highlights"></a>
+<a id="scarlet"></a>
+
+## Scarlet Gambit
 
 <p align="center">
   <img src="docs/images/preview_console_light.webp" alt="Alf Assistant console in light mode" />
@@ -47,108 +58,23 @@ Scarlet Gambit supports English and Chinese card recognition and automatic progr
   Opponent artwork from the <a href="https://silverpalace.leyuansu.com/zh-cn/roles">official Silver Palace character gallery</a>.
 </p>
 
-> [!IMPORTANT]
-> - **Pure Vision · Zero Intrusion**: Built strictly on screen capture, local Windows WinRT OCR, and OS-level mouse input (`SendInput`). **No memory reading, DLL injection, packet interception, or anti-cheat bypass.**
-> - **Opt-In Free Time Claiming & Anti-Crystal Guard**: Stamina / Free Time reward claiming is **disabled by default**. When explicitly enabled (by run count or drain mode), it works across both victory and defeat settlement screens, automatically steps down batch size via `[-]` when Free Time is lower than batch cost, and **never confirms Reactor Crystal refill popups**.
-> - **Unofficial & Risk Notice**: Licensed under [GNU AGPL-3.0](LICENSE) for computer vision & deckbuilder AI research. Not affiliated with *Silver Palace* or its developers. Automated input may violate online game terms of service — use at your own risk.
+1. Press **F** at the table and stay on the opponent screen with **Challenge** in the lower right.
+2. Select **Live Auto** and click a portrait. **Red Rose** has eight stages (I–VIII). **Alf, Lorin, Bentham, Argos and Gratia** each have three (I–III).
+3. Pick a stage, check the lounge and round count, then click **Start Challenge**. Choose **Auto Progress** to skip cleared and locked stages and play the rest in order.
 
----
+**Prefer to play yourself?** Select **Hints Only**, start a game manually and press **F9** for play and shopping suggestions. You control the cards and rewards.
 
-<a id="quick-start"></a>
+**Rewards** cost 5 Free Time each. **By run** limits the number of runs that pay out. One run can yield several rewards. **Use all** stops claiming when fewer than 5 Free Time remain. Alf will never spend Reactor Crystals on refills.
 
-## 📥 30-Second Quick Start
+### How Alf chooses a play
 
-No Python installation required — download the standalone Windows desktop app:
+- **Recognition** uses ranks and suits for the hand. In the shop, Alf checks known artwork against prices, buttons and modifiers. The same card can share one rule across languages. Menus, missing artwork and some effects still require text recognition. Alf skips uncertain purchases.
+- **Strategy** accounts for the opponent’s deck, hand size, plays and clue rules. With two plays left, Alf compares opening hands and checks whether the remaining cards can cover the gap. Shop choices account for the next round’s target.
+- **Verification** checks the actual score after a play and the clue balance and inventory after a purchase. [Recognition and strategy details in Chinese](docs/SCARLET_DECISIONS.md)
 
-1. Download `SilverCityGambler-v1.2.0-win64.zip` from **[GitHub Releases](https://github.com/1606835963aa/SilverCityGambler/releases/latest)**.
-2. **Extract the entire ZIP** to any folder, then double-click **`SilverCityGambler.exe`** to open Alf Assistant. Folder names can include Chinese characters.
-3. **A 16:9 game picture is required.** Outside combat, press Esc → Settings → Graphics → Basic. Use Full Screen on a 16:9 display. On other displays, choose Windowed and apply a 16:9 resolution that fits. For example, on a 2560×1600 screen, try 2560×1440 or 1920×1080. Leave your Windows resolution unchanged.
-4. For [Coffee Workshop](#coffee-workshop), open stage selection in the game, pick a stage in the assistant and click **Start brewing**. For *Scarlet Gambit*, press **F** at the table. Stay on the opponent screen with **Challenge** at the bottom right.
-   - In **Live Auto**, pick an opponent card, select a stage number, check the lounge and round count, then click **Start Challenge**. Choose **Auto Progress** to play uncleared stages in order.
-   - **Rewards** default to **Skip**. **By run** limits how many runs can pay out. Each reward costs 5 Free Time and a run can pay out multiple rewards. **Use all** stops claiming when fewer than 5 Free Time remain.
-   - In **Hints Only**, start the game, play and claim rewards yourself. Press **F9** for play and shop suggestions.
-5. Open **Quick start** to check the current window size. Click the in-game screenshot next to step 2 to enlarge the opponent selection screen. The assistant checks the picture between black bars. It pauses if it cannot confirm a 16:9 picture and resumes when the game returns to a supported layout.
+<a id="coffee"></a>
 
-> [!TIP]
-> - **Administrator Elevation (Windows UIPI)**: **Hints Only** in Scarlet Gambit works with standard privileges. If *Silver Palace* runs as administrator, click **Relaunch as Admin** before starting automatic play or brewing.
-> - **Instant Failsafes**: **`F9`** Start/Stop · **`F12`** / **`Pause`** Emergency Stop · Flick mouse to **top-left `(0, 0)`** to abort · Alt-tabbing out pauses gently without stealing window focus.
-> - **Checksum Verification**: Because open-source builds are unsigned, Windows SmartScreen may warn on first launch. Verify via `SHA256SUMS.txt` on the release page or build directly from source below.
-> - **Portable Card Edits (`user_cards.json`)**: GUI card edits in portable EXE builds are saved to `user_cards.json` beside the EXE so upgrades never erase your local edits. If you ingested cards in v1.0.1, back up `_internal/data/cards.json` (or `data/cards.json`) as `cards-v1.0.1.json` beside the new EXE before upgrading to auto-migrate differences once while keeping the backup; copy `user_cards.json` with the EXE when moving folders.
-
----
-
-<a id="highlights"></a>
-
-## ✨ Highlights
-
-| Feature | What It Does |
-| :--- | :--- |
-| 🎯 **Auto Progress** | Red Rose has eight stages. Each other opponent has three. The assistant checks the clear and lock icons and plays unlocked, uncleared stages in order. |
-| 🧠 **Play and shop strategy** | With two plays left, the planner compares opening hands and checks whether the held cards can finish the round. Shop decisions account for the opponent's deck, scoring capacity, future income, Fated restrictions and clue balance. |
-| 📖 **Reading new cards** | Shop offers and owned-card popups share the same Chinese and English rules for timing, conditions, targets and effect order. The assistant skips automatic purchases of unfamiliar cards when their descriptions are incomplete or their growth depends on unobserved events. |
-| 👁️ **Visual recognition** | The assistant reads ranks and suits visually. For shop offers with catalog artwork, it can identify cards by portrait, button layout and price digits across languages. Menus, some modifiers and cards without artwork still use text recognition. |
-| 🍎 **Desktop App** | The Edge WebView2 app supports light and dark themes and English and Chinese. It includes a live console, Card Review, an always-on-top Mini Pill, **SHA-256 verified updates** and **opt-in UID-redacted anomaly feedback**. |
-
----
-
-<a id="benchmarks"></a>
-
-## 🏆 Live Verification & Offline Benchmarks
-
-Verified end-to-end on live *Silver Palace* (`1920×1080`) with **Auto Progress** enabled, clearing **Red Rose Difficulties V → VI → VII → VIII** back-to-back (`4/8` → `8/8` auto-stop) with **`0` blocked inputs** and **`0` Free Time spent**:
-
-| Live Stage Cleared | Room Modifiers | Result | Final Round Live Score |
-| :--- | :--- | :---: | :---: |
-| **Red Rose · Difficulty V** | Round Table Parlor · 12 Rounds | **1st-Try Clear** | R12: `23,816 / 16,000` |
-| **Red Rose · Difficulty VI** | Velvet Alcove · 12 Rounds · Fated | **1st-Try Clear** | R12: `40,386` |
-| **Red Rose · Difficulty VII** | 14 Rounds · `-1` Discard | **1st-Try Clear** | R14: `42,476` |
-| **Red Rose · Difficulty VIII** | 14 Rounds · `-1` Discard · Fated | **Cleared on Auto-Retry #2** | R14: **`44,026 / 37,500`** → auto-stop at `8/8` |
-
-<details>
-<summary><b>📊 Expand: Full 6-Opponent Offline Benchmark (10 games each) & Data Honesty Note</b></summary>
-
-<br />
-
-> **Data Honesty Note**: Per-round score thresholds in `data/rules.json` are fully verified for Difficulties I–V and VI R11 (`12000`). A few intermediate rounds in VI (R12), VII (R11–12), and VIII (R10–11) remain flagged `thresholds_verified: false` (live runs always prioritize real-time OCR targets). Opponents 02–06 (Alf through Gratia) support `I/II/III` lounge mapping and pagination in the engine; community live feedback is welcome.
-
-Deterministic seeded benchmark across randomized decks and shops (`python -X utf8 tools/benchmark_sim.py`):
-
-| Opponent | Difficulty | Win Rate | Avg Peak Hand | Avg Ending Clues |
-| :--- | :--- | :---: | :---: | :---: |
-| 01 Red Rose (红蔷薇) | II (8 Rounds) | **100%** (10/10) | 8,761 | 47.1 |
-| 01 Red Rose (红蔷薇) | IV (12 Rounds) | **100%** (10/10) | 20,718 | 45.7 |
-| 01 Red Rose (红蔷薇) | VI (Fated) | **100%** (10/10) | 22,074 | 45.6 |
-| 01 Red Rose (红蔷薇) | VIII (`-1` Discard, 45% Fated) | **100%** (10/10) | 31,191 | 46.2 |
-| 02 Alf (6 Slots, 3 Plays) | I (Velvet Alcove) | **100%** (10/10) | 19,603 | 33.6 |
-| 03 Lorraine (No Face Cards) | VI | **100%** (10/10) | 20,786 | 45.2 |
-| 04 Bentham (No Interest) | VI | **100%** (10/10) | 18,929 | 16.2 |
-| 05 Argos (10 Hand, 4 Slots) | VI | **100%** (10/10) | 17,314 | 48.3 |
-| 06 Gratia (2-Suit Deck) | VI | **100%** (10/10) | 19,545 | 45.6 |
-
-</details>
-
----
-
-<a id="roadmap"></a>
-
-## 🗺️ Long-Term Roadmap (TODO)
-
-> These are early ideas and long-term exploration directions with no fixed release schedule. Priorities and approaches will evolve with game updates and real-world feasibility; every future module will keep the same **pure-vision, zero memory reading/injection** and **resource-safety** guardrails.
-
-- [ ] **Near-Term · *Scarlet Gambit* Polish**: Finish remaining bilingual card entries/artworks, live-calibrate Opponents 03–06, and expand pure-vision hand insignia detection & targeted Wax Seals.
-- [x] **Coffee Workshop** supports stage selection and single-session brewing for seven Daily Service stages and Peak Hours.
-- [ ] **Mid-Term · Auto-Daily & All-in-One Collection**: Explore automated daily combat/farming and modular one-click routine collection across in-game systems.
-- [ ] **Long-Term · Mobile Support**: Explore mobile automation (such as auto-playing *Scarlet Gambit* on mobile, prioritizing practical paths like Android emulators or ADB bridging due to OS input restrictions).
-
-Feel free to share what you would like to see prioritized in [GitHub Issues](https://github.com/1606835963aa/SilverCityGambler/issues) or contribute via Pull Requests.
-
----
-
-<a id="dev"></a>
-
-## 🛠️ Build from Source & Development
-
-### Coffee Workshop
+## Coffee Workshop
 
 1. Open Coffee Workshop in the Chinese game client with a 16:9 picture.
 2. Choose **Coffee Workshop** in the assistant. Pick a Daily Service ticket or select **Peak Hours**.
@@ -159,6 +85,32 @@ The seven Daily Service stages award stars for revenue, speed and consecutive or
 Auto-claim defaults to off and resets on stage change or session end. In Peak Hours, **each reward costs 2 Free Time**. Leave auto-claim off to choose the quantity on the results screen. With auto-claim on, the assistant verifies the score sheet, selects **one reward** and checks the cost and balance before claiming. It never refills Free Time or retries a session.
 
 If you started the stage manually, press **F9** on the first order’s bean and cup screen to let the assistant take over without claiming rewards. Keep the game in front. Press **F9** to stop or **F12** for an emergency stop.
+
+<a id="benchmarks"></a>
+
+## Live tests
+
+These runs used a 1920×1080 game picture with automatic reward claiming off.
+
+| Opponent | Test | Result |
+| --- | --- | --- |
+| Red Rose | Auto Progress V → VIII | Advanced from 4/8 to 8/8 and stopped. VIII took one retry. |
+| Alf and Argos | Stage III for each opponent, English UI | Cleared both stages |
+| Lorin | Stage III, English UI, v1.2.0 portable Windows build | Selected the stage, started play, completed 14 rounds, skipped rewards and stopped |
+
+Automated tests cover stalls on **Level Selection** and repeated **Try Again** clicks after a win in English. The 2560×1440 Red Rose VI selection test used a simulated screen. A full English I → VIII run at that resolution still needs live testing.
+
+**If the assistant stalls**, update it and check the game’s aspect ratio. For a small window, try 1920×1080. If the problem persists, [open an issue](https://github.com/1606835963aa/SilverCityGambler/issues) with the app version, game language, window dimensions, stage and the step where it stopped. Hide your player ID in screenshots.
+
+<a id="roadmap"></a>
+
+## What’s next
+
+Current priorities include verifying more card artwork and effects, testing additional opponents and improving hand mark recognition. Daily tasks and mobile support are longer-term ideas.
+
+<a id="dev"></a>
+
+## 🛠️ Build from Source & Development
 
 <details>
 <summary><b>💻 Run from Source, Headless CLI & Build Portable Windows EXE</b></summary>
@@ -204,7 +156,7 @@ python -X utf8 tools/verify_all.py
 python -X utf8 tools/verify_all.py --fast
 python -X utf8 tools/verify_all.py --install-hook
 
-# 2. Offline strategy win-rate benchmark
+# 2. Offline simulation for comparing strategies
 python -X utf8 tools/benchmark_sim.py --difficulties II IV VI VIII --opponent red_rose --games 25
 ```
 
@@ -233,7 +185,7 @@ python -X utf8 tools/benchmark_sim.py --difficulties II IV VI VIII --opponent re
 │   ├── feedback/              # Opt-in UID-redacted anomaly detector & Scheme-C GitHub feedback collector
 │   ├── settings_store.py      # Atomic settings store shared across standard & elevated launches
 │   ├── updater.py             # Safe GitHub Releases auto-updater (SHA-256 + Zip Slip + rollback)
-│   └── gui/                   # Modern Apple-style desktop GUI (local HTTP/SSE + Edge WebView2 shell)
+│   └── gui/                   # Desktop GUI (local HTTP/SSE + Edge WebView2 shell)
 ├── tools/                     # Hygiene gate, card ingestion CLI, simulator benchmark, release builder
 └── tests/                     # Windowless deterministic unit tests with redacted OCR fixtures
 ```
@@ -254,31 +206,10 @@ python -X utf8 tools/card_ingest.py template
 python -X utf8 tools/card_ingest.py apply pending_cards/review.json
 ```
 
-**Contributions Welcome (Two-Branch Workflow: validate on `beta` first, then promote cleanly to `main`)**:
-- Missing English/Chinese card translations and verified effect primitives;
-- Exact live round thresholds for Difficulties VI–VIII and live validation for Opponents 02–06 (Alf–Gratia);
-- Target `beta` for PRs, always pass `unittest discover` and `tools/check_hygiene.py --check-history`, and **never commit full-screen game screenshots containing personal UIDs**.
+Target `beta` for pull requests and run `python -X utf8 tools/verify_all.py`. Submit only reviewed card artwork and rules. Keep raw game captures and screenshots containing player IDs out of the repository.
 
 </details>
 
-<details>
-<summary><b>⚖️ License & Full Disclaimer (GNU AGPL-3.0)</b></summary>
+## License
 
-<br />
-
-Licensed under the **[GNU Affero General Public License v3.0 (AGPL-3.0)](LICENSE)** (see [LICENSE](LICENSE) for full legal terms):
-- You are free to use, study, modify, and redistribute this project;
-- Any modified version that is **distributed** or **offered to users over a network / cloud service** must release its **complete corresponding source code under AGPL-3.0** and preserve all copyright and license notices;
-- *Silver Palace* (`《白银之城》`), its characters, artwork, and gameplay belong to their respective copyright holders. This software is provided **"AS IS"** without warranty of any kind.
-
-</details>
-
----
-
-<div align="center">
-
-<sub>
-  Alf Assistant · 阿芙小助手 · Silver Palace · 白银之城 · Scarlet Gambit · 红藤秘弈 · Coffee Workshop · 咖啡工坊 · WinRT OCR · AGPL-3.0
-</sub>
-
-</div>
+Alf Assistant is licensed under [GNU AGPL-3.0](LICENSE). Silver Palace characters and artwork belong to their respective owners.
