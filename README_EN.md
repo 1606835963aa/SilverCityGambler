@@ -84,9 +84,9 @@ No Python installation required — download the standalone Windows desktop app:
 | Feature | What It Does |
 | :--- | :--- |
 | 🎯 **Auto Progress** | Red Rose has eight stages. Each other opponent has three. The assistant checks the clear and lock icons and plays unlocked, uncleared stages in order. |
-| 🧠 **Zero-UI Strategy Engine** | Exact top-to-bottom scoring simulator modeling Informant triggers, enchantments (Fear / Cunning / Joy / Fated), seals, and rule overrides; pairs a live deck tracker with Monte Carlo draw-EV discard search, 5-clue interest management, Fated-card unsellable protection, and drag-to-reorder positioning. |
+| 🧠 **Play and shop strategy** | With two plays left, the planner compares opening hands and checks whether the held cards can finish the round. Shop decisions account for the opponent's deck, scoring capacity, future income, Fated restrictions and clue balance. |
 | 📖 **Reading new cards** | Shop offers and owned-card popups share the same Chinese and English rules for timing, conditions, targets and effect order. The assistant skips automatic purchases of unfamiliar cards when their descriptions are incomplete or their growth depends on unobserved events. |
-| 👁️ **Hybrid Vision & Selection Self-Check** | Pure-vision rank & 4-suit hand recognition (works natively across EN & ZH) with mid-deal stability waits and post-click visual selection verification + auto-repair; backed by card artwork matching and a persistent WinRT OCR worker scaling seamlessly across 720p / 1080p / 2K / 4K (16:9). |
+| 👁️ **Visual recognition** | The assistant reads ranks and suits visually. For shop offers with catalog artwork, it can identify cards by portrait, button layout and price digits across languages. Menus, some modifiers and cards without artwork still use text recognition. |
 | 🍎 **Desktop App** | The Edge WebView2 app supports light and dark themes and English and Chinese. It includes a live console, Card Review, an always-on-top Mini Pill, **SHA-256 verified updates** and **opt-in UID-redacted anomaly feedback**. |
 
 ---
@@ -223,7 +223,7 @@ python -X utf8 tools/benchmark_sim.py --difficulties II IV VI VIII --opponent re
 ├── docs/images/               # UID-free Light & Dark desktop preview images
 ├── launch_gui.bat             # One-click Windows desktop launcher
 ├── launch_admin.bat           # Elevated CLI auto-progression launcher
-├── data/                      # V2 bilingual card DB (87 cards), rules, 54 card icons, vision templates
+├── data/                      # V2 bilingual card DB (88 cards), rules, 59 card icons, vision templates
 ├── locales/                   # Chinese (zh_CN.json) & English (en_US.json) UI lexicons
 ├── packaging/                 # PyInstaller standalone desktop entrypoint
 ├── scarlet_gambit/

@@ -16,7 +16,7 @@ High-level module map and **symbol-only** navigation index (no volatile line num
 - `deck_tracker.py` — Deck construction and remaining-card tracking across all 6 opponents.
 - `growth.py` — `GrowthRule.read_totals` converts the displayed balance into accumulated growth, excluding any fixed bonus already applied by the scoring rules. `candidate_for_offer` uses the same instance data for valuation and purchase. Only a complete simulated deck supplies an exact marked-card count.
 - `scoring.py` — Resolves scoring effects in slot order. `apply_discard`, `apply_card_destroyed`, `apply_seal_used` and `apply_round_end` dispatch effects by event and condition. Unknown condition keys fail the match.
-- `play_planner.py` — Goal-aware play enumeration and Monte Carlo EV discard planner.
+- `play_planner.py` — Play enumeration, two-play finishes from held cards, a guarded final-play upper bound and Monte Carlo discard planning.
 - `shop_planner.py` — Archetype-aware valuation, interest control, sell/Fated decisions, Informant reordering, and safe Wax Seal usage.
 - `simulator.py` — `HeadlessSimulator` for offline Monte Carlo win-rate benchmarking.
 
@@ -29,7 +29,7 @@ High-level module map and **symbol-only** navigation index (no volatile line num
 - `card_text_model.py` — Verifies the optional PP-OCRv5 Chinese recognizer installed by `tools/prepare_card_ocr.py`. Card areas and popups use the v4 detector with the verified recognizer. The built-in v4 reader handles HUD values and serves as the fallback.
 - `cards_vision.py` — `HandVisionReader` fits a slot grid to the card row and checks rank alignment against the HUD count. Silver Chaos faces, unreadable occupied slots and gaps have distinct outcomes.
 - `shop_vision.py` — `CardIconBank`, `HudDigitBank`, slot border classification, artwork matching, color pHash, `detect_fated_informant_slots` (purple hourglass visual check), and `locate_informant_after_drag`. Bilingual offers and `parse_informant_popup` share the same counter reader, `_read_growth_state`.
-- `stage_vision.py` — Visual checkmark/lock scanner for Level Selection (`inspect_level_select_stages`, `pick_next_uncleared_stage`).
+- `stage_vision.py` — Visual checkmark/lock scanner for Level Selection (`inspect_level_select_stages`, `pick_next_uncleared_stage`) and ordinary round transitions (`plain_round_panel`).
 - `coffee.py` — `read_coffee_frame` checks the brewing HUD, reads the first order and selected options, and measures the heat or frothing gauge.
 - `coffee_menu.py` — Stage names, goals and Free Time costs. `menu_action` checks the active tab, ticket and stage details. `read_peak_summary` and `read_peak_quantity` check the Peak Hours results and reward quantity. `read_settlement` checks the reward controls, cost and balance.
 
@@ -90,6 +90,7 @@ High-level module map and **symbol-only** navigation index (no volatile line num
 
 ### `tests/` Ownership Map
 - `test_engine_seam.py` — Strategy engine, scoring, play/shop planner, and headless simulator.
+- `test_language_free_vision.py` / `test_round_survival.py` — Catalog artwork, numeric HUD, round transitions, next-round scoring and two-play decisions. See [recognition and strategy design](SCARLET_DECISIONS.md).
 - `test_runner_vision_seam.py` — End-to-end headless `ScarletGambitAssistant` + vision + state machine + shop/Wax Seal/settlement seams.
 - `test_observation_contracts.py` — Capture/input alignment, hand grid and special faces, manual control, action acknowledgement, shop evidence and feedback context.
 - `test_input_ocr_seam.py` — `Win32InputDriver` focus/PID/UIPI guards and `PersistentWinRTOcr` lifecycle/fallback.
