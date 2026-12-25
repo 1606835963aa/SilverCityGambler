@@ -72,6 +72,8 @@ _RX_CHALLENGE_BTN = re.compile(r"(?:挑战|挑戰|challenge)", re.IGNORECASE)
 
 # Opponent selection left nameplate + passive ability banner (frequently dropped by WinRT OCR over bright art)
 OPPONENT_NAMEPLATE_ZONE: tuple[int, int, int, int] = (120, 290, 620, 520)
+OPPONENT_CHALLENGE_ZONE: tuple[int, int, int, int] = (1350, 880, 1900, 1042)
+_RX_CLEARED = re.compile(r"cleared\s*[:：]?\s*\d{1,2}\s*/\s*\d{1,2}", re.IGNORECASE)
 
 
 def _rgb_to_bgr(rgb: np.ndarray) -> np.ndarray:
@@ -632,6 +634,14 @@ class HybridOcrEngine:
                         _RX_CHALLENGE_BTN.search(w_joined) or _RX_OPPONENT_MENU.search(w_joined)
                     ):
                         lines.extend(self.rapid.recognize_crop(rgb1080, OPPONENT_NAMEPLATE_ZONE))
+                        # The small Cleared label can lose letters even when Challenge is intact.
+                        if (
+                            "scarletgambit" in w_joined.lower()
+                            and "challenge" in w_joined.lower().split()
+                            and not _RX_CLEARED.search(w_joined)
+                        ):
+                            panel = self.rapid.recognize_crop(rgb1080, OPPONENT_CHALLENGE_ZONE)
+                            lines.extend(ln for ln in panel if _RX_CLEARED.search(ln.get("text") or ""))
                     return OcrResult(
                         language=w_res.language,
                         width=w,

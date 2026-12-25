@@ -27,7 +27,7 @@ from scarlet_gambit.runner.input_driver import (
     _INPUT,
     _POINT,
 )
-from scarlet_gambit.vision.ocr_worker import PersistentWinRTOcr
+from scarlet_gambit.vision.ocr_worker import OcrResult, PersistentWinRTOcr
 
 
 class _FakeSendInput:
@@ -625,8 +625,29 @@ for raw in sys.stdin:
                         ocr.recognize_rgb(rgb)
                     self.assertEqual(list(ocr_tmp.glob("*.png")), [])
 
-    def test_ocr_rgb_skips_1440x810_fallback_for_blank_small_or_nonempty_frames(self) -> None:
-        """Blank, low-variance (std<=12), small (<1600x900), and non-empty primary frames skip the 1440x810 fallback."""
+    def test_ocr_recovers_header_only_reads_without_losing_primary_text(self) -> None:
+        frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
+        frame[:, ::2] = 180
+        header = [{"text": "iow", "words": [{"x": 223, "y": 59, "w": 35, "h": 20}]},
+                  {"text": "scas", "words": [{"x": 111, "y": 55, "w": 66, "h": 22}]}]
+        challenge = {"text": "Challenge", "words": [{"x": 1200, "y": 702, "w": 90, "h": 24}]}
+        primary = OcrResult("en-US", 1920, 1080, 40, header)
+        menu = OcrResult("en-US", 1440, 810, 30, [challenge, {"text": "Secret Trade"}])
+        with PersistentWinRTOcr() as worker, mock.patch.object(worker, "_recognize_bgr") as read:
+            for count in (1, 2):
+                read.side_effect = [OcrResult("en-US", 1920, 1080, 40, header[:count]), menu]
+                result = worker.recognize_rgb(frame)
+                self.assertEqual(result.lines[0]["text"], "Challenge")
+                self.assertEqual(result.lines[0]["words"][0]["y"], 936)
+                self.assertEqual(result.ocr_ms, 70)
+            read.side_effect = [primary, OcrResult("en-US", 1440, 810, 30, [])]
+            self.assertEqual(worker.recognize_rgb(frame).lines, header)
+            for lines in ([challenge], [{"text": "Exit"}], [header[0], challenge]):
+                read.side_effect = [OcrResult("en-US", 1920, 1080, 40, lines)]
+                self.assertEqual(worker.recognize_rgb(frame).lines, lines)
+
+    def test_ocr_rgb_skips_1440x810_fallback_for_blank_small_or_readable_frames(self) -> None:
+        """Flat, small and readable frames skip the 1440x810 fallback."""
         worker_code = r"""
 import json, struct, sys
 from pathlib import Path

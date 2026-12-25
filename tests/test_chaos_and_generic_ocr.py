@@ -395,6 +395,31 @@ class GenericCardCompilerTests(unittest.TestCase):
 
 
 class HybridOcrEngineTests(unittest.TestCase):
+    def test_english_opponent_progress_is_confirmed_from_the_challenge_panel(self) -> None:
+        from scarlet_gambit.runner.state_machine import detect_opponent_from_ocr, parse_opponent_clear_progress
+        from scarlet_gambit.vision.rapid_ocr import OPPONENT_NAMEPLATE_ZONE
+
+        rapid = mock.MagicMock(spec=RapidOcrEngine)
+        rapid.is_available.return_value = True
+        rapid.recognize_lines_batch.return_value = {}
+        rapid.recognize_crop.side_effect = lambda rgb, box: (
+            [_ocr_line("Alf", 278, 380)] if box == OPPONENT_NAMEPLATE_ZONE else
+            [_ocr_line("Challenge", 1650, 936), _ocr_line("Cleared:3/3", 1650, 985)]
+        )
+        winrt = mock.MagicMock()
+        engine = HybridOcrEngine(rapid=rapid, winrt=winrt)
+        frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
+        for text, expected, scans in (("Clcarcd: 3 / 3", (3, 3), 2), ("Cleared: 2/3", (2, 3), 1)):
+            rapid.recognize_crop.reset_mock()
+            lines = [_ocr_line("Scarlet Gambit", 65, 40), _ocr_line("Challenge", 1640, 942),
+                     _ocr_line(text, 1650, 990)]
+            winrt.recognize_rgb.return_value = OcrResult("en-US", 1920, 1080, 50, lines)
+            result = engine.recognize_rgb(frame, lang="en-US").lines
+            self.assertEqual(detect_opponent_from_ocr(result, left_only=True), "alf")
+            self.assertEqual(parse_opponent_clear_progress(result), expected)
+            self.assertEqual(rapid.recognize_crop.call_count, scans)
+            self.assertEqual(sum(line["text"] == "Challenge" for line in result), 1)
+
     def test_shop_balance_keeps_all_digits_and_excludes_book_highlights(self) -> None:
         for left, widths in [(351, (11, 11)), (316, (4, 11, 11)), (351, (4,))]:
             with self.subTest(left=left, widths=widths):

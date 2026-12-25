@@ -22,7 +22,7 @@ All UI coordinates in `scarlet_gambit/vision/coordinates.py` are calibrated in l
 - **1-frame HUD lag**: after buying or using a Wax Seal (especially `seal_data_leak`), HUD clue balance and tray counters lag by ~1 frame; wait for settled confirmation before committing ledger/state updates.
 
 ## 3. WinRT OCR (`Windows.Media.Ocr`) Quirks
-- **1080p dark artwork 0-line failure**: full `1920x1080` frames with dark painterly artwork occasionally make `Windows.Media.Ocr` return zero lines. `PersistentWinRTOcr.recognize_rgb` detects `len(lines) == 0` on non-flat `>=1600x900` frames, retries on a `1440x810` (`INTER_AREA`) copy, and rescales word bounding boxes by `×4/3`.
+- **Dark artwork** can leave WinRT with no text or just one or two fragments in the upper-left title area. On non-flat frames at least `1600x900`, `PersistentWinRTOcr.recognize_rgb` retries at `1440x810` and maps word boxes back to the original frame. The English opponent menu also checks the Challenge panel for missing Cleared progress.
 - **Spaced Chinese characters**: WinRT OCR frequently inserts spaces between CJK glyphs (e.g., `红 藤 秘 弈`). Always normalize via `normalize_text` before matching keywords or card names.
 - **Dropped 2-character white titles**: short bright titles over animated shop backgrounds are often missed by OCR; `shop_vision.py` combines slot border color + RGB artwork icon matching (`data/templates/card_icons.npz`) + effect-text lookup to remain resilient.
 - **Garbled Fated / edition tags**: OCR frequently corrupts glowing modifier prefixes (`宿命` / `Fated`, editions); rely on tolerant normalization and visual cues rather than brittle exact string checks.

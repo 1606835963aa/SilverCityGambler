@@ -224,20 +224,37 @@ class PersistentWinRTOcr:
     _FALLBACK_MIN_H: int = 900
     _FALLBACK_MIN_STD: float = 12.0
 
+    @staticmethod
+    def _header_only(lines: list[dict[str, Any]]) -> bool:
+        """WinRT can return only fragments of the upper-left title on dark artwork."""
+        if not 1 <= len(lines) <= 2:
+            return False
+        for line in lines:
+            words = line.get("words")
+            if not words:
+                return False
+            for word in words:
+                x, y = word.get("x"), word.get("y")
+                if x is None or y is None or not (0 <= x < 420 and 0 <= y < 125):
+                    return False
+        return True
+
     def recognize_rgb(self, rgb: np.ndarray, lang: str | None = None) -> OcrResult:
         """Write frame to controlled temp file, OCR it via warm worker, and delete temp file immediately."""
         h, w = int(rgb.shape[0]), int(rgb.shape[1])
         bgr = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
         res = self._recognize_bgr(bgr, lang=lang)
         if (
-            len(res.lines) == 0
-            and h >= self._FALLBACK_MIN_H
+            h >= self._FALLBACK_MIN_H
             and w >= self._FALLBACK_MIN_W
+            and (not res.lines or self._header_only(res.lines))
             and float(rgb.std()) > self._FALLBACK_MIN_STD
         ):
             fb_w, fb_h = self._FALLBACK_SIZE
             small_bgr = cv2.resize(bgr, (fb_w, fb_h), interpolation=cv2.INTER_AREA)
             fb = self._recognize_bgr(small_bgr, lang=lang)
+            if res.lines and (not fb.lines or self._header_only(fb.lines)):
+                return OcrResult(res.language, w, h, res.ocr_ms + fb.ocr_ms, res.lines)
             scaled_lines = self._rescale_lines(fb.lines, w / float(fb_w), h / float(fb_h))
             return OcrResult(
                 language=fb.language,
