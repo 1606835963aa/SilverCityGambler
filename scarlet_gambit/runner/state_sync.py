@@ -151,24 +151,23 @@ def _read_owned_slot(
     card_db: CardDatabase, locales: list[LocalePack],
     existing: OwnedInformant | None, targeted: bool,
 ) -> OwnedInformant | None:
-    """Accept counter-dependent cards only after consecutive matching captures."""
+    """Require matching captures for live counters and for a popup that was initially unreadable."""
     previous = None
     for attempt in range(3):
         if attempt:
             input_sink.sleep(0.12)
         frame = capture()
         seen = parse_informant_popup(read(frame, y), card_db, locales) if frame is not None else None
-        if not targeted and seen is None:
-            return None
         same = seen and existing and seen.card_id == existing.card_id
         if not seen or (targeted and not same):
             previous = None
             continue
         rule = growth_rule(card_db.get(seen.card_id))
-        if not rule:
-            return seen if attempt == 0 else None
-        sample = (seen.card_id, seen.edition, seen.scaled_mul_mult, seen.scaled_chips, seen.scaled_mult)
-        if sample == previous:
+        if not rule and attempt == 0:
+            return seen
+        if seen == previous:
+            if not rule:
+                return seen
             if rule.additive_stat:
                 value = seen.scaled_chips if rule.additive_stat == "chips" else seen.scaled_mult
                 if same and existing.confirmed_growth is not None:
@@ -179,7 +178,7 @@ def _read_owned_slot(
             if same and rule.basis in ("insignia_triggers", "card_additions") and seen.scaled_mul_mult < existing.scaled_mul_mult:
                 continue
             return seen
-        previous = sample
+        previous = seen
     return None
 
 

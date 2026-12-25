@@ -918,13 +918,44 @@ class ShopEvidence(unittest.TestCase):
     def test_failed_popup_read_cannot_shift_later_cards_or_clear_resync(self):
         from scarlet_gambit.runner.state_sync import inspect_owned_informants_in_shop
 
-        replies = iter([[], [line("强盗", 425, 364)]])
+        later = get_informant_slot_center(1, 2)[1]
         result = inspect_owned_informants_in_shop(
             hud_owned=2, existing_informants=[], input_sink=FakeInputSink(),
             capture_rgb=lambda: np.zeros((1080, 1920, 3), dtype=np.uint8),
-            recognize_popup=lambda *_: next(replies), card_db=self.db, locales=self.locales,
+            recognize_popup=lambda _, y: [line("强盗", 425, 364)] if y == later else [],
+            card_db=self.db, locales=self.locales,
             park_cursor=lambda: None)
         self.assertIsNone(result)
+
+    def test_fading_owned_popup_recovers_only_after_matching_reads_at_the_same_slot(self):
+        from scarlet_gambit.runner.state_sync import inspect_owned_informants_in_shop
+
+        crown = [line("Bloodrose Crown", 430, 345)]
+        other = [line("Heir Crown", 430, 421)]
+        frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
+        first, second = [get_informant_slot_center(i, 2)[1] for i in range(2)]
+        for last in (crown, other, []):
+            with self.subTest(last=last):
+                sink = FakeInputSink()
+                first_reads = iter([[], crown, last])
+                positions = []
+
+                def read(_, y):
+                    positions.append(y)
+                    return next(first_reads) if y == first else other
+
+                result = inspect_owned_informants_in_shop(
+                    hud_owned=2, existing_informants=[], input_sink=sink,
+                    capture_rgb=lambda: frame, recognize_popup=read, card_db=self.db,
+                    locales=self.locales, park_cursor=lambda: None)
+                if last == crown:
+                    self.assertIsNotNone(result)
+                    self.assertEqual([card.card_id for card in result], ["inf_bloodrose_crown", "inf_heir_crown"])
+                else:
+                    self.assertIsNone(result)
+                self.assertEqual(positions, [first, first, first, second])
+                self.assertEqual([a.reason for a in sink.actions if a.kind == "click"],
+                                 ["sync_inspect_informant_0", "sync_inspect_informant_1", "dismiss_informant_popup"])
 
     def test_incomplete_resync_does_not_authorize_another_action_on_the_same_frame(self):
         frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
