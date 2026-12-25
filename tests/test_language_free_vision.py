@@ -98,6 +98,23 @@ class ShopArt(unittest.TestCase):
         button[:, 30:32] = 0
         self.assertFalse(self.read().purchasable)
 
+    def test_a_detached_stroke_must_not_be_dropped_from_the_price(self):
+        self.put("inf_wax_collector", 7)
+        patch = self.frame[self.y+182:self.y+208, self.x+381:self.x+408]
+        patch[:, 6:] = patch[:, :-6].copy()
+        patch[:, :6] = 0
+        self.assertEqual(self.digits.read_shop_price(self.frame, self.x, self.y), 7)
+        patch[6:11, 1:4] = 232
+        self.assertIsNone(self.digits.read_shop_price(self.frame, self.x, self.y))
+
+    def test_a_faint_two_digit_price_needs_two_complete_readings(self):
+        self.put("inf_refreshing_approach", 10)
+        patch = self.frame[self.y+182:self.y+208, self.x+381:self.x+408]
+        patch[:] = np.where(patch > 140, 133, 120)
+        self.assertEqual(self.digits.read_shop_price(self.frame, self.x, self.y), 10)
+        patch[patch == 133] = 129
+        self.assertIsNone(self.digits.read_shop_price(self.frame, self.x, self.y))
+
     def test_hidden_reference_is_rejected_even_for_similar_crowns(self):
         for idx, cid in enumerate(self.bank.card_ids):
             with self.subTest(card=cid):
@@ -124,6 +141,19 @@ class ShopArt(unittest.TestCase):
                     offer = self.read(titles, locales=[])
                     self.assertEqual((offer.card_id, offer.price), (cid, price))
                     self.assertFalse(offer.sold_out)
+
+    def test_art_identifies_growth_cards_but_cannot_supply_current_totals(self):
+        for cid in ("inf_assassin", "inf_refreshing_approach"):
+            with self.subTest(card=cid):
+                self.frame[:] = 0
+                self.put(cid, self.db.get(cid).base_price)
+                offer = self.read(locales=[])
+                self.assertEqual(offer.card_id, cid)
+                self.assertTrue(offer.identified_by_art)
+                self.assertFalse(offer.sold_out)
+                self.assertEqual(offer.review_reason, "unread_growth")
+                self.assertFalse(offer.purchasable)
+                self.assertTrue(automated_offers([offer])[0].sold_out)
 
     def test_reviewed_slot_installs_only_the_portrait_and_rejects_duplicate_art(self):
         from tools.build_templates import add_reviewed_slot

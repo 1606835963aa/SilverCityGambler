@@ -118,7 +118,7 @@ class HudDigitBank:
         if price is not None or not _purchase_visible(rgb1080, sx, sy):
             return price
         # Resampling can thin strokes. Require agreement across brightness levels.
-        lower = [value for cutoff in (125, 115, 105) if (value := read(cutoff)) is not None]
+        lower = [value for cutoff in (130, 125, 115, 105) if (value := read(cutoff)) is not None]
         return lower[0] if len(lower) >= 2 and len(set(lower)) == 1 else None
 
     def _read_mask(
@@ -126,18 +126,21 @@ class HudDigitBank:
     ) -> int | None:
         n, _, stats, _ = cv2.connectedComponentsWithStats(mask, 8)
         comps: list[tuple[int, int, int, int]] = []
+        ignored_area = 0
         for j in range(1, n):
             cx, cy, cw, ch, area = stats[j]
             if min_h <= ch <= max_h and 4 <= cw <= 20 and area >= 25:
                 comps.append((int(cx), int(cy), int(cw), int(ch)))
+            elif require_complete:
+                ignored_area += int(area)
         if not comps:
             return None
         comps.sort(key=lambda c: c[0])
         if require_complete:
             if len(comps) > 2 or comps[0][0] > 9:
                 return None
-            end = comps[-1][0] + comps[-1][2]
-            if np.count_nonzero(mask[:, end:]) >= 10:
+            # A disconnected stroke can turn a 9 into a 7, or hide a leading 1.
+            if ignored_area >= 10:
                 return None
         # Keep only the first contiguous digit group (avoid grabbing unrelated icons far to the right)
         group = [comps[0]]
@@ -148,6 +151,8 @@ class HudDigitBank:
             else:
                 break
 
+        if require_complete and len(group) != len(comps):
+            return None
         digits: list[str] = []
         for cx, cy, cw, ch in group:
             feat = _normalize_hud_digit(mask[cy : cy + ch, cx : cx + cw])
@@ -734,7 +739,11 @@ def parse_shop_offers(
         if rule:
             values = _read_growth_state(rule, full_body, new_offer=True)
             if values is None:
-                card_def = None
+                if art and card_def == art and visible_button:
+                    # The portrait identifies the card, never the current bonus.
+                    review = review or "unread_growth"
+                else:
+                    card_def = None
             else:
                 observed_multiplier, observed_chips, observed_mult = values
         price_conflict = price is None and card_def is not None and (

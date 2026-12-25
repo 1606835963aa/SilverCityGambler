@@ -15,6 +15,11 @@
     "icon": "data/card_icons/inf_asceticism.png"
   },
   {
+    "id": "inf_assassin",
+    "category": "informant",
+    "icon": "data/card_icons/inf_assassin.png"
+  },
+  {
     "id": "inf_bandit",
     "category": "informant",
     "icon": "data/card_icons/inf_bandit.png"
@@ -35,9 +40,19 @@
     "icon": "data/card_icons/inf_bloodline_crown.png"
   },
   {
+    "id": "inf_bloodrose_crown",
+    "category": "informant",
+    "icon": "data/card_icons/inf_bloodrose_crown.png"
+  },
+  {
     "id": "inf_canvassing",
     "category": "informant",
     "icon": "data/card_icons/inf_canvassing.png"
+  },
+  {
+    "id": "inf_clemency",
+    "category": "informant",
+    "icon": "data/card_icons/inf_clemency.png"
   },
   {
     "id": "inf_complete_set",
@@ -80,6 +95,16 @@
     "icon": "data/card_icons/inf_encore.png"
   },
   {
+    "id": "inf_ensemble",
+    "category": "informant",
+    "icon": "data/card_icons/inf_ensemble.png"
+  },
+  {
+    "id": "inf_even_supremacy",
+    "category": "informant",
+    "icon": "data/card_icons/inf_even_supremacy.png"
+  },
+  {
     "id": "inf_favor_crown",
     "category": "informant",
     "icon": "data/card_icons/inf_favor_crown.png"
@@ -88,6 +113,11 @@
     "id": "inf_frost_crown",
     "category": "informant",
     "icon": "data/card_icons/inf_frost_crown.png"
+  },
+  {
+    "id": "inf_frugality",
+    "category": "informant",
+    "icon": "data/card_icons/inf_frugality.png"
   },
   {
     "id": "inf_gale_crown",
@@ -125,9 +155,24 @@
     "icon": "data/card_icons/inf_leap.png"
   },
   {
+    "id": "inf_mirror_crown",
+    "category": "informant",
+    "icon": "data/card_icons/inf_mirror_crown.png"
+  },
+  {
     "id": "inf_multitude_crown",
     "category": "informant",
     "icon": "data/card_icons/inf_multitude_crown.png"
+  },
+  {
+    "id": "inf_ouroboros_crown",
+    "category": "informant",
+    "icon": "data/card_icons/inf_ouroboros_crown.png"
+  },
+  {
+    "id": "inf_picky",
+    "category": "informant",
+    "icon": "data/card_icons/inf_picky.png"
   },
   {
     "id": "inf_privilege",
@@ -148,6 +193,11 @@
     "id": "inf_radiation",
     "category": "informant",
     "icon": "data/card_icons/inf_radiation.png"
+  },
+  {
+    "id": "inf_refreshing_approach",
+    "category": "informant",
+    "icon": "data/card_icons/inf_refreshing_approach.png"
   },
   {
     "id": "inf_rhythm_crown",
@@ -200,6 +250,11 @@
     "icon": "data/card_icons/lager_ambrosia.png"
   },
   {
+    "id": "lager_double_strength",
+    "category": "lager",
+    "icon": "data/card_icons/lager_double_strength.png"
+  },
+  {
     "id": "lager_five_moons",
     "category": "lager",
     "icon": "data/card_icons/lager_five_moons.png"
@@ -215,6 +270,11 @@
     "icon": "data/card_icons/lager_quadra.png"
   },
   {
+    "id": "lager_smokey",
+    "category": "lager",
+    "icon": "data/card_icons/lager_smokey.png"
+  },
+  {
     "id": "lager_solo",
     "category": "lager",
     "icon": "data/card_icons/lager_solo.png"
@@ -228,6 +288,11 @@
     "id": "lager_unity",
     "category": "lager",
     "icon": "data/card_icons/lager_unity.png"
+  },
+  {
+    "id": "seal_alchemy",
+    "category": "seal",
+    "icon": "data/card_icons/seal_alchemy.png"
   },
   {
     "id": "seal_ascension",
@@ -250,9 +315,19 @@
     "icon": "data/card_icons/seal_deterrence.png"
   },
   {
+    "id": "seal_disappearance",
+    "category": "seal",
+    "icon": "data/card_icons/seal_disappearance.png"
+  },
+  {
     "id": "seal_empowerment",
     "category": "seal",
     "icon": "data/card_icons/seal_empowerment.png"
+  },
+  {
+    "id": "seal_frost_over",
+    "category": "seal",
+    "icon": "data/card_icons/seal_frost_over.png"
   },
   {
     "id": "seal_ingratiation",

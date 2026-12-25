@@ -51,6 +51,48 @@ class RuleContract(unittest.TestCase):
         ]:
             self.assertEqual(self.engine.score_play(hand(ranks, suits), informants=[inst]).total_score, total)
 
+    def test_even_supremacy_repeats_only_even_scoring_cards(self):
+        card = self.db.lookup_exact("Even Supremacy")
+        self.assertIsNotNone(card)
+        self.assertEqual((card.rarity, card.base_price), ("rare", 6))
+        offer = self.offer("Even-rankedcards(2,4,6,8,and10)", "playedtrigger1extratimeduring",
+                           "scoring.", "Fate:Cannotbesoldordestroyed.", name="EvenSupremacy")
+        self.assertEqual((offer.card_id, offer.fated), (card.id, True))
+        for rank in ("2", "4", "6", "8", "10", "9", "K", "A"):
+            pair = hand([rank, rank], [0, 1])
+            played = pair + hand(["4" if rank != "4" else "8"], [2])
+            repeats = 2 if rank in {"2", "4", "6", "8", "10"} else 1
+            result = self.engine.score_play(played, informants=[offer.as_informant()])
+            self.assertEqual(result.total_score, (30 + repeats * sum(c.chip_value for c in pair)) * 2)
+
+    def test_shop_uses_printed_acquaintances_rule_and_mirror_crown_cost(self):
+        offer = self.offer("ThisInformantgains+3Integrityforeach", "Informantyouown.",
+                           "CurrentIntegrity+O", name="Acquaintances")
+        self.assertEqual(offer.card_id, "inf_acquaintances")
+        self.assertEqual(self.db.lookup_exact("Mirror Crown").base_price, 5)
+        wax = self.db.lookup_exact("Wax Collector")
+        self.assertIsNotNone(wax)
+        self.assertEqual((wax.id, wax.rarity), ("inf_wax_collector", "rare"))
+        self.assertEqual(wax.id, self.db.lookup_exact("Seal Collector").id)
+
+    def test_english_shop_art_names_reuse_effects_and_live_balances(self):
+        assassin = self.offer("Gain+10Integrity foreachcardthatyourcurrentdeckis",
+                              "shortofyourfulldeck.", "CurrentIntegrity+0",
+                              "Fate:Cannotbesoldordestroyed.", name="Assassin")
+        self.assertEqual((assassin.card_id, assassin.observed_mult, assassin.fated),
+                         ("inf_assassin", 0, True))
+        self.assertEqual(self.db.lookup_exact("刺客").id, assassin.card_id)
+        self.assertEqual(self.db.lookup_exact("The Fastidious").id, self.db.lookup_exact("Picky").id)
+        offer = self.offer("ForeachrefreshinTableService，this Informantgains",
+                           "+20Chips and 0.1xIntegrity.", "CurrentChips+20", "CurrentIntegrityx1",
+                           name="Refreshing Approach")
+        self.assertEqual(offer.card_id, "inf_refreshing_approach")
+        self.assertEqual(self.db.lookup_exact("好事之徒").id, offer.card_id)
+        inst = offer.as_informant()
+        self.assertEqual((inst.scaled_chips, inst.scaled_mul_mult), (20, 1))
+        self.engine.apply_shop_reroll([inst])
+        self.assertEqual((inst.scaled_chips, inst.scaled_mul_mult), (40, 1.1))
+
     def test_high_stability_has_one_identity_and_no_permanent_growth(self):
         body = "计分时，若恰好仅有2张传闻不参与计分，这名知情者获得+10可信度"
         offer = self.offer(body, name="稳定结构")

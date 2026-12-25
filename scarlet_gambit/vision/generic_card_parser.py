@@ -162,6 +162,10 @@ def _informant(text: str, locales: Sequence[LocalePack], counters: Mapping[str, 
             rule = GrowthRule("shop_rerolls", float(factor), chips_step=int(chips))
         else:
             rule = GrowthRule("insignia_triggers", float(proc[1] or proc[2]), insignia="opportunity")
+        # Static descriptions define these rules without a live card's current balances.
+        # Their effects still require a separate observation before purchase.
+        if not counters and (reroll or shortfall):
+            return rule.effects()
         if counters.keys() - {"mul_mult", "chips", "mult"} or not rule.accepts(
                 counters.get("mul_mult"), counters.get("chips"), counters.get("mult")):
             return None

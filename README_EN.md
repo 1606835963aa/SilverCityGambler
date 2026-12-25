@@ -223,7 +223,7 @@ python -X utf8 tools/benchmark_sim.py --difficulties II IV VI VIII --opponent re
 ├── docs/images/               # UID-free Light & Dark desktop preview images
 ├── launch_gui.bat             # One-click Windows desktop launcher
 ├── launch_admin.bat           # Elevated CLI auto-progression launcher
-├── data/                      # V2 bilingual card DB (88 cards), rules, 59 card icons, vision templates
+├── data/                      # V2 bilingual card DB (91 cards), rules, 74 card icons, vision templates
 ├── locales/                   # Chinese (zh_CN.json) & English (en_US.json) UI lexicons
 ├── packaging/                 # PyInstaller standalone desktop entrypoint
 ├── scarlet_gambit/

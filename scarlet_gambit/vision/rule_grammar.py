@@ -189,7 +189,7 @@ def _quantified(text: str, locales: Sequence[LocalePack]) -> list[Effect] | None
          "add_chips_per_deck_insignia", {"insignia": "chaos"}),
         (r"计分时,?每有1张不计分的传闻\s*\+(\d+)传闻|\+(\d+) chips for each played card that does not score",
          "add_chips_per_unscored_played", {}),
-        (r"每有1名知情者,?这名知情者获得\+(\d+)可信度|\+(\d+) integrity for each informant you own",
+        (r"每有1名知情者,?这名知情者获得\+(\d+)可信度|(?:this informant gains )?\+(\d+) integrity for each informant you own",
          "add_mult_per_owned_informant", {}),
         (r"牌组中每有1种不同的印记,?\s*x(\d+(?:\.\d+)?)可信度|gains x(\d+(?:\.\d+)?) integrity for each distinct insignia type in your deck",
          "mul_mult_per_deck_insignia_type", {}),
