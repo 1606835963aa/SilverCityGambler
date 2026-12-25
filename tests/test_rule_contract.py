@@ -322,6 +322,27 @@ class RuleContract(unittest.TestCase):
             self.assertEqual(br.chips, 21 + 25*n)
             self.assertEqual(inst.scaled_chips, 0)
 
+    def test_english_remaining_discard_bonus_and_fate_match_shop_and_popup(self):
+        parts = ("ThisInformantgains+25Chipsforeach", "remainingdiscard.",
+                 "Current Chips+0", "Fate:Cannotbesoldordestroyed.")
+        offer = self.offer(*parts, name="Frugality")
+        self.assertIsNotNone(offer.card_id)
+        self.assertTrue(offer.fated)
+        lines = [line(s, 155, 20 + 25*i) for i, s in enumerate(("Frugality", *parts))]
+        item = parse_informant_popup(lines, self.db, self.locales)
+        self.assertIsNotNone(item)
+        self.assertEqual((item.card_id, item.fated), (offer.card_id, True))
+        for remaining in (3, 0, 2):
+            br = self.engine.score_play(hand("QQ", [2, 3]), discards_left=remaining, informants=[item])
+            self.assertEqual(br.chips, 50 + 25 * remaining)
+
+        printed = "This Informant gains +25 Chips for each remaining discard."
+        normal = self.offer(printed, "Current Chips +0", name="Frugality")
+        self.assertEqual(normal.card_id, offer.card_id)
+        self.assertFalse(normal.fated)
+        for bad in ("only once", "Fate: Can be sold.", "Current Integrity +10"):
+            self.assertIsNone(self.parse(printed + " " + bad, name="Frugality"))
+
     def test_remaining_discard_bonus_and_delight_in_two_observed_hands(self):
         offer = self.offer("每有1次剩余弃牌次数，这名知情者获得", "+25传闻", "当前传闻+0",
                            "愉悦：可信度x1.5", name="节俭")

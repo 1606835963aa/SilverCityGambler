@@ -302,7 +302,8 @@ def event_clause(text: str, locales: Sequence[LocalePack] = ()) -> list[Effect] 
                  "op": "grant_clues", "value": int(m[2] or m[3])}]
     m = re.fullmatch(
         r"每有1次剩余弃牌次数,这名知情者获得\s*\+(\d{1,4})传闻|"
-        r"\+(\d{1,4}) chips (?:for each|per) remaining discard", text, re.I,
+        r"(?:this\s*informant\s*gains\s*)?\+\s*(\d{1,4})\s*chips\s*(?:for\s*each|per)\s*remaining\s*discard",
+        text, re.I,
     )
     if m:
         return [{"trigger": "on_hand_played", "op": "add_chips_per_remaining_discard", "value": int(m[1] or m[2])}]

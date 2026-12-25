@@ -37,7 +37,7 @@ def normalize_rule(text: str) -> str:
 
 # Only complete, matching edition lines are annotations. Their bonuses are on the owned instance.
 _TAGS = {
-    "fated": r"(?:宿命|Fated):\s*(?:无法卖出(?:或摧毁)?|cannot be sold(?: or destroyed)?)",
+    "fated": r"(?:宿命|Fated?):\s*(?:无法卖出(?:或摧毁)?|cannot\s*be\s*sold(?:\s*or\s*destroyed)?)",
     "fear": r"(?:恐惧|Fear):\s*(?:传闻\s*\+\s*50|\+\s*50\s*(?:传闻|chips))",
     "cunning": r"(?:狡猾|Cunning):\s*(?:可信度\s*\+\s*10|\+\s*10\s*(?:可信度|mult|integrity))",
     "delight": r"(?:愉悦|狂喜|Delight):\s*(?:可信度\s*x\s*1\.5|x\s*1\.5\s*(?:可信度|mult|integrity))",
