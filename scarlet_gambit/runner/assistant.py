@@ -123,6 +123,7 @@ from .state_machine import (
     parse_reward_claim_info,
     parse_victory_clue_gain,
 )
+from .level_sync import HandLevelRecovery, LevelProbe
 from .state_sync import (
     refresh_growth_totals,
     InformantSyncTracker,
@@ -230,6 +231,7 @@ class ScarletGambitAssistant:
         self.opponent = OpponentConfig.from_rules(self.rules, config.opponent_id)
         self.tracker = DeckTracker.for_opponent(self.opponent)
         self.hand_levels = default_hand_levels()
+        self._level_recovery: HandLevelRecovery | None = None
         self.informants: list[OwnedInformant] = []
         self.clue_ledger = SessionClueLedger(
             initial_clues=int(self.rules["economy"]["base_starting_clues"]) + self.opponent.starting_clues_bonus
@@ -378,6 +380,7 @@ class ScarletGambitAssistant:
     def reset_run_state(self) -> None:
         self.tracker = DeckTracker.for_opponent(self.opponent)
         self.hand_levels = default_hand_levels()
+        self._level_recovery = None
         self.informants = []
         self.sync_tracker.reset_run()
         self.clue_ledger = SessionClueLedger(
@@ -1133,6 +1136,17 @@ class ScarletGambitAssistant:
             self._invalidate_ocr_shop_cache()
         return result
 
+    def _accept_shop_inventory(self, rebuilt: list[OwnedInformant]) -> None:
+        # Mid-run attachment has no history of the lagers bought before this shop.
+        if (rebuilt and not self.informants and self.current_round > 1 and not self.lagers_used
+                and self._menu_opponent_confirmed is None and self._level_recovery is None):
+            self._level_recovery = HandLevelRecovery()
+        self.informants = rebuilt
+        self.sync_tracker.growth_due = None
+        self.sync_tracker.needs_shop_resync = False
+        self.sync_tracker.resync_reason = ""
+        self._invalidate_ocr_shop_cache()
+
     def _handle_shop(self, obs: FrameObservation, hud: Any) -> str:
         if not self._in_shop:
             self._in_shop = True
@@ -1547,11 +1561,7 @@ class ScarletGambitAssistant:
                     initial_frame_rgb=obs.frame_rgb,
                 )
                 if rebuilt is not None:
-                    self.informants = rebuilt
-                    self.sync_tracker.growth_due = None
-                    self.sync_tracker.needs_shop_resync = False
-                    self.sync_tracker.resync_reason = ""
-                    self._invalidate_ocr_shop_cache()
+                    self._accept_shop_inventory(rebuilt)
                     return "shop_resync_informants"
                 self.sync_tracker.needs_shop_resync = True
                 self.sync_tracker.resync_reason = "incomplete_inventory"
@@ -1828,11 +1838,17 @@ class ScarletGambitAssistant:
                 if meta:
                     state += f" [{card.display_name('zh')[:32]} {meta[0][:100]}]"
             inf_state.append(state)
-        br = self.scoring.score_play(
-            list(action.played), held=list(action.held), hand_levels=self.hand_levels, informants=self.informants,
-            plays_left=action.plays_before, discards_left=action.discards_before,
+        scoring_args = dict(
+            held=list(action.held), plays_left=action.plays_before, discards_left=action.discards_before,
             consecutive_high_card=self.consecutive_high_card, deck_chaos_count=self.tracker.chaos_count,
-            deck_insignia_types=self.tracker.insignia_type_count, mutate_informants=True,
+            deck_insignia_types=self.tracker.insignia_type_count,
+        )
+        probe = None
+        if self._level_recovery is not None:
+            probe = LevelProbe(action, [inf.clone() for inf in self.informants], dict(self.hand_levels), scoring_args)
+        br = self.scoring.score_play(
+            list(action.played), hand_levels=self.hand_levels, informants=self.informants,
+            mutate_informants=True, **scoring_args,
         )
         self._round_discards_left = action.discards_before + br.discards_gained
         self.sync_tracker.growth_due = "all"
@@ -1844,6 +1860,7 @@ class ScarletGambitAssistant:
         self._round_plays_used += 1
         self.consecutive_high_card = self.consecutive_high_card + 1 if br.hand_type == "high_card" else 0
         self._pending_score_check = {
+            "level_probe": probe,
             "score_before": action.score_before, "expected_score": br.total_score,
             "hand_type": br.hand_type, "round_num": self.current_round, "informants": infs,
             "cards": [f"{c.rank}:{c.suit[0]}" if not c.insignia else f"{c.rank}:{c.suit[0]}:{c.insignia}"
@@ -1860,6 +1877,14 @@ class ScarletGambitAssistant:
         actual_delta = cur - int(chk["score_before"])
         if actual_delta <= 0:
             return
+        if self._level_recovery is not None and (probe := chk.get("level_probe")):
+            hand = chk["hand_type"]
+            level = self._level_recovery.observe(
+                self.scoring, probe, hand, actual_delta, chk["expected_score"], self.hand_levels,
+            )
+            if level is not None:
+                self.hand_levels[hand] = level
+                self.log(f"[sync] 根据两手实得分校准牌型等级 {hand} → {level}")
         drift = self.sync_tracker.record_score_observation(
             expected_score=chk["expected_score"],
             actual_delta=actual_delta,
