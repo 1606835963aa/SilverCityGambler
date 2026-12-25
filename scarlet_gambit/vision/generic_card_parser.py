@@ -28,6 +28,10 @@ def normalize_rule(text: str) -> str:
     text = re.sub(r"(?<=[\u4e00-\u9fff]) (?=[\u4e00-\u9fff0-9])|(?<=\d) (?=[\u4e00-\u9fff0-9])", "", text)
     # Chinese OCR can read a printed plus as 十. Only disambiguate a labelled numeric balance.
     text = re.sub(r"(当前(?:传闻|可信度|秘密线索)):?\s*十\s*(?=\d)", r"\1+", text)
+    # English tooltips can lose the space in a counter label. Only a standalone
+    # O in the signed Chips balance denotes zero, never a digit inside a number.
+    text = re.sub(r"\bCurrent(Chips|Integrity|Mult)(?=:?\s*[+x])", r"Current \1", text, flags=re.I)
+    text = re.sub(r"\b(Current Chips:?\s*\+\s*)O(?=\s|$)", r"\g<1>0", text, flags=re.I)
     return text.strip(" 。.;")
 
 

@@ -86,6 +86,22 @@ class GrowthEvidence(unittest.TestCase):
                 result = self.engine.score_play(cards, hand_levels=levels, informants=owned)
                 self.assertEqual((result.hand_type, result.total_score), (kind, actual))
 
+    def test_compact_english_counters_preserve_units_and_only_correct_isolated_zero(self):
+        title = "RhythmCrown"
+        body = "ThisInformantgains+15 Chipsifthecardsplayed includeaStraight."
+
+        def read(current):
+            return parse_informant_popup(popup_lines(title, body, current), self.db, self.locales)
+
+        for label, chips in (("CurrentChips+O", 0), ("Current Chips: +O", 0), ("CurrentChips+15", 15)):
+            with self.subTest(label=label):
+                card = read(label)
+                self.assertIsNotNone(card)
+                self.assertEqual((card.card_id, card.scaled_chips), ("inf_rhythm_crown", chips))
+        for invalid in ("CurrentChips+1O", "CurrentChips+O5", "CurrentChips+O.5", "CurrentChips+",
+                        "CurrentChipsxO", "CurrentIntegrity+15", "CurrentChips+O CurrentChips+15"):
+            self.assertIsNone(read(invalid), invalid)
+
     def test_shop_and_popup_accept_printed_counter_separators_and_ocr_plus(self):
         rhythm = self.db.get("inf_rhythm_crown").effect_text["zh"]
         for title, body, current, chips, multiplier in (
