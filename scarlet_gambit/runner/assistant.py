@@ -24,6 +24,7 @@ from scarlet_gambit.data_loader import (
     load_all_locales,
     load_rules,
     normalize_text,
+    opponent_name_zh,
 )
 from scarlet_gambit.engine.deck_tracker import DeckTracker
 from scarlet_gambit.engine.growth import candidate_for_offer, growth_rule
@@ -496,7 +497,7 @@ class ScarletGambitAssistant:
                 self._round_plays_left = self._default_round_plays()
                 self._round_discards_left = self._default_round_discards()
             self.log(
-                f"[nav] 自动识别到当前对手为 {det_opp}（出牌={self.opponent.plays_per_round}, "
+                f"[nav] 自动识别到当前对手为 {opponent_name_zh(self.rules, det_opp)}（出牌={self.opponent.plays_per_round}, "
                 f"槽位={self.opponent.informant_slots}, 手牌={self.opponent.hand_size}）"
             )
 
@@ -2546,7 +2547,9 @@ class ScarletGambitAssistant:
                 if (detected is not None and detected != self.cfg.opponent_id) or (
                     detected is None and not self._menu_opponent_confirmed
                 ):
-                    self.log(f"[nav] 选关页无法确认目标对手 {self.cfg.opponent_id}（识别到 {detected}），停止开局")
+                    target_name = opponent_name_zh(self.rules, self.cfg.opponent_id)
+                    actual_name = opponent_name_zh(self.rules, detected)
+                    self.log(f"[nav] 选关页无法确认目标对手 {target_name}（识别到 {actual_name}），停止开局")
                     self._emit_telemetry(screen_state="stopped_unconfirmed", last_outcome="opponent_select_mismatch")
                     return "opponent_select_mismatch"
                 if detected == self.cfg.opponent_id:
@@ -3001,7 +3004,8 @@ class ScarletGambitAssistant:
                 if self._opponent_switch_attempts >= 5:
                     self.log(
                         f"[nav] 对手选择页连续 {self._opponent_switch_attempts} 次未能切换至目标对手 "
-                        f"{self.opponent.id}（当前仍为 {highlighted_opp}），拒绝错开对局并安全停止"
+                        f"{opponent_name_zh(self.rules, self.opponent.id)}"
+                        f"（当前对手：{opponent_name_zh(self.rules, highlighted_opp)}），已停止开局"
                     )
                     return "opponent_select_mismatch"
                 self._opponent_switch_attempts += 1

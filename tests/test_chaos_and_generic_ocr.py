@@ -60,6 +60,20 @@ class ChaosAndInvariantTests(unittest.TestCase):
         lines = [_ocr_line("红藤深处", 1500, 110), _ocr_line("难度VIII", 1500, 145)]
         self.assertEqual(detect_lounge_tier_from_ocr(lines), "VIII")
 
+    def test_lounge_titles_match_the_chinese_menu_and_identify_the_correct_tier(self) -> None:
+        titles = {"I": "门外人大厅", "II": "公共休息室", "III": "静默廊道", "IV": "竞秘者沙龙",
+                  "V": "圆桌小厅", "VI": "丝绒耳室", "VII": "烛照之台", "VIII": "红藤深处"}
+        for tier, title in titles.items():
+            lounge = self.rules["difficulties"][tier]["lounge"]
+            with self.subTest(tier=tier, source="menu"):
+                self.assertEqual(lounge["zh"], title)
+            for text in (title, lounge["en"]):
+                with self.subTest(tier=tier, source=text):
+                    self.assertEqual(detect_lounge_tier_from_ocr([_ocr_line(text, 1500, 110)]), tier)
+        for alias, tier in (("外客大厅", "I"), ("静谧长廊", "III"), ("竞逐休息室", "IV"), ("烛光高台", "VII")):
+            with self.subTest(alias=alias):
+                self.assertEqual(detect_lounge_tier_from_ocr([alias]), tier)
+
     def test_cross_line_round_banner_parses_target_score(self) -> None:
         lines = [
             _ocr_line("回合开始", 400, 506),

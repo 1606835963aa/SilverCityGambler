@@ -21,6 +21,7 @@ from scarlet_gambit.data_loader import (
     CardDef,
     DEFAULT_CARDS_PATH,
     load_rules,
+    opponent_name_zh,
 )
 from scarlet_gambit.engine.simulator import HeadlessSimulator
 from scarlet_gambit.feedback.collector import AnomalyCollector, GITHUB_REPO
@@ -706,6 +707,7 @@ class GuiController:
             )
 
         mode_label = "辅助提示" if rcfg.dry_run else "自动实战"
+        opponent_name = opponent_name_zh(self.rules, rcfg.opponent_id)
         avail_stages = self.rules.get("opponents", {}).get(rcfg.opponent_id, {}).get("available_difficulties") or ["I", "VIII"]
         stage_range = f"{avail_stages[0]}→{avail_stages[-1]}"
         diff_desc = f"自动顺序推关 ({stage_range})" if rcfg.auto_progress else f"难度={rcfg.difficulty}"
@@ -715,9 +717,9 @@ class GuiController:
         elif rcfg.activity == "coffee":
             description = "咖啡工坊 · 单局制作，营业完成后停止"
         elif rcfg.dry_run:
-            description = f"对手={rcfg.opponent_id}（可选难度 {stage_range}）· 显示出牌和商店建议，由你操作"
+            description = f"{opponent_name}（可选难度 {stage_range}）· 显示出牌和商店建议，由你操作"
         else:
-            description = f"对手={rcfg.opponent_id} {diff_desc}（切回游戏窗口即可自动执行）"
+            description = f"{opponent_name} · {diff_desc}（切回游戏窗口即可自动执行）"
         self._append_log("success", "runner", f"已启动 [{mode_label}] · {description}")
 
         replay_cfg = ReplayConfig.from_env() if self._runner_factory is None else ReplayConfig(enabled=False)

@@ -430,8 +430,8 @@
 
               <div class="toggle-row">
                 <div class="toggle-text">
-                  <div class="toggle-title" data-i18n="cfg_enter_finale">12/12 进入红藤终幕</div>
-                  <div class="toggle-desc" data-i18n="cfg_enter_finale_desc">关闭则在第 12 回合稳妥点击结算；开启则挑战终幕</div>
+                  <div class="toggle-title" data-i18n="cfg_enter_finale">进入红藤尽头</div>
+                  <div class="toggle-desc" data-i18n="cfg_enter_finale_desc">常规回合结束时，如可选择「红藤尽头」，开启后继续挑战，关闭则结算。</div>
                 </div>
                 <label class="switch"><input type="checkbox" id="cfg-enter-finale" /><span class="switch-track"></span></label>
               </div>
@@ -454,9 +454,9 @@
           <div class="catalog-toolbar">
             <div class="segmented lg" id="seg-cat-filter" role="group" aria-label="Category Filter">
               <button data-cat="all" class="active" data-i18n="cat_all">全部</button>
-              <button data-cat="informant" data-i18n="cat_informant">线人</button>
+              <button data-cat="informant" data-i18n="cat_informant">知情者</button>
               <button data-cat="lager" data-i18n="cat_lager">拉格</button>
-              <button data-cat="seal" data-i18n="cat_seal">火漆印</button>
+              <button data-cat="seal" data-i18n="cat_seal">火漆印章</button>
             </div>
 
             <div style="display:flex; align-items:center; gap:12px;">
@@ -519,9 +519,9 @@
                   <div class="field-group">
                     <label class="field-label" for="pf-category" data-i18n="pf_cat">分类</label>
                     <select class="select" id="pf-category">
-                      <option value="informant">线人</option>
+                      <option value="informant">知情者</option>
                       <option value="lager">拉格</option>
-                      <option value="seal">火漆印</option>
+                      <option value="seal">火漆印章</option>
                     </select>
                   </div>
                 </div>
@@ -610,7 +610,7 @@
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 20h18" /><rect x="5" y="11" width="3" height="6" rx="1" /><rect x="10.5" y="7" width="3" height="10" rx="1" /><rect x="16" y="4" width="3" height="13" rx="1" /></svg>
             </div>
             <h2 class="empty-title" data-i18n="sim_empty_title">策略引擎离线沙盒</h2>
-            <p class="empty-desc" data-i18n="sim_empty_desc">无需启动游戏，直接用内置策略引擎离线跑完完整对局，检验不同对手与高难度下的胜率、峰值单手分与高频核心线人。</p>
+            <p class="empty-desc" data-i18n="sim_empty_desc">离线模拟完整对局，查看不同对手与难度下的胜率、单手最高分和常用知情者。</p>
           </div>
 
           <div id="sim-results" style="display:none;">
@@ -659,7 +659,7 @@
                       <th class="num" data-i18n="col_rounds">回合</th>
                       <th class="num" data-i18n="col_peak">峰值单手</th>
                       <th class="num" data-i18n="col_clues">结余</th>
-                      <th data-i18n="col_build">终局线人</th>
+                      <th data-i18n="col_build">终局知情者</th>
                     </tr>
                   </thead>
                   <tbody id="sim-runs-tbody"></tbody>
@@ -668,7 +668,7 @@
 
               <div class="card">
                 <div class="card-header">
-                  <h3 class="card-title" data-i18n="sim_top_inf">高频核心线人</h3>
+                  <h3 class="card-title" data-i18n="sim_top_inf">常用知情者</h3>
                   <span class="card-caption" data-i18n="sim_pick_rate">出场率</span>
                 </div>
                 <div id="sim-top-informants"></div>

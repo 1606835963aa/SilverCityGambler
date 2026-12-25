@@ -457,13 +457,13 @@ _OPPONENT_ABILITY_PATTERNS: list[tuple[str, tuple[str, ...]]] = [
 ]
 
 _LOUNGE_TIER_KEYWORDS: list[tuple[str, tuple[str, ...]]] = [
-    ("I", ("外客大厅", "门外人大厅", "outsidershall", "outsiderhall")),
+    ("I", ("门外人大厅", "外客大厅", "outsidershall", "outsiderhall")),
     ("II", ("公共休息室", "publicparlour", "publicparlor")),
-    ("III", ("静谧长廊", "silentcorridor")),
-    ("IV", ("竞逐休息室", "contenderlounge")),
+    ("III", ("静默廊道", "静谧长廊", "silentcorridor")),
+    ("IV", ("竞秘者沙龙", "竞逐休息室", "contenderlounge")),
     ("V", ("圆桌小厅", "roundtablehall")),
     ("VI", ("丝绒耳室", "velvetchamber")),
-    ("VII", ("烛光高台", "candlelitdais")),
+    ("VII", ("烛照之台", "烛光高台", "candlelitdais")),
     ("VIII", ("红藤深处", "绯红深渊", "scarletdepths")),
 ]
 

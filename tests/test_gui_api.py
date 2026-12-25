@@ -543,6 +543,7 @@ class TestGuiServerAndController(unittest.TestCase):
             # Startup log must reflect Alf's actual stage range I->III, NOT hardcoded I->VIII
             _, state = _http_json(f"{url}/api/state")
             runner_msgs = [entry["message"] for entry in state["logs"] if entry["tag"] == "runner"]
+            self.assertTrue(any("阿芙" in m for m in runner_msgs), runner_msgs)
             self.assertTrue(any("I→III" in m for m in runner_msgs), f"Expected I→III in {runner_msgs}")
             self.assertFalse(any("I→VIII" in m for m in runner_msgs), f"Unexpected I→VIII in {runner_msgs}")
 
@@ -635,6 +636,16 @@ class TestGuiServerAndController(unittest.TestCase):
             self.assertTrue(i18n["zh"][key].strip(), f"Empty zh key {key}")
             self.assertTrue(i18n["en"][key].strip(), f"Empty en key {key}")
         self.assertEqual(set(i18n["zh"].keys()), set(i18n["en"].keys()))
+        from scarlet_gambit.data_loader import load_locale
+        zh = load_locale("zh_CN")
+        for key, words in zh.hand_types.items():
+            self.assertEqual(i18n["zh"]["hand_type_labels"][key], words[0])
+        for key, name in zh.suits.items():
+            self.assertEqual(i18n["zh"]["suit_labels"][key], name)
+        for key in ("informant", "seal", "lager"):
+            self.assertEqual(i18n["zh"]["cat_labels"][key], zh.categories[key])
+        self.assertEqual(i18n["zh"]["gambit_start"], zh.ui["start_game"][0])
+        self.assertIn(zh.ui["scarlet_finale"][0], i18n["zh"]["cfg_enter_finale"])
         for lang in ("zh", "en"):
             for opponent in meta["opponents"]:
                 self.assertTrue(i18n[lang]["gambit_abilities"][opponent["ability"]])
@@ -2148,7 +2159,7 @@ console.log(JSON.stringify({
         self.assertTrue(out["checkedWhenTrue"])
         self.assertEqual(out["rose"].count("data-stage-id="), 8)
         self.assertEqual(out["alf"].count("data-stage-id="), 3)
-        self.assertEqual(out["detail"], "II · 烛光高台 · 14 回合")
+        self.assertEqual(out["detail"], "II · 烛照之台 · 常规回合数 14")
         self.assertTrue(out["showLimit"])
         self.assertTrue(out["lockedRewards"])
         self.assertEqual(

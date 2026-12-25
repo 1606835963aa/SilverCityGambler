@@ -132,6 +132,11 @@ def load_rules(path: Path = DEFAULT_RULES_PATH) -> dict[str, Any]:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def opponent_name_zh(rules: dict[str, Any], opponent_id: str | None) -> str:
+    opponent = rules.get("opponents", {}).get(opponent_id, {})
+    return opponent.get("name", {}).get("zh") or opponent_id or "未识别"
+
+
 @lru_cache(maxsize=1)
 def edition_markups() -> dict[str, int]:
     return {name: int(spec["price_markup"]) for name, spec in load_rules()["editions"].items()

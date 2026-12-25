@@ -147,7 +147,7 @@
   "difficulties": {
     "I": {
       "roman": "I",
-      "lounge": { "en": "Outsiders' Hall", "zh": "外客大厅" },
+      "lounge": { "en": "Outsiders' Hall", "zh": "门外人大厅" },
       "regular_rounds": 6,
       "victory_clue_delta": 0,
       "discard_delta": 0,
@@ -169,7 +169,7 @@
     },
     "III": {
       "roman": "III",
-      "lounge": { "en": "Silent Corridor", "zh": "静谧长廊" },
+      "lounge": { "en": "Silent Corridor", "zh": "静默廊道" },
       "regular_rounds": 10,
       "victory_clue_delta": 0,
       "discard_delta": 0,
@@ -180,7 +180,7 @@
     },
     "IV": {
       "roman": "IV",
-      "lounge": { "en": "Contender Lounge", "zh": "竞逐休息室" },
+      "lounge": { "en": "Contender Lounge", "zh": "竞秘者沙龙" },
       "regular_rounds": 12,
       "victory_clue_delta": -1,
       "discard_delta": 0,
@@ -213,7 +213,7 @@
     },
     "VII": {
       "roman": "VII",
-      "lounge": { "en": "Candlelit Dais", "zh": "烛光高台" },
+      "lounge": { "en": "Candlelit Dais", "zh": "烛照之台" },
       "regular_rounds": 14,
       "victory_clue_delta": -1,
       "discard_delta": -1,
