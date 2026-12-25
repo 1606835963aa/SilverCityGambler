@@ -13,6 +13,7 @@ WAIT_REASONS = {
     "waiting_hand_deal": "未确认新一手牌",
     "waiting_hand_stable": "手牌位置或内容持续变化",
     "waiting_action_confirmation": "未确认出牌或弃牌生效",
+    "waiting_scoring_animation": "计分后未确认下一画面",
     "in_game_select_reset": "选牌校验连续失败",
     "in_game_selection_missed": "连续选牌未生效",
     "waiting_frame": "未能读取对局画面",

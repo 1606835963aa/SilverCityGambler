@@ -505,7 +505,7 @@ class HandEvidence(unittest.TestCase):
                 bot = runner(src, auto_progress=auto_progress, auto_continue=False)
                 self.assertEqual(bot.step_once(), "in_game_play")
                 before = list(bot.input_sink.physical_clicks)
-                for label in ("Opponent", "Start", "Opponent"):
+                for label in ("Opponent", "Opponent", "Start", "Start", "Start", "Opponent"):
                     src.frame = FrameObservation(None, [line(label, 1710, 144)])
                     self.assertEqual(bot.step_once(), "waiting_scoring_animation")
                     self.assertEqual(bot.input_sink.physical_clicks, before)
@@ -522,6 +522,31 @@ class HandEvidence(unittest.TestCase):
         src.frame = FrameObservation(None, [line("Level Selection", 120, 55), line("Begin", 1660, 933)])
         self.assertEqual(bot.step_once(), "waiting_scoring_animation")
         self.assertEqual(bot.step_once(), "stopped_single_run_done")
+        self.assertEqual(bot.input_sink.physical_clicks, before)
+
+    def test_post_play_menu_needs_two_actionable_frames_and_a_missing_hand(self):
+        src = Frames(combat(table()))
+        bot = runner(src, auto_progress=False, auto_continue=False)
+        self.assertEqual(bot.step_once(), "in_game_play")
+        before = list(bot.input_sink.physical_clicks)
+        weak = FrameObservation(None, [line("Opponent", 1710, 144)])
+        menu = FrameObservation(None, [line("Opponent", 140, 40), line("Challenge", 1650, 925)])
+        for frame in (weak, menu, FrameObservation(table(), menu.ocr_lines), menu, weak, menu):
+            src.frame = frame
+            self.assertEqual(bot.step_once(), "waiting_scoring_animation")
+            self.assertEqual(bot.input_sink.physical_clicks, before)
+        self.assertEqual(bot.step_once(), "stopped_single_run_done")
+        self.assertEqual(bot.input_sink.physical_clicks, before)
+
+    def test_missing_post_play_controls_time_out_without_declaring_a_clear(self):
+        src = Frames(combat(table()))
+        bot = runner(src, auto_progress=False, auto_continue=False)
+        self.assertEqual(bot.step_once(), "in_game_play")
+        before = list(bot.input_sink.physical_clicks)
+        src.frame = FrameObservation(None, [line("Opponent", 1710, 144)])
+        self.assertEqual(bot.step_once(), "waiting_scoring_animation")
+        bot._hand_wait_since -= bot.cfg.post_play_timeout_s + 1
+        self.assertEqual(bot.step_once(), "stopped_unconfirmed")
         self.assertEqual(bot.input_sink.physical_clicks, before)
 
     def test_round_number_alone_during_scoring_does_not_press_continue(self):

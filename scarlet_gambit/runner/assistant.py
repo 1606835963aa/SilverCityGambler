@@ -2494,16 +2494,20 @@ class ScarletGambitAssistant:
             if not has_first_clear_kw:
                 state = "failure"
         hud = parse_hud_snapshot(obs.ocr_lines, screen_state=state)
-        # The scoring animation may leave just "Opponent", "Start" or the current
-        # round number. Confirm those transitions without delaying a new round.
+        # The same stray menu label can persist for the entire score animation.
+        # Only consecutive frames containing a usable menu control count as a return.
         previous = self._post_play_navigation
         self._post_play_navigation = None
-        if self._in_active_run and self._last_play_ts > 0 and (
-            state in ("opponent_select", "level_select")
-            or (state == "round_banner" and hud.round_num == self.current_round)
-        ):
-            self._post_play_navigation = state
-            if previous != state:
+        if self._in_active_run and self._last_play_ts > 0:
+            if state in ("opponent_select", "level_select"):
+                action = "challenge" if state == "opponent_select" else "start_game"
+                button = find_button_center(obs.ocr_lines, self._ui_keywords(action), x_min=1100, y_min=850)
+                if has_hand or not button:
+                    return "waiting_scoring_animation"
+                self._post_play_navigation = state
+                if previous != state:
+                    return "waiting_scoring_animation"
+            elif state == "round_banner" and hud.round_num == self.current_round:
                 return "waiting_scoring_animation"
         self._tick_obs = obs
         self._tick_state = state
