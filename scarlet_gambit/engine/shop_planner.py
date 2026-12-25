@@ -198,6 +198,8 @@ class ShopPlanner:
             proj.scaled_mul_mult = max(proj.scaled_mul_mult, 1.0 + 0.1 * horizon * rate)
         elif inst.card_id == "inf_double_dealer":
             proj.scaled_mul_mult = max(proj.scaled_mul_mult, 1.0 + 0.1 * horizon * 0.5)
+        if proj.scaled_mul_mult != inst.scaled_mul_mult:
+            proj.multiplier_from_round_end = False
         return proj
 
     def evaluate_build_power(

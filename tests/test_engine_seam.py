@@ -30,6 +30,35 @@ class TestEngineSeam(unittest.TestCase):
         cls.play_planner = PlayPlanner(cls.scoring, mc_samples=60)
         cls.shop_planner = ShopPlanner(cls.scoring, cls.db, cls.rules)
 
+    def test_cumulative_round_end_multiplier_preserves_scoreboard_cutoff(self) -> None:
+        owned = [OwnedInformant("inf_gemini_chips_crown"), OwnedInformant("inf_mirror_crown"),
+                 OwnedInformant("inf_bijection_crown", edition="cunning", scaled_mult=32),
+                 OwnedInformant("inf_asceticism")]
+        for _ in range(6):
+            self.scoring.apply_round_end(owned, plays_used=1, discards_left=3, lagers_used=0)
+        for rank, points in (("K", 16119), ("5", 18359)):
+            self.scoring.apply_round_end(owned, plays_used=1, discards_left=3, lagers_used=0)
+            pair = [PlayingCard(rank, suit) for suit in ("rose", "snowflake")]
+            score = self.scoring.score_play(pair, informants=owned, mutate_informants=True)
+            self.assertEqual(score.total_score, points)
+        owned = [*owned[1:], OwnedInformant("inf_last_stand", edition="fear")]
+        for rank, points in (("6", 23147), ("9", 29791)):
+            self.scoring.apply_round_end(owned, plays_used=1, discards_left=3, lagers_used=0)
+            pair = [PlayingCard(rank, suit) for suit in ("rose", "snowflake")]
+            score = self.scoring.score_play(pair, informants=owned, mutate_informants=True)
+            self.assertEqual(score.total_score, points)
+
+    def test_alf_asceticism_applies_full_precision_to_the_final_pair(self) -> None:
+        owned = [OwnedInformant("inf_triad_crown"), OwnedInformant("inf_higher_education", edition="fear"),
+                 OwnedInformant("inf_mirror_crown"), OwnedInformant("inf_bijection_crown", scaled_mult=64),
+                 OwnedInformant("inf_clemency", edition="cunning"), OwnedInformant("inf_asceticism")]
+        for _ in range(6):
+            self.scoring.apply_round_end(owned, plays_used=1, discards_left=3, lagers_used=0)
+        pair = [PlayingCard("10", suit) for suit in ("moon", "feather")]
+        result = self.scoring.score_play(pair, informants=[card.clone() for card in owned],
+                                         hand_levels={"one_pair": 4})
+        self.assertEqual(result.total_score, 51659)
+
     def test_fractional_totals_and_slot_order_match_argos_scores(self) -> None:
         levels = {"straight": 2, "flush": 2}
         succession = OwnedInformant("inf_succession_crown", edition="fear")

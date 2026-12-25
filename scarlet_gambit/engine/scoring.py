@@ -368,7 +368,11 @@ class ScoringEngine:
         elif effect["stat"] == "mult":
             inst.scaled_mult += delta
         elif effect["stat"] == "mul_mult":
-            inst.scaled_mul_mult = round(inst.scaled_mul_mult + delta, 8)
+            # Round-end multipliers accumulate in the order the rounds are settled.
+            # Observed deck totals instead use discrete increments for validation.
+            inst.multiplier_from_round_end = effect.get("trigger") == "on_round_end"
+            value = inst.scaled_mul_mult + delta
+            inst.scaled_mul_mult = value if inst.multiplier_from_round_end else round(value, 8)
 
     def _apply_card_event(
         self, trigger: str, cards: Sequence[PlayingCard], informants: Sequence[OwnedInformant],
@@ -699,6 +703,7 @@ class ScoringEngine:
         distinct_scoring_ranks_count = len(set(scoring_non_chaos_ranks))
         all_scoring_ranks_distinct = len(scoring_non_chaos_ranks) == distinct_scoring_ranks_count
 
+        has_unrounded_growth = False
         for inst, cdef in inf_defs:
             cur_scaled_chips = inst.scaled_chips
             cur_scaled_mult = inst.scaled_mult
@@ -776,6 +781,7 @@ class ScoringEngine:
                         elif inst.growth_unconfirmed and eff.get("basis") == "deck_insignias":
                             # The deck can shrink. A previous reading does not bound its current size.
                             multiplier = 1.0
+                        has_unrounded_growth |= inst.multiplier_from_round_end
                         mult *= max(1.0, multiplier)
                     elif op == "add_chips_per_played_hand_level":
                         chips += float(eff["value"]) * played_hand_level
@@ -829,8 +835,10 @@ class ScoringEngine:
                 inst.scaled_mul_mult = cur_scaled_mul
                 inst.counter = cur_counter
 
-        # The scoreboard drops fractional points. Remove floating-point noise at integer boundaries.
-        total = int(round(chips * mult, 8))
+        # Preserve the accumulated factor through truncation. For fixed or displayed
+        # factors only the final multiplication can introduce rounding noise.
+        product = chips * mult
+        total = int(product if has_unrounded_growth else round(product, 8))
         return ScoreBreakdown(
             total_score=total,
             chips=chips,

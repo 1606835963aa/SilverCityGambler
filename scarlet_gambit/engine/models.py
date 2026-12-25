@@ -82,6 +82,8 @@ class OwnedInformant:
     growth_unconfirmed: bool = False
     # Last additive growth seen in two matching tooltips. A local prediction can be higher.
     confirmed_growth: float | None = field(default=None, compare=False, repr=False)
+    # A multiplier accumulated across rounds retains more precision than a displayed value.
+    multiplier_from_round_end: bool = False
 
     def clone(self) -> "OwnedInformant":
         return OwnedInformant(
@@ -95,6 +97,7 @@ class OwnedInformant:
             buy_price=self.buy_price,
             growth_unconfirmed=self.growth_unconfirmed,
             confirmed_growth=self.confirmed_growth,
+            multiplier_from_round_end=self.multiplier_from_round_end,
         )
 
     @property

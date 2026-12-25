@@ -219,6 +219,7 @@ def refresh_growth_totals(
             else:
                 log(f"[growth] 位置 {i + 1} {rule.basis} ×{inst.scaled_mul_mult:g} → ×{seen.scaled_mul_mult:g}")
             inst.scaled_mul_mult = seen.scaled_mul_mult
+            inst.multiplier_from_round_end = False
             inst.scaled_chips = seen.scaled_chips
             inst.scaled_mult = seen.scaled_mult
             inst.confirmed_growth = seen.confirmed_growth
