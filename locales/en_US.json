@@ -26,7 +26,7 @@
     "fear": ["Fear"],
     "cunning": ["Cunning"],
     "delight": ["Delight"],
-    "ecstatic": ["Ecstatic", "Negative", "Fanatic"],
+    "ecstatic": ["Fervour", "Ecstatic", "Negative", "Fanatic"],
     "fated": ["Fated"]
   },
   "hand_types": {

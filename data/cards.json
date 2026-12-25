@@ -423,17 +423,17 @@
     {
       "id": "inf_kinship_and_love",
       "category": "informant",
-      "rarity": "rare",
+      "rarity": "epic",
       "base_price": 8,
-      "name": { "en": "Kinship and Love", "zh": "亲与爱" },
-      "ocr_aliases": { "zh": [], "en": [] },
+      "name": { "en": "Family Ties", "zh": "亲与爱" },
+      "ocr_aliases": { "zh": [], "en": ["Kinship and Love"] },
       "effect_text": {
         "en": "x2 Integrity if the played hand contains a Flush",
         "zh": "如果打出的传闻包含同族类型，则给予x2可信度"
       },
       "upgrade_hand_type": null,
       "effects": [{ "trigger": "on_hand_played", "condition": { "contains_hand": "flush" }, "op": "mul_mult", "value": 2 }],
-      "confirmed": { "en": false, "zh": true },
+      "confirmed": { "en": true, "zh": true },
       "notes": ""
     },
     {
@@ -473,15 +473,15 @@
       "category": "informant",
       "rarity": "common",
       "base_price": 3,
-      "name": { "en": "Disjoint Set", "zh": "互斥集" },
-      "ocr_aliases": { "zh": [], "en": [] },
+      "name": { "en": "Diversity Set", "zh": "互斥集" },
+      "ocr_aliases": { "zh": [], "en": ["Disjoint Set"] },
       "effect_text": {
         "en": "+60 Chips if at least 2 cards score and all scoring ranks are distinct",
         "zh": "若打出的可计分传闻不少于2张且点数各不相同时，+60传闻"
       },
       "upgrade_hand_type": null,
       "effects": [{ "trigger": "on_hand_played", "condition": { "distinct_scoring_ranks_min": 2 }, "op": "add_chips", "value": 60 }],
-      "confirmed": { "en": false, "zh": true },
+      "confirmed": { "en": true, "zh": true },
       "notes": ""
     },
     {
@@ -559,10 +559,10 @@
     {
       "id": "inf_last_stand",
       "category": "informant",
-      "rarity": "uncommon",
+      "rarity": "rare",
       "base_price": 6,
-      "name": { "en": "Last Stand", "zh": "最后一战" },
-      "ocr_aliases": { "zh": [], "en": [] },
+      "name": { "en": "Final Throes", "zh": "最后一战" },
+      "ocr_aliases": { "zh": [], "en": ["Last Stand"] },
       "effect_text": {
         "en": "x3 Integrity on the final play of each round",
         "zh": "每回合的最后一次出牌 ×3可信度"
@@ -631,15 +631,15 @@
       "category": "informant",
       "rarity": "common",
       "base_price": 4,
-      "name": { "en": "High Society", "zh": "上流阶层" },
-      "ocr_aliases": { "zh": [], "en": [] },
+      "name": { "en": "Elite Privilege", "zh": "上流阶层" },
+      "ocr_aliases": { "zh": [], "en": ["High Society"] },
       "effect_text": {
         "en": "Played face cards give +30 Chips when scored",
         "zh": "计分时，人物传闻 +30传闻"
       },
       "upgrade_hand_type": null,
       "effects": [{ "trigger": "on_card_scored", "condition": { "is_face_card": true }, "op": "add_chips", "value": 30 }],
-      "confirmed": { "en": false, "zh": true },
+      "confirmed": { "en": true, "zh": true },
       "notes": "Verified from screenshot 009."
     },
     {
@@ -797,7 +797,7 @@
       "category": "informant",
       "rarity": "common",
       "base_price": 3,
-      "name": { "en": "Twin Crown", "zh": "双子之冠" },
+      "name": { "en": "Pair Crown", "zh": "双子之冠" },
       "ocr_aliases": { "zh": [], "en": [] },
       "effect_text": {
         "en": "+8 Integrity if played hand contains a One Pair",
@@ -813,15 +813,15 @@
       "category": "informant",
       "rarity": "common",
       "base_price": 3,
-      "name": { "en": "Pair Chips Crown", "zh": "孪生之冠" },
-      "ocr_aliases": { "zh": [], "en": [] },
+      "name": { "en": "Gemini Crown", "zh": "孪生之冠" },
+      "ocr_aliases": { "zh": [], "en": ["Pair Chips Crown"] },
       "effect_text": {
         "en": "+50 Chips if played hand contains a One Pair",
         "zh": "打出的传闻包含成对类型 +50传闻"
       },
       "upgrade_hand_type": null,
       "effects": [{ "trigger": "on_hand_played", "condition": { "contains_hand": "one_pair" }, "op": "add_chips", "value": 50 }],
-      "confirmed": { "en": false, "zh": true },
+      "confirmed": { "en": true, "zh": true },
       "notes": "Ingested from pending screenshot unk-471683af (price 5 had Fear +2 => base 3)."
     },
     {
@@ -829,8 +829,8 @@
       "category": "informant",
       "rarity": "common",
       "base_price": 5,
-      "name": { "en": "Bijection Crown", "zh": "双射之冠" },
-      "ocr_aliases": { "zh": [], "en": [] },
+      "name": { "en": "Twin Crown", "zh": "双射之冠" },
+      "ocr_aliases": { "zh": [], "en": ["Bijection Crown"] },
       "effect_text": {
         "en": "Gains +8 Integrity whenever played hand contains a One Pair",
         "zh": "打出的传闻包含成对类型，这名知情者获得+8可信度"
@@ -840,8 +840,8 @@
         { "trigger": "on_hand_played", "condition": { "contains_hand": "one_pair" }, "op": "scale_stat", "stat": "mult", "value": 8 },
         { "trigger": "on_hand_played", "op": "add_scaled_mult" }
       ],
-      "confirmed": { "en": false, "zh": true },
-      "notes": "Verified from live capture; triggers on ANY hand containing a pair (Two Pair/Full House/Four of a Kind)."
+      "confirmed": { "en": true, "zh": true },
+      "notes": "The accumulated bonus increases once per hand containing a pair."
     },
     {
       "id": "inf_synergy_crown",
@@ -928,15 +928,15 @@
       "category": "informant",
       "rarity": "common",
       "base_price": 4,
-      "name": { "en": "Flowing Crown", "zh": "流淌之冠" },
-      "ocr_aliases": { "zh": [], "en": [] },
+      "name": { "en": "Flow Crown", "zh": "流淌之冠" },
+      "ocr_aliases": { "zh": [], "en": ["Flowing Crown"] },
       "effect_text": {
         "en": "+12 Integrity if played hand contains a Straight",
         "zh": "打出的传闻包含连环类型 +12可信度"
       },
       "upgrade_hand_type": null,
       "effects": [{ "trigger": "on_hand_played", "condition": { "contains_hand": "straight" }, "op": "add_mult", "value": 12 }],
-      "confirmed": { "en": false, "zh": true },
+      "confirmed": { "en": true, "zh": true },
       "notes": "Verified from trace3."
     },
     {
@@ -995,15 +995,15 @@
       "category": "informant",
       "rarity": "common",
       "base_price": 4,
-      "name": { "en": "Crown of Kinship", "zh": "同乐之冠" },
-      "ocr_aliases": { "zh": [], "en": [] },
+      "name": { "en": "Family Crown", "zh": "同乐之冠" },
+      "ocr_aliases": { "zh": [], "en": ["Crown of Kinship"] },
       "effect_text": {
         "en": "+10 Integrity if played hand contains a Flush",
         "zh": "打出的传闻包含同族类型 +10可信度"
       },
       "upgrade_hand_type": null,
       "effects": [{ "trigger": "on_hand_played", "condition": { "contains_hand": "flush" }, "op": "add_mult", "value": 10 }],
-      "confirmed": { "en": false, "zh": true },
+      "confirmed": { "en": true, "zh": true },
       "notes": "Ingested from pending screenshot unk-4792b5a9."
     },
     {
@@ -1225,7 +1225,7 @@
       "id": "inf_the_deal",
       "category": "informant",
       "rarity": "rare",
-      "base_price": 6,
+      "base_price": 7,
       "name": { "en": "The Deal", "zh": "交易" },
       "ocr_aliases": { "zh": [], "en": [] },
       "effect_text": {
@@ -1243,7 +1243,7 @@
     {
       "id": "inf_the_benevolent",
       "category": "informant",
-      "rarity": "uncommon",
+      "rarity": "rare",
       "base_price": 7,
       "name": { "en": "The Benevolent", "zh": "博爱" },
       "ocr_aliases": { "zh": [], "en": [] },
@@ -1257,7 +1257,7 @@
         { "trigger": "on_hand_played", "op": "mul_scaled_mult" }
       ],
       "confirmed": { "en": true, "zh": true },
-      "notes": "Verified from SilverPalaceMeta (some patches show x0.2 vs x0.25; verify live)."
+      "notes": "The multiplier increases by 0.2 for each card added to the deck."
     },
     {
       "id": "inf_commoners_chronicle",
@@ -1310,10 +1310,10 @@
     {
       "id": "inf_steadfast_crown",
       "category": "informant",
-      "rarity": "common",
-      "base_price": 5,
-      "name": { "en": "Steadfast Crown", "zh": "初衷之冠" },
-      "ocr_aliases": { "zh": [], "en": [] },
+      "rarity": "rare",
+      "base_price": 4,
+      "name": { "en": "Streak Crown", "zh": "初衷之冠" },
+      "ocr_aliases": { "zh": [], "en": ["Steadfast Crown"] },
       "effect_text": {
         "en": "Grants 7 Insider Info when playing High Card consecutively",
         "zh": "连续打出散证时获得7则秘密线索"
@@ -1322,6 +1322,56 @@
       "effects": [{ "trigger": "on_hand_played", "condition": { "consecutive_hand": "high_card" }, "op": "grant_clues", "value": 7 }],
       "confirmed": { "en": true, "zh": true },
       "notes": "Verified from SilverPalaceMeta and live Alf run."
+    },
+    {
+      "id": "inf_chaos_summoner",
+      "category": "informant",
+      "rarity": "rare",
+      "base_price": 6,
+      "name": { "en": "Chaos Summoner", "zh": "混沌召唤" },
+      "ocr_aliases": { "zh": [], "en": [] },
+      "effect_text": {
+        "en": "Add 1 Chaos card to your deck at the start of the round.",
+        "zh": "回合开始时，增加1张混沌印记传闻到牌组中"
+      },
+      "upgrade_hand_type": null,
+      "effects": [{ "trigger": "on_round_start", "op": "add_chaos_to_deck", "value": 1, "requires_observation": true }],
+      "confirmed": { "en": true, "zh": false },
+      "notes": "The added card requires a visible deck update."
+    },
+    {
+      "id": "inf_fortune_crown",
+      "category": "informant",
+      "rarity": "rare",
+      "base_price": 5,
+      "name": { "en": "Fortune Crown", "zh": "幸运之冠" },
+      "ocr_aliases": { "zh": [], "en": [] },
+      "effect_text": {
+        "en": "25% chance to increase the levels of cards played.",
+        "zh": "有25%概率提升打出的传闻类型等级"
+      },
+      "upgrade_hand_type": null,
+      "effects": [{ "trigger": "on_hand_played", "op": "chance_upgrade_hand", "chance": 0.25, "requires_observation": true }],
+      "confirmed": { "en": true, "zh": false },
+      "notes": "A level change requires confirmation."
+    },
+    {
+      "id": "inf_lurker",
+      "category": "informant",
+      "rarity": "rare",
+      "base_price": 7,
+      "name": { "en": "The Lurker", "zh": "蛰伏者" },
+      "ocr_aliases": { "zh": [], "en": [] },
+      "effect_text": {
+        "en": "Gains ×0.15 Integrity for every 2 Insignia cards in your deck",
+        "zh": "牌组中每有2张印记传闻 ×0.15可信度"
+      },
+      "upgrade_hand_type": null,
+      "effects": [
+        { "trigger": "on_hand_played", "op": "mul_scaled_mult", "basis": "deck_insignias", "scaling_step_value": 0.15, "every": 2, "requires_observation": true }
+      ],
+      "confirmed": { "en": true, "zh": false },
+      "notes": "Each complete pair of marked cards contributes one step."
     },
     {
       "id": "inf_ensemble",
@@ -1374,18 +1424,18 @@
     {
       "id": "inf_completionist",
       "category": "informant",
-      "rarity": "rare",
+      "rarity": "epic",
       "base_price": 8,
-      "name": { "en": "Completionist", "zh": "全成就者" },
-      "ocr_aliases": { "zh": [], "en": [] },
+      "name": { "en": "Collector", "zh": "全成就者" },
+      "ocr_aliases": { "zh": [], "en": ["Completionist"] },
       "effect_text": {
         "en": "Gains x0.3 Integrity for each distinct Insignia type in your deck",
         "zh": "牌组中每有1种不同的印记，×0.3可信度"
       },
       "upgrade_hand_type": null,
       "effects": [{ "trigger": "on_hand_played", "op": "mul_mult_per_deck_insignia_type", "value": 0.3 }],
-      "confirmed": { "en": false, "zh": true },
-      "notes": "Verified from live Alf run (rare, base price 8)."
+      "confirmed": { "en": true, "zh": true },
+      "notes": "Base price 8, or 10 with Fear."
     },
     {
       "id": "inf_double_dealer",

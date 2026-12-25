@@ -50,7 +50,7 @@ class ShopReviewTests(unittest.TestCase):
         db = CardDatabase.load()
         locales = list(load_all_locales().values())
         for title, price, rarity, body in (
-            ("亲与爱", 8, "rare", "如果打出的传闻包含同族类型，则给予x2可信度"),
+            ("亲与爱", 8, "epic", "如果打出的传闻包含同族类型，则给予x2可信度"),
             ("白银生长", 6, "common", "回合结束时获得4则秘密线索。"),
             ("同盟", 7, "uncommon", "月牙和蔷薇视为同一花色，雪花和羽毛视为同一花色。"),
             ("互斥集", 3, "common", "若打出的可计分传闻不少于2张且点数各不相同时 +60传闻"),
@@ -68,6 +68,7 @@ class ShopReviewTests(unittest.TestCase):
                 self.assertEqual(off.card_id, card.id)
                 self.assertFalse(off.price_conflict)
         self.assertIs(db.lookup_exact("取悦"), db.lookup_exact("Ingratiation"))
+        self.assertIs(db.lookup_exact("亲与爱"), db.lookup_exact("Family Ties"))
 
     def test_review_evidence_does_not_unlock_a_purchase_or_hide_an_unknown_title(self):
         for title, body, reread, expected in (

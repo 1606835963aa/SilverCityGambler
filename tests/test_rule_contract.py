@@ -75,6 +75,30 @@ class RuleContract(unittest.TestCase):
         self.assertEqual((wax.id, wax.rarity), ("inf_wax_collector", "rare"))
         self.assertEqual(wax.id, self.db.lookup_exact("Seal Collector").id)
 
+    def test_printed_informant_names_share_one_id_with_their_aliases(self):
+        for name, alias, zh in (
+            ("Family Crown", "Crown of Kinship", "同乐之冠"),
+            ("Gemini Crown", "Pair Chips Crown", "孪生之冠"),
+            ("Elite Privilege", "High Society", "上流阶层"),
+            ("Family Ties", "Kinship and Love", "亲与爱"),
+            ("Diversity Set", "Disjoint Set", "互斥集"),
+            ("Streak Crown", "Steadfast Crown", "初衷之冠"),
+            ("Flow Crown", "Flowing Crown", "流淌之冠"),
+            ("Final Throes", "Last Stand", "最后一战"),
+            ("Collector", "Completionist", "全成就者"),
+        ):
+            with self.subTest(name=name):
+                card = self.db.lookup_exact(zh)
+                self.assertEqual(card.name["en"], name)
+                self.assertEqual(self.db.lookup_exact(name.replace(" ", "")), card)
+                self.assertEqual(self.db.lookup_exact(alias), card)
+
+    def test_slot_bonus_with_fate_is_an_instance_modifier(self):
+        offer = self.offer("Gain+60Chips ifthecardsplayedincludeaTwoPair.", "Fervour:+1 Informant Limit.",
+                           "Fate:Cannotbesoldordestroyed.", name="Synergy Crown")
+        self.assertEqual((offer.edition, offer.fated), ("ecstatic", True))
+        self.assertEqual(self.engine.active_rules([offer.as_informant()])["informant_slots_delta"], 1)
+
     def test_english_shop_art_names_reuse_effects_and_live_balances(self):
         assassin = self.offer("Gain+10Integrity foreachcardthatyourcurrentdeckis",
                               "shortofyourfulldeck.", "CurrentIntegrity+0",
@@ -127,6 +151,8 @@ class RuleContract(unittest.TestCase):
                 self.assertIsNotNone(offer.card_id)
                 definition = self.db.get(offer.card_id)
                 self.assertEqual(definition.effects[0]["op"], op)
+                expected = "inf_fortune_crown" if op == "chance_upgrade_hand" else "inf_chaos_summoner"
+                self.assertEqual(offer.card_id, expected)
                 self.assertIsNone(candidate_for_offer(definition, offer))
                 popup = parse_informant_popup([line(name, 150, 16), line(text, 150, 62)], self.db, self.locales)
                 self.assertEqual(popup.card_id, offer.card_id)

@@ -41,7 +41,7 @@ _TAGS = {
     "fear": r"(?:恐惧|Fear):\s*(?:传闻\s*\+\s*50|\+\s*50\s*(?:传闻|chips))",
     "cunning": r"(?:狡猾|Cunning):\s*(?:可信度\s*\+\s*10|\+\s*10\s*(?:可信度|mult|integrity))",
     "delight": r"(?:愉悦|狂喜|Delight):\s*(?:可信度\s*x\s*1\.5|x\s*1\.5\s*(?:可信度|mult|integrity))",
-    "ecstatic": r"(?:狂热|Ecstatic):\s*(?:知情者(?:数量)?上限\s*\+\s*1|\+1 informant slot)",
+    "ecstatic": r"(?:狂热|Ecstatic|Fervour):\s*(?:知情者(?:数量)?上限\s*\+\s*1|\+\s*1\s*informant\s*(?:slot|limit))",
 }
 _TAG_ENDS = {key: re.compile(pattern + r"$", re.I) for key, pattern in _TAGS.items()}
 _COUNTER = re.compile(
@@ -164,7 +164,7 @@ def _informant(text: str, locales: Sequence[LocalePack], counters: Mapping[str, 
             rule = GrowthRule("insignia_triggers", float(proc[1] or proc[2]), insignia="opportunity")
         # Static descriptions define these rules without a live card's current balances.
         # Their effects still require a separate observation before purchase.
-        if not counters and (reroll or shortfall):
+        if not counters and (deck or reroll or shortfall) and rule.step > 0:
             return rule.effects()
         if counters.keys() - {"mul_mult", "chips", "mult"} or not rule.accepts(
                 counters.get("mul_mult"), counters.get("chips"), counters.get("mult")):

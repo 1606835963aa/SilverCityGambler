@@ -50,6 +50,11 @@
     "icon": "data/card_icons/inf_canvassing.png"
   },
   {
+    "id": "inf_chaos_summoner",
+    "category": "informant",
+    "icon": "data/card_icons/inf_chaos_summoner.png"
+  },
+  {
     "id": "inf_clemency",
     "category": "informant",
     "icon": "data/card_icons/inf_clemency.png"
@@ -58,6 +63,16 @@
     "id": "inf_complete_set",
     "category": "informant",
     "icon": "data/card_icons/inf_complete_set.png"
+  },
+  {
+    "id": "inf_completionist",
+    "category": "informant",
+    "icon": "data/card_icons/inf_completionist.png"
+  },
+  {
+    "id": "inf_cornered_crown",
+    "category": "informant",
+    "icon": "data/card_icons/inf_cornered_crown.png"
   },
   {
     "id": "inf_coronation",
@@ -85,6 +100,11 @@
     "icon": "data/card_icons/inf_discarded_crown.png"
   },
   {
+    "id": "inf_disjoint_set",
+    "category": "informant",
+    "icon": "data/card_icons/inf_disjoint_set.png"
+  },
+  {
     "id": "inf_double_dealer",
     "category": "informant",
     "icon": "data/card_icons/inf_double_dealer.png"
@@ -108,6 +128,16 @@
     "id": "inf_favor_crown",
     "category": "informant",
     "icon": "data/card_icons/inf_favor_crown.png"
+  },
+  {
+    "id": "inf_flowing_crown",
+    "category": "informant",
+    "icon": "data/card_icons/inf_flowing_crown.png"
+  },
+  {
+    "id": "inf_fortune_crown",
+    "category": "informant",
+    "icon": "data/card_icons/inf_fortune_crown.png"
   },
   {
     "id": "inf_frost_crown",
@@ -135,6 +165,11 @@
     "icon": "data/card_icons/inf_heir_crown.png"
   },
   {
+    "id": "inf_high_society",
+    "category": "informant",
+    "icon": "data/card_icons/inf_high_society.png"
+  },
+  {
     "id": "inf_higher_education",
     "category": "informant",
     "icon": "data/card_icons/inf_higher_education.png"
@@ -153,6 +188,11 @@
     "id": "inf_leap",
     "category": "informant",
     "icon": "data/card_icons/inf_leap.png"
+  },
+  {
+    "id": "inf_lurker",
+    "category": "informant",
+    "icon": "data/card_icons/inf_lurker.png"
   },
   {
     "id": "inf_mirror_crown",
@@ -225,14 +265,39 @@
     "icon": "data/card_icons/inf_spy.png"
   },
   {
+    "id": "inf_steadfast_crown",
+    "category": "informant",
+    "icon": "data/card_icons/inf_steadfast_crown.png"
+  },
+  {
     "id": "inf_succession_crown",
     "category": "informant",
     "icon": "data/card_icons/inf_succession_crown.png"
   },
   {
+    "id": "inf_synergy_crown",
+    "category": "informant",
+    "icon": "data/card_icons/inf_synergy_crown.png"
+  },
+  {
+    "id": "inf_the_benevolent",
+    "category": "informant",
+    "icon": "data/card_icons/inf_the_benevolent.png"
+  },
+  {
+    "id": "inf_the_deal",
+    "category": "informant",
+    "icon": "data/card_icons/inf_the_deal.png"
+  },
+  {
     "id": "inf_triad_crown",
     "category": "informant",
     "icon": "data/card_icons/inf_triad_crown.png"
+  },
+  {
+    "id": "inf_twin_crown",
+    "category": "informant",
+    "icon": "data/card_icons/inf_twin_crown.png"
   },
   {
     "id": "inf_unicorn_crown",
@@ -243,6 +308,11 @@
     "id": "inf_wax_collector",
     "category": "informant",
     "icon": "data/card_icons/inf_wax_collector.png"
+  },
+  {
+    "id": "inf_wonder_crown",
+    "category": "informant",
+    "icon": "data/card_icons/inf_wonder_crown.png"
   },
   {
     "id": "lager_ambrosia",
@@ -298,6 +368,11 @@
     "id": "seal_ascension",
     "category": "seal",
     "icon": "data/card_icons/seal_ascension.png"
+  },
+  {
+    "id": "seal_chains",
+    "category": "seal",
+    "icon": "data/card_icons/seal_chains.png"
   },
   {
     "id": "seal_data_leak",

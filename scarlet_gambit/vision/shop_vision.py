@@ -496,15 +496,19 @@ def _resolve_screen_card(
     if known := card_db.lookup_exact(title):
         if owned and known.category != "informant":
             return None
-        # English Twin Crown also labels the card that accumulates Integrity.
-        # Match its complete printed effect before using the fixed pair bonus.
-        if known.id == "inf_twin_crown" and normalize_text(title) == "twincrown":
+        # Pair Crown gives a fixed bonus. Twin Crown accumulates a separate balance.
+        if (body and known.id in ("inf_twin_crown", "inf_bijection_crown")
+                and normalize_text(title) in ("paircrown", "twincrown")):
             meta = rule_metadata(normalize_rule(body))
             core = re.sub(r"\s+", "", meta[0]).casefold() if meta else ""
             if core == "thisinformantgains+8integrityifthecardsplayedincludeaonepair":
-                return card_db.get("inf_bijection_crown")
+                return known if known.id == "inf_bijection_crown" else None
             if "currentintegrity" in normalize_text(body) or core.startswith("thisinformantgains"):
                 return None
+            # An exact fixed description can disambiguate a misread English title.
+            fixed = card_db.get("inf_twin_crown")
+            if fixed and core == normalize_rule(fixed.effect_text["en"]).replace(" ", "").casefold():
+                return fixed
         if body:
             # A complete conflicting description takes precedence over a familiar title.
             parsed = parse_generic_card(raw_name=title, effect_body=body, category_hint=known.category, locales=locales)
@@ -723,14 +727,15 @@ def parse_shop_offers(
         scoring_edition, fated = _informant_badges(card_def, full_body, locales) if category == "informant" else (None, False)
         if art and card_def == art and category == "informant" and rgb1080 is not None:
             divider = _modifier_divider(rgb1080, sx0, sy0)
-            if divider is not None and not (scoring_edition or fated):
+            # Fate restricts resale and can be printed alongside a paid modifier.
+            if divider is not None and not scoring_edition:
                 if visible_button and visual_price is not None and art.base_price is not None:
                     panel_lines = [
                         text for cx, cy, _, _, text in slot_lines
                         if cy > divider and (cy < sy0 + by0 - 8 or cx < sx0 + bx0 - 40)
                     ]
                     scoring_edition = _numeric_edition(panel_lines, visual_price - art.base_price)
-                if not scoring_edition:
+                if not scoring_edition and not fated:
                     review = "unread_modifier"
 
         # Read the live instance, never a previously cached description for a matching card.

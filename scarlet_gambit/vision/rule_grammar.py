@@ -314,6 +314,7 @@ def event_clause(text: str, locales: Sequence[LocalePack] = ()) -> list[Effect] 
     if m:
         return [{"trigger": "on_round_end", "op": "grant_clues_per_lager_used", "value": int(m[1] or m[2])}]
     # A change of the current value and the application of that value are separate events.
+    growth_text = re.sub(r"^this\s*informant\s*(?=gains)", "", text, flags=re.I)
     for pattern, trigger, condition, stat in (
         (r"每弃掉1张人物传闻,这名知情者获得\s*\+(\d+)传闻|gains \+(\d+) chips for each face card discarded",
          "on_discard", {"is_face_card": True}, "chips"),
@@ -326,7 +327,8 @@ def event_clause(text: str, locales: Sequence[LocalePack] = ()) -> list[Effect] 
         (r"每向牌组中添加1张传闻,这名知情者获得\s*x(0\.\d+)可信度|gains x(0\.\d+) integrity for each card added to your deck",
          "on_card_added", {}, "mul_mult"),
     ):
-        if m := re.fullmatch(pattern, text, re.I):
+        # Word gaps can vanish on a wrapped line. Keep the numeric tokens intact.
+        if m := re.fullmatch(pattern.replace(" ", r"\s*"), growth_text, re.I):
             return _growth(trigger, condition, stat, float(m[1] or m[2]))
     m = re.fullmatch(
         r"回合结束时,若剩余弃牌次数大于等于(\d+)次?,这名知情者获得\s*x(0\.\d+)可信度|"

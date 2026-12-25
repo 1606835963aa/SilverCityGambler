@@ -142,8 +142,14 @@ class ShopArt(unittest.TestCase):
                     self.assertEqual((offer.card_id, offer.price), (cid, price))
                     self.assertFalse(offer.sold_out)
 
+    def test_the_deal_has_a_seven_clue_price_without_an_edition(self):
+        self.put("inf_the_deal", 7)
+        offer = self.read(locales=[])
+        self.assertEqual((offer.card_id, offer.price, offer.edition), ("inf_the_deal", 7, None))
+        self.assertTrue(offer.purchasable)
+
     def test_art_identifies_growth_cards_but_cannot_supply_current_totals(self):
-        for cid in ("inf_assassin", "inf_refreshing_approach"):
+        for cid in ("inf_assassin", "inf_refreshing_approach", "inf_lurker"):
             with self.subTest(card=cid):
                 self.frame[:] = 0
                 self.put(cid, self.db.get(cid).base_price)
@@ -198,6 +204,19 @@ class ShopArt(unittest.TestCase):
         body = self.read(("◆◆◆",), extra=[line("◆: +50", self.x+150, self.y+40)], locales=[])
         self.assertIsNone(body.edition)
         self.assertFalse(body.purchasable)
+
+    def test_fate_can_coexist_with_a_separate_slot_bonus(self):
+        self.put("inf_synergy_crown", 9)
+        self.frame[self.y+86:self.y+88, self.x+150:self.x+482] = (53, 43, 35)
+        fate = line("Fate: Cannot be sold or destroyed.", self.x+150, self.y+128)
+        for text in ("Fervour: +1 Informant Limit.", "◆: +1 ☆"):
+            with self.subTest(text=text):
+                extra = [line(text, self.x+150, self.y+98), fate]
+                off = self.read(extra=extra, locales=[])
+                self.assertEqual((off.card_id, off.edition, off.fated), ("inf_synergy_crown", "ecstatic", True))
+                self.assertTrue(off.purchasable)
+        bad = self.read(extra=[line("◆: +10 ☆", self.x+150, self.y+98), fate], locales=[])
+        self.assertFalse(bad.purchasable)
 
     def test_art_changing_every_frame_never_authorizes_a_purchase(self):
         class Source:

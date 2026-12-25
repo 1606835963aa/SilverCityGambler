@@ -120,6 +120,30 @@ class GrowthEvidence(unittest.TestCase):
         self.assertEqual(self.offer(fixed, "", "Twin Crown").card_id, "inf_twin_crown")
         self.assertEqual(self.offer("打出的传闻包含成对类型 +8可信度", "", "双子之冠").card_id, "inf_twin_crown")
 
+    def test_pair_and_twin_crowns_have_distinct_art_names_and_growth(self):
+        fixed = self.offer("Gain +8 Integrity if the cards played include a One Pair.", "", "Pair Crown")
+        self.assertEqual(fixed.card_id, "inf_twin_crown")
+        self.assertEqual(self.db.lookup_exact("Twin Crown").id, "inf_bijection_crown")
+        self.assertEqual(self.db.lookup_exact("Bijection Crown").id, "inf_bijection_crown")
+        self.assertEqual(self.db.get(fixed.card_id).base_price, 3)
+        self.assertEqual(self.db.lookup_exact("Twin Crown").base_price, 5)
+        self.assertIsNone(self.offer("ThisInformantgains+8", "Current Integrity +8", "Twin Crown").card_id)
+        self.assertIsNone(self.offer("ThisInformantgains+8IntegrityifthecardsplayedincludeaOnePair.",
+                                     "CurrentIntegrity+8", "Pair Crown").card_id)
+
+    def test_streak_and_chaos_use_the_confirmed_shop_card(self):
+        streak = self.offer("Gain7InsiderInfowhenHighCardsareplayedconsecutively.", "", "StreakCrown")
+        self.assertEqual(streak.card_id, "inf_steadfast_crown")
+        self.assertEqual(self.db.lookup_exact("Steadfast Crown").id, streak.card_id)
+        diversity = self.offer("Gain+60Chipsifatleast2scoreablecardsareplayed",
+                               "andeachhasadifferentpointvalue.", "DiversitySet")
+        self.assertEqual(diversity.card_id, "inf_disjoint_set")
+        self.assertEqual(self.db.lookup_exact("Disjoint Set").id, diversity.card_id)
+        self.assertEqual((self.db.get(streak.card_id).base_price, self.db.get(streak.card_id).rarity), (4, "rare"))
+        chaos = self.offer("Add1Chaoscardtoyourdeckatthestartoftheround.", "", "ChaosSummoner")
+        self.assertEqual(chaos.card_id, "inf_chaos_summoner")
+        self.assertTrue(self.db.get(chaos.card_id).requires_observation)
+
     def test_english_pair_growth_and_cunning_stack_across_consecutive_plays(self):
         twin = parse_informant_popup(popup_lines(
             "Twin Crown", "This Informant gains +8 Integrity if the cards played include a One Pair.",
@@ -296,6 +320,15 @@ class GrowthEvidence(unittest.TestCase):
                 self.assertIsNone(self.offer(rule, reading).card_id)
                 self.assertIsNone(parse_informant_popup(popup_lines("无效读数", rule, reading), self.db, self.locales))
 
+    def test_lurker_art_and_printed_totals_share_the_deck_rule(self):
+        body = "Gain 0.15× Integrity for every 2 Insignia cards in your deck."
+        offer = self.offer(body, "Current Integrity ×1.3", "The Lurker")
+        self.assertEqual(offer.card_id, "inf_lurker")
+        self.assertAlmostEqual(offer.observed_multiplier, 1.3)
+        self.assertEqual(self.offer(DECK, "当前可信度x1.3", "蛰伏者").card_id, offer.card_id)
+        self.assertFalse(self.offer(body, "", "The Lurker").purchasable)
+        self.assertFalse(self.offer(body, "Current Integrity ×1.4", "The Lurker").purchasable)
+
     def test_complete_deck_counts_marked_cards_including_repeated_types_and_can_shrink(self):
         off = self.offer(DECK, "当前可信度x1.6")
         self.assertIsNotNone(off.card_id)
@@ -315,6 +348,13 @@ class GrowthEvidence(unittest.TestCase):
         complete = replace(self.state(replace(off, observed_multiplier=None)), deck_cards=deck,
                            deck_insignia_count=len(deck))
         self.assertEqual(self.planner.choose_action(complete).action, "buy")
+
+    def test_joined_growth_text_keeps_the_printed_amount_and_current_total_separate(self):
+        rule = "ThisInformantgainsx0.2Integrityfor eachcardaddedtoyourdeck."
+        offer = self.offer(rule, "CurrentIntegrityx1.4", "TheBenevolent")
+        self.assertEqual((offer.card_id, offer.observed_multiplier), ("inf_the_benevolent", 1.4))
+        self.assertIsNone(self.offer(rule.replace("0.2", "0.3"), "CurrentIntegrityx1", "TheBenevolent").card_id)
+        self.assertIsNone(self.offer(rule, "CurrentIntegrityx1.5", "TheBenevolent").card_id)
 
     def test_visible_card_addition_growth_is_not_an_automatic_future_gain(self):
         text = "每向牌组中添加1张传闻，这名知情者获得 x0.2可信度"

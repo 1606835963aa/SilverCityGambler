@@ -223,7 +223,7 @@ python -X utf8 tools/benchmark_sim.py --difficulties II IV VI VIII --opponent re
 ├── docs/images/               # 无 UID 浅/深双主题桌面端预览图
 ├── launch_gui.bat             # Windows 桌面端一键启动器
 ├── launch_admin.bat           # Windows 管理员命令行一键推关启动器
-├── data/                      # V2 双语卡库 (91 张)、对手与难度规则、74 张立绘小图、视觉模板
+├── data/                      # V2 双语卡库 (94 张)、对手与难度规则、89 张立绘小图、视觉模板
 ├── locales/                   # 简体中文 (zh_CN.json) 与英文 (en_US.json) 词表
 ├── packaging/                 # PyInstaller 独立桌面软件入口
 ├── scarlet_gambit/
