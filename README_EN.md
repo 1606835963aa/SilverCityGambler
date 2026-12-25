@@ -43,6 +43,8 @@ Scarlet Gambit supports English and Chinese card recognition and automatic progr
 
 <p align="center">
   <img src="docs/images/preview_console_light.webp" alt="Alf Assistant console in light mode" />
+  <br />
+  Opponent artwork from the <a href="https://silverpalace.leyuansu.com/zh-cn/roles">official Silver Palace character gallery</a>.
 </p>
 
 > [!IMPORTANT]

@@ -43,6 +43,8 @@
 
 <p align="center">
   <img src="docs/images/preview_console_light.webp" alt="阿芙小助手 浅色模式挂机控制台" />
+  <br />
+  对手立绘取自<a href="https://silverpalace.leyuansu.com/zh-cn/roles">《白银之城》官方角色介绍</a>。
 </p>
 
 > [!IMPORTANT]

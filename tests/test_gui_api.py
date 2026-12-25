@@ -608,8 +608,18 @@ class TestGuiServerAndController(unittest.TestCase):
                          ["红蔷薇", "阿芙", "劳伦", "边沁", "尔阁", "库拉蒂"])
         with urllib.request.urlopen(f"{self.base_url}/gambit.svg", timeout=5) as resp:
             symbols = resp.read().decode("utf-8")
+        for symbol in ("coin", "cards"):
+            self.assertIn(f'id="{symbol}"', symbols)
+        portraits = set()
         for opponent in meta["opponents"]:
-            self.assertIn(f'id="{opponent["id"]}"', symbols)
+            with urllib.request.urlopen(f'{self.base_url}/portraits/{opponent["id"]}.webp', timeout=5) as resp:
+                self.assertEqual(resp.headers.get_content_type(), "image/webp")
+                data = resp.read()
+                self.assertEqual(data[:4], b"RIFF")
+                self.assertEqual(data[8:12], b"WEBP")
+                self.assertLessEqual(len(data), 100 * 1024)
+                portraits.add(data)
+        self.assertEqual(len(portraits), len(meta["opponents"]))
 
         # All 4 contextual hint keys exist and are non-empty in BOTH I18N.zh and I18N.en
         node_bin = shutil.which("node")
@@ -2100,8 +2110,8 @@ const sandbox = {
   clearTimeout,
 };
 
-vm.runInNewContext(jsSrc + "\nthis.__exports = { I18N, renderSnapshot, bindEvents, state };", sandbox);
-const { I18N, renderSnapshot, bindEvents, state } = sandbox.__exports;
+vm.runInNewContext(jsSrc + "\nthis.__exports = { I18N, renderSnapshot, bindEvents, populateMetaSelects, state };", sandbox);
+const { I18N, renderSnapshot, bindEvents, populateMetaSelects, state } = sandbox.__exports;
 
 bindEvents();
 renderSnapshot({ config: {} });
@@ -2118,6 +2128,8 @@ getEl("#cfg-auto-focus-game").dispatch("change", { target: getEl("#cfg-auto-focu
 
 (async () => {
 state.meta = meta;
+populateMetaSelects();
+const roster = getEl("#gambit-roster").innerHTML;
 renderSnapshot({ config: {...config}, runner: {status: "idle"} });
 const click = async (el, dataset = {}) => {
   el.dispatch("click", { target: {closest: () => ({dataset, matches: () => false})} });
@@ -2134,7 +2146,7 @@ const showLimit = !getEl("#cfg-claim-limit-wrap").hidden;
 await click(getEl("#cfg-auto-progress"));
 await click(modes[0]);
 console.log(JSON.stringify({
-  rose, alf, deck, detail, showLimit, lockedRewards: claims.every(c => c.disabled),
+  roster, rose, alf, deck, detail, showLimit, lockedRewards: claims.every(c => c.disabled),
   zhTitle: I18N.zh.cfg_auto_focus_game || "",
   zhDesc: I18N.zh.cfg_auto_focus_game_desc || "",
   enTitle: I18N.en.cfg_auto_focus_game || "",
@@ -2162,6 +2174,11 @@ console.log(JSON.stringify({
         self.assertTrue(out["checkedWhenOmitted"])
         self.assertFalse(out["checkedWhenFalse"])
         self.assertTrue(out["checkedWhenTrue"])
+        for opponent in meta["opponents"]:
+            card = out["roster"].split(f'data-opponent="{opponent["id"]}"', 1)[1].split("</button>", 1)[0]
+            self.assertIn(f'src="/portraits/{opponent["id"]}.webp"', card)
+            self.assertIn(opponent["name"]["zh"], card)
+            self.assertIn('alt=""', card)
         self.assertEqual(out["rose"].count("data-stage-id="), 8)
         self.assertEqual(out["alf"].count("data-stage-id="), 3)
         self.assertEqual(out["deck"], "求知牌组")

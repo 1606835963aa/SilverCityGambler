@@ -750,7 +750,7 @@ function populateMetaSelects() {
   $("#gambit-roster").innerHTML = opps.map((o) =>
     `<button type="button" class="gambit-card" data-opponent="${escapeHtml(o.id)}" aria-pressed="false">
        <span>${escapeHtml(opponentNumber(o))}</span>
-       <svg aria-hidden="true"><use href="/gambit.svg#${escapeHtml(o.id)}"/></svg>
+       <img src="/portraits/${encodeURIComponent(o.id)}.webp" alt="" draggable="false" />
        <strong>${escapeHtml(o.name[state.lang])}</strong>
      </button>`
   ).join("");

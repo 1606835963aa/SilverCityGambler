@@ -83,17 +83,18 @@
   --suit: #ac2948;
   position: relative;
   isolation: isolate;
+  overflow: hidden;
   flex-direction: column;
+  justify-content: flex-end;
   gap: 0;
   min-height: 146px;
-  padding: 18px 4px 12px;
+  padding: 0;
   font: 700 var(--text-lg)/1.25 var(--serif);
   border-radius: var(--radius-sm);
   border-color: #b89b6e96;
   background:
-    linear-gradient(0deg, #140b13 0%, #170f18ba 17%, transparent 40%),
     repeating-conic-gradient(from 0deg at 50% 44%, transparent 0 9deg, #f9dc9608 9deg 12deg),
-    radial-gradient(ellipse at 50% 45%, var(--suit), #1b121b 82%);
+    radial-gradient(ellipse at 50% 40%, var(--suit), #1b121b 95%);
   box-shadow: inset 0 0 0 4px #100c1452;
   transition: transform var(--dur-fast), border-color var(--dur-fast);
 }
@@ -102,13 +103,33 @@
 .gambit-card[data-opponent="bentham"] { --suit: #865438; }
 .gambit-card[data-opponent="argos"] { --suit: #1b6868; }
 .gambit-card[data-opponent="gratia"] { --suit: #3d5481; }
+.gambit-card img {
+  position: absolute;
+  inset: 2px;
+  width: calc(100% - 4px);
+  height: calc(100% - 4px);
+  z-index: -2;
+  border-radius: 5px;
+  object-fit: cover;
+  object-position: 50% 27%;
+  mask-image: linear-gradient(black 80%, transparent 100%);
+  pointer-events: none;
+}
+.gambit-card[data-opponent="lorin"] img {
+  top: 9%;
+  height: calc(91% - 2px);
+  object-position: top;
+}
+.gambit-card[data-opponent="gratia"] img { object-position: 50% 32%; }
 .gambit-card::before {
   content: "";
   position: absolute;
   z-index: -1;
-  inset: 5px;
+  inset: 2px;
   border: 1px solid var(--rule);
-  border-radius: 4px 20px 4px 20px;
+  border-radius: 5px;
+  background: linear-gradient(0deg, #100911 0%, #140c16e8 11%, transparent 34%),
+    radial-gradient(ellipse 62% 23% at top left, #120c16c9, transparent);
 }
 .gambit-card[aria-pressed="true"] {
   border-color: #ffe1a0;
@@ -119,7 +140,7 @@
   content: "✓";
   position: absolute;
   top: 0;
-  right: 10px;
+  right: 6px;
   width: 20px;
   height: 28px;
   font: 700 var(--text-sm)/22px var(--font-sans);
@@ -132,13 +153,15 @@
 }
 .gambit-card > span {
   position: absolute;
-  top: var(--space-2);
-  left: var(--space-3);
-  font: 500 16px/1 Georgia, serif;
-  color: var(--gold);
+  top: 3px;
+  left: 3px;
+  padding: 4px 6px 6px;
+  border-radius: 4px 0 10px 0;
+  font: 600 var(--text-sm)/1 Georgia, serif;
+  color: var(--cream);
+  background: #1b0f1bd9;
 }
-.gambit-card svg { width: min(85%, 110px); height: clamp(68px, 10cqw, 112px); filter: drop-shadow(0 3px 4px #100a14b3); }
-.gambit-card strong { margin-top: var(--space-1); text-shadow: 0 1px 4px #100a14; }
+.gambit-card strong { padding: 0 2px 12px; text-shadow: 0 1px 4px #100a14; }
 .gambit-card[aria-pressed="true"] strong { color: #ffe1a0; }
 .gambit-board {
   min-width: 0;
@@ -271,7 +294,8 @@
   .gambit-body { gap: var(--space-4); padding: var(--space-4); grid-template-columns: minmax(0, 38%) minmax(0, 1fr); }
   .gambit-roster { gap: var(--space-2); }
   .gambit .gambit-card { font-size: var(--text-base); }
-  .gambit-card > span { font-size: var(--text-sm); left: 8px; }
+  .gambit-card > span { font-size: var(--text-xs); padding: 3px 4px 5px; }
+  .gambit-card[aria-pressed="true"]::after { width: 16px; height: 22px; line-height: 18px; }
   #gambit-stages { gap: var(--space-1); }
   #gambit-stages button { font-size: var(--text-base); }
   .gambit-rewards { padding-inline: var(--space-2); }
@@ -283,8 +307,9 @@
   .gambit .gambit-body, .gambit.is-running .gambit-board { grid-template-columns: minmax(0, 1fr); }
   .gambit.is-running .gambit-board > :is(#cfg-difficulty, .gambit-rewards, .gambit-footer) { grid-area: auto; }
   .gambit-roster { grid-template-columns: repeat(6, minmax(0, 1fr)); grid-template-rows: auto; }
-  .gambit .gambit-card { min-height: 108px; padding-block: 18px 8px; }
-  .gambit-card svg { height: 54px; }
+  .gambit .gambit-card { min-height: 126px; }
+  .gambit-card strong { padding-bottom: 8px; }
+  .gambit-card::before { background: linear-gradient(0deg, #100911 0%, #140c16eb 16%, transparent 40%); }
   .gambit-heading { padding-inline: var(--space-4); }
   .gambit #seg-run-mode button { padding-inline: var(--space-3); }
   .gambit-profile h3, #gambit-index { font-size: var(--text-2xl); }
@@ -292,9 +317,7 @@
 }
 @container (max-width: 530px) {
   .gambit-roster { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .gambit .gambit-card { min-height: 84px; padding: 6px 2px; }
-  .gambit-card > span { font-size: var(--text-xs); }
-  .gambit-card svg { height: 46px; }
+  .gambit .gambit-card { min-height: clamp(108px, 32cqw, 158px); }
   .gambit-heading h2 { font-size: var(--text-xl); }
   .gambit #btn-guide { margin-left: auto; }
   .gambit #seg-run-mode { width: 100%; }
