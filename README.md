@@ -52,7 +52,7 @@
 ## 红藤秘弈
 
 <p align="center">
-  <img src="docs/images/preview_console_light.webp" alt="阿芙小助手 浅色模式挂机控制台" />
+  <img src="docs/images/gambit-zh.webp" alt="红藤秘弈自动实战界面，已选择阿芙第二关「烛照之台」，不领取奖励" />
   <br />
   对手立绘取自<a href="https://silverpalace.leyuansu.com/zh-cn/roles">《白银之城》官方角色介绍</a>。
 </p>
@@ -74,6 +74,10 @@
 <a id="coffee"></a>
 
 ## 咖啡工坊
+
+<p align="center">
+  <img src="docs/images/coffee-zh.webp" alt="咖啡工坊日常营业第三关「奶与咖的交织」，显示营业目标和本局自动领奖开关" />
+</p>
 
 1. 在中文游戏里打开「咖啡工坊」选关页，保持 16:9 画面。
 2. 在助手中选择「咖啡工坊」，点选「日常营业」中的关卡票，或切到「峰值营业」。
@@ -171,7 +175,7 @@ python -X utf8 tools/benchmark_sim.py --difficulties II IV VI VIII --opponent re
 ├── README.md / README_EN.md   # 中英双语项目说明文档
 ├── requirements.txt           # Python 轻量依赖列表
 ├── assets/                    # 透明底项目 Logo (logo.png) 与桌面图标 (app_icon.ico)
-├── docs/images/               # 无 UID 浅/深双主题桌面端预览图
+├── docs/images/               # 红藤秘弈和咖啡工坊的中英文界面截图
 ├── launch_gui.bat             # Windows 桌面端一键启动器
 ├── launch_admin.bat           # Windows 管理员命令行一键推关启动器
 ├── data/                      # V2 双语卡库 (94 张)、对手与难度规则、89 张立绘小图、视觉模板

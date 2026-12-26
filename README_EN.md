@@ -52,7 +52,7 @@ Alf uses screen captures, local image and text recognition, and Windows mouse in
 ## Scarlet Gambit
 
 <p align="center">
-  <img src="docs/images/preview_console_light.webp" alt="Alf Assistant console in light mode" />
+  <img src="docs/images/gambit-en.webp" alt="Scarlet Gambit in Live Auto with Alf, stage II Candlelit Dais and rewards set to Skip" />
   <br />
   Opponent artwork from the <a href="https://silverpalace.leyuansu.com/zh-cn/roles">official Silver Palace character gallery</a>.
 </p>
@@ -74,6 +74,10 @@ Alf uses screen captures, local image and text recognition, and Windows mouse in
 <a id="coffee"></a>
 
 ## Coffee Workshop
+
+<p align="center">
+  <img src="docs/images/coffee-en.webp" alt="Coffee Workshop with Daily Service stage 03 Milk and Coffee, service goals and auto-claim turned off" />
+</p>
 
 1. Open Coffee Workshop in the Chinese game client with a 16:9 picture.
 2. Choose **Coffee Workshop** in the assistant. Pick a Daily Service ticket or select **Peak Hours**.
@@ -171,7 +175,7 @@ python -X utf8 tools/benchmark_sim.py --difficulties II IV VI VIII --opponent re
 ├── README.md / README_EN.md   # Bilingual documentation (Chinese / English)
 ├── requirements.txt           # Lightweight Python dependencies
 ├── assets/                    # Transparent project logo (logo.png) & Windows app icon (app_icon.ico)
-├── docs/images/               # UID-free Light & Dark desktop preview images
+├── docs/images/               # Chinese and English screenshots for both activities
 ├── launch_gui.bat             # One-click Windows desktop launcher
 ├── launch_admin.bat           # Elevated CLI auto-progression launcher
 ├── data/                      # V2 bilingual card DB (94 cards), rules, 89 card icons, vision templates
