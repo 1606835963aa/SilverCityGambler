@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/logo.png" alt="Alf Assistant logo" width="152" />
+<img src="scarlet_gambit/gui/web/logo.png" alt="Alf Assistant logo" width="152" />
 
 # Alf Assistant · 阿芙小助手
 
@@ -13,9 +13,6 @@ Pick a portrait to play one of 23 Scarlet Gambit stages, or choose a Coffee Work
 </p>
 
 <p>
-  <a href="https://github.com/1606835963aa/SilverCityGambler/releases/latest">
-    <img src="https://img.shields.io/github/v/release/1606835963aa/SilverCityGambler?style=flat-square&color=8E1C36&label=Download" alt="Latest Release" />
-  </a>
   <a href="https://github.com/1606835963aa/SilverCityGambler/actions/workflows/ci.yml">
     <img src="https://img.shields.io/github/actions/workflow/status/1606835963aa/SilverCityGambler/ci.yml?style=flat-square&label=CI" alt="CI Status" />
   </a>
