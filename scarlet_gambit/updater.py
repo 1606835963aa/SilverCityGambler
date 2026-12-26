@@ -25,10 +25,11 @@ from scarlet_gambit import __version__
 from scarlet_gambit.paths import is_frozen
 from scarlet_gambit.settings_store import validate_mirror_prefix
 
-GITHUB_REPO = "1606835963aa/SilverCityGambler"
-DEFAULT_RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
+from scarlet_gambit.repository import GITHUB_REPO, GITHUB_REPO_PATHS, LATEST_RELEASE_API
+
+DEFAULT_RELEASES_API_URL = LATEST_RELEASE_API
 RELEASES_PAGE_URL = f"https://github.com/{GITHUB_REPO}/releases"
-TRUSTED_DOWNLOAD_PREFIX = f"https://github.com/{GITHUB_REPO}/releases/download/"
+TRUSTED_DOWNLOAD_PREFIXES = tuple(f"https://github.com/{repo}/releases/download/" for repo in GITHUB_REPO_PATHS)
 APP_NAME = "SilverCityGambler"
 CHECK_TIMEOUT_S = 4.0
 DOWNLOAD_TIMEOUT_S = 30.0
@@ -73,7 +74,7 @@ def is_trusted_release_download_url(url: Any) -> bool:
     cleaned = url.strip()
     if not cleaned or any(ch.isspace() or ord(ch) < 32 for ch in cleaned) or "\\" in cleaned:
         return False
-    if not cleaned.startswith(TRUSTED_DOWNLOAD_PREFIX):
+    if not cleaned.startswith(TRUSTED_DOWNLOAD_PREFIXES):
         return False
     parsed = urllib.parse.urlsplit(cleaned)
     if parsed.scheme.lower() != "https" or parsed.netloc.lower() != "github.com":

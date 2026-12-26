@@ -36,6 +36,8 @@
 
 > 两种玩法默认都跳过需要消耗空闲行程的奖励。需要立即停止时，按 **F12** 或 **Pause**。
 
+> **仓库改名准备**　请先升级到 [v1.2.1](https://github.com/1606835963aa/SilverCityGambler/releases/tag/v1.2.1) 或更高版本。仓库改名为 `AlfAssistant` 后，仍在使用 v1.2.0 或更早版本的用户需要手动下载一次新版。
+
 <a id="quick-start"></a>
 
 ## 首次使用
@@ -135,8 +137,8 @@ python -X utf8 -m scarlet_gambit.gui.app
 python -X utf8 -m scarlet_gambit.runner.assistant --locale auto --opponent red_rose --auto-shop --auto-progress
 python -X utf8 -m scarlet_gambit.runner.assistant --dry-run
 
-# 4. 自行打包免安装 Windows 独立桌面版（输出至 dist/SilverCityGambler-v1.2.0-win64.zip）
-python -X utf8 tools/build_release.py --version v1.2.0
+# 4. 自行打包免安装 Windows 独立桌面版（输出至 dist/SilverCityGambler-v1.2.1-win64.zip）
+python -X utf8 tools/build_release.py --version v1.2.1
 ```
 
 </details>

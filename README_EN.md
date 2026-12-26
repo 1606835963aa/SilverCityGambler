@@ -36,6 +36,8 @@ Pick a portrait to play one of 23 Scarlet Gambit stages, or choose a Coffee Work
 
 > Both modes skip rewards that cost Free Time by default. Press **F12** or **Pause** to stop immediately.
 
+> **Repository rename** · Update to [v1.2.1](https://github.com/1606835963aa/SilverCityGambler/releases/tag/v1.2.1) or later. Once the repository moves to `AlfAssistant`, anyone still on v1.2.0 or earlier will need to download the new version manually once.
+
 <a id="quick-start"></a>
 
 ## Setup
@@ -135,8 +137,8 @@ python -X utf8 -m scarlet_gambit.gui.app
 python -X utf8 -m scarlet_gambit.runner.assistant --locale auto --opponent red_rose --auto-shop --auto-progress
 python -X utf8 -m scarlet_gambit.runner.assistant --dry-run
 
-# 4. Build portable standalone Windows ZIP (outputs to dist/SilverCityGambler-v1.2.0-win64.zip)
-python -X utf8 tools/build_release.py --version v1.2.0
+# 4. Build portable standalone Windows ZIP (outputs to dist/SilverCityGambler-v1.2.1-win64.zip)
+python -X utf8 tools/build_release.py --version v1.2.1
 ```
 
 </details>

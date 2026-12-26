@@ -24,7 +24,8 @@ from scarlet_gambit.data_loader import (
     opponent_name_zh,
 )
 from scarlet_gambit.engine.simulator import HeadlessSimulator
-from scarlet_gambit.feedback.collector import AnomalyCollector, GITHUB_REPO
+from scarlet_gambit.feedback.collector import AnomalyCollector
+from scarlet_gambit.repository import GITHUB_REPO, GITHUB_REPO_PATHS
 from scarlet_gambit.gui.card_storage import CardStorageReadError, PortableCards
 from scarlet_gambit.paths import app_root, is_frozen, resource_path
 from scarlet_gambit.pending_queue import read_queue, update_queue_status
@@ -53,7 +54,7 @@ ALLOWED_GITHUB_URL_PREFIX = f"https://github.com/{GITHUB_REPO}"
 
 
 def is_allowed_external_url(url: Any) -> bool:
-    """Strict allowlist check: only official SilverCityGambler GitHub URLs may be opened."""
+    """Strict allowlist check: only official Alf Assistant GitHub URLs may be opened."""
     if not isinstance(url, str):
         return False
     cleaned = url.strip()
@@ -93,10 +94,7 @@ def is_allowed_external_url(url: Any) -> bool:
         return False
 
     norm_path = posixpath.normpath(unquoted_path)
-    repo_root = f"/{GITHUB_REPO}"
-    if norm_path != repo_root and not norm_path.startswith(f"{repo_root}/"):
-        return False
-    return True
+    return any(norm_path == f"/{repo}" or norm_path.startswith(f"/{repo}/") for repo in GITHUB_REPO_PATHS)
 
 VK_F9 = 0x78
 VK_F12 = 0x7B

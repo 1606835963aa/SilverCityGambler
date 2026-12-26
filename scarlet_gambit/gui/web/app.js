@@ -1642,6 +1642,11 @@ function renderAppMeta(appMeta) {
 
 const BUILTIN_CHANGELOG = [
   {
+    version: "v1.2.1",
+    zh: ["支持阿芙小助手新旧仓库地址，仓库改名后仍可在应用内检查、下载和校验更新。"],
+    en: ["Updates work with both official repository names, so you can keep downloading verified releases after the rename."],
+  },
+  {
     version: "v1.2.0",
     zh: [
       "助手更名为「阿芙小助手」，启用透明背景图标。原来的「只读演练」更名为「辅助提示」，咖啡工坊不再显示模式选择。",

@@ -36,7 +36,8 @@ from scarlet_gambit.vision.shop_vision import (
     compute_color_phash,
 )
 
-GITHUB_REPO = "1606835963aa/SilverCityGambler"
+from scarlet_gambit.repository import GITHUB_REPO
+
 GITHUB_NEW_ISSUE_URL = f"https://github.com/{GITHUB_REPO}/issues/new"
 
 # Bottom-left game UID banner on logical 1920x1080 frames (x0, y0, x1, y1)

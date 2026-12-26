@@ -33,6 +33,7 @@ from scarlet_gambit.updater import (
     AppUpdater,
     build_apply_powershell_script,
     is_newer_version,
+    is_trusted_release_download_url,
     parse_semver,
     parse_sha256sums,
     validate_zip_entries,
@@ -805,6 +806,22 @@ class TestAnomalyCollector(unittest.TestCase):
         assert png is not None
         decoded = cv2.imdecode(np.frombuffer(png, dtype=np.uint8), cv2.IMREAD_COLOR)
         self.assertEqual(int(decoded[1020:1075, 20:420].max()), 0)
+
+
+class TestRepositoryRename(unittest.TestCase):
+    def test_official_release_paths(self):
+        for name in ("SilverCityGambler", "AlfAssistant"):
+            root = f"https://github.com/1606835963aa/{name}"
+            self.assertTrue(is_allowed_external_url(root + "/issues/new"))
+            for asset in ("SHA256SUMS.txt", "SilverCityGambler-v1.2.1-win64.zip"):
+                url = root + "/releases/download/v1.2.1/" + asset
+                self.assertTrue(is_trusted_release_download_url(url))
+                for invalid in (url.replace(name + "/", name + "Other/"),
+                                url.replace("1606835963aa", "other"),
+                                url.replace("v1.2.1/", "%2e%2e/")):
+                    self.assertFalse(is_allowed_external_url(invalid))
+                    self.assertFalse(is_trusted_release_download_url(invalid))
+            self.assertFalse(is_trusted_release_download_url(root + "/issues/new"))
 
 
 class TestAppUpdater(unittest.TestCase):
