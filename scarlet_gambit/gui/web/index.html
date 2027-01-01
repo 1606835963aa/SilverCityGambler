@@ -300,6 +300,13 @@
                   </span>
                   <span class="switch"><input type="checkbox" id="coffee-claim" role="switch" disabled autocomplete="off" /><span class="switch-track"></span></span>
                 </label>
+                <label class="workshop-rounds" for="coffee-rounds">
+                  <span class="workshop-rounds-copy">
+                    <strong data-i18n="coffee_rounds">连续制作局数</strong>
+                    <span data-i18n="coffee_rounds_hint">每局领奖后自动返回选关页并开始下一局，空闲行程不足或达到局数后停止</span>
+                  </span>
+                  <input id="coffee-rounds" type="number" min="1" max="15" step="1" value="1" inputmode="numeric" autocomplete="off" />
+                </label>
                 <div class="workshop-footer">
                   <div role="status" id="coffee-notice"></div>
                   <button type="button" id="btn-coffee-once" disabled><span id="coffee-launch-label"></span></button>

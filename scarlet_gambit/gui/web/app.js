@@ -124,6 +124,14 @@ const I18N = {
     coffee_cost: "领取一次消耗 {cost} 点空闲行程",
     coffee_peak_reward: "本局自动领取 1 份奖励",
     coffee_peak_cost: "每份消耗 {cost} 点空闲行程。关闭后可在结算页自选份数。",
+    coffee_rounds: "连续制作局数",
+    coffee_rounds_hint: "每局领奖后自动返回选关页并开始下一局，空闲行程不足或达到局数后停止",
+    coffee_loop_claim: "连续制作并领奖",
+    coffee_round_progress: "第 {round}/{total} 局",
+    coffee_exiting: "正在返回选关页",
+    coffee_round_wait: "本局完成，准备下一局",
+    coffee_loop_done: "已完成设定局数，已停止",
+    coffee_stamina_empty: "空闲行程不足，已结束",
     coffee_once: "开始制作",
     coffee_once_claim: "制作并领奖",
     coffee_pending: "正在启动…",
@@ -421,6 +429,14 @@ const I18N = {
     coffee_cost: "One claim costs {cost} Free Time",
     coffee_peak_reward: "Auto-claim 1 reward this session",
     coffee_peak_cost: "Each reward costs {cost} Free Time. Turn off auto-claim to choose the quantity in-game.",
+    coffee_rounds: "Rounds to brew",
+    coffee_rounds_hint: "After each claim, return to the stage menu and start the next round until Free Time runs out or the round count is reached",
+    coffee_loop_claim: "Loop brew & claim",
+    coffee_round_progress: "Round {round}/{total}",
+    coffee_exiting: "Returning to stage menu",
+    coffee_round_wait: "Round complete, preparing next",
+    coffee_loop_done: "All rounds completed",
+    coffee_stamina_empty: "Not enough Free Time. Loop finished.",
     coffee_once: "Start brewing",
     coffee_once_claim: "Brew & claim",
     coffee_pending: "Starting…",
@@ -615,6 +631,7 @@ const state = {
   gambitPending: false,
   coffeeLevel: "theory",
   coffeeDaily: "theory",
+  coffeeRounds: 1,
   coffeePending: false,
   coffeeActive: false,
   miniMode: false,
@@ -940,16 +957,23 @@ function renderWorkshop(snap, active) {
   const level = levels.find((item) => item.id === state.coffeeLevel) || levels[0];
   const launch = $("#btn-coffee-once");
   const claim = $("#coffee-claim");
+  const roundsInput = $("#coffee-rounds");
+  const tel = snap.telemetry?.coffee;
   const dry = snap.config.dry_run;
   const gw = snap.env?.game_window || {};
-  const stage = snap.telemetry?.coffee?.stage;
+  const stage = tel?.stage;
   const busy = active || state.coffeePending;
   const list = $("#coffee-levels");
   if (!level) {
-    launch.disabled = claim.disabled = true;
+    launch.disabled = claim.disabled = roundsInput.disabled = true;
     return;
   }
   const peak = level.id === "peak";
+  const maxRounds = peak ? 150 : 15;
+  const rounds = active
+    ? Math.min(maxRounds, Math.max(1, Number(tel?.rounds || session?.rounds || state.coffeeRounds) || 1))
+    : Math.min(maxRounds, Math.max(1, parseInt(state.coffeeRounds, 10) || 1));
+  if (active) state.coffeeRounds = rounds;
   if (!peak) state.coffeeDaily = level.id;
   $(".workshop").classList.toggle("is-peak", peak);
   for (const button of $$(".workshop-tabs button")) {
@@ -988,20 +1012,30 @@ function renderWorkshop(snap, active) {
     $("#coffee-cost").textContent = t(peak ? "coffee_peak_cost" : "coffee_cost").replace("{cost}", level.cost);
   }
   if (active || state.coffeeActive || dry) claim.checked = Boolean(session?.claim) && !dry;
+  if (rounds > 1 && !dry) claim.checked = true;
   state.coffeeActive = active;
-  claim.disabled = busy || dry;
+  claim.disabled = busy || dry || rounds > 1;
+  roundsInput.max = String(maxRounds);
+  roundsInput.disabled = busy || dry;
+  if (active || document.activeElement !== roundsInput) roundsInput.value = String(rounds);
   const blocked = !gw.found || gw.aspect === "blocked";
   const stopping = snap.runner?.status === "stopping";
   launch.disabled = state.coffeePending || stopping || (!active && (blocked || dry));
   launch.classList.toggle("is-stop", active);
   $("#coffee-launch-label").textContent = t(stopping ? "status_stopping_h" : active ? "stop_btn"
     : state.coffeePending ? "coffee_pending"
+    : rounds > 1 ? "coffee_loop_claim"
     : claim.checked ? "coffee_once_claim" : "coffee_once");
-  const result = ["complete", "claimed", "unclaimed", "uncertain", "menu_error", "stalled", "interrupted", "timeout"].includes(stage);
+  const result = ["complete", "claimed", "unclaimed", "uncertain", "menu_error", "stalled", "interrupted", "timeout",
+    "exiting", "round_wait", "loop_done", "stamina_empty"].includes(stage);
   const notice = $("#coffee-notice");
-  notice.textContent = snap.runner?.error || t(active ? (snap.runner.status === "standby" ? "coffee_start" : "coffee_" + (stage || "unknown"))
+  const statusText = snap.runner?.error || t(active ? (snap.runner.status === "standby" ? "coffee_start" : "coffee_" + (stage || "unknown"))
     : !gw.found ? "coffee_no_game" : blocked ? "aspect_short"
     : result && !board.dataset.changed ? "coffee_" + stage : "coffee_idle");
+  const progress = active && rounds > 1 && snap.runner.status !== "standby"
+    ? t("coffee_round_progress").replace("{round}", String(tel?.round || 1)).replace("{total}", String(rounds)) + " · "
+    : "";
+  notice.textContent = progress + statusText;
   $("#coffee-progress").hidden = !active;
   $(".workshop-copy").hidden = active;
 }
@@ -2128,6 +2162,14 @@ function bindEvents() {
     if (button && !button.disabled) chooseCoffee(button.dataset.level);
   });
   $("#coffee-claim").addEventListener("change", () => renderSnapshot(state.snapshot));
+  $("#coffee-rounds").addEventListener("change", () => {
+    const input = $("#coffee-rounds");
+    const value = Math.min(Number(input.max) || 15, Math.max(1, parseInt(input.value, 10) || 1));
+    input.value = String(value);
+    state.coffeeRounds = value;
+    if (value > 1) $("#coffee-claim").checked = true;
+    renderSnapshot(state.snapshot);
+  });
   const levelList = $("#coffee-levels");
   if (window.ResizeObserver) {
     new ResizeObserver(() => {
@@ -2142,7 +2184,13 @@ function bindEvents() {
     if (!snap || state.coffeePending || snap.config.activity !== "coffee") return;
     const active = ["standby", "running"].includes(snap.runner.status);
     const claim = $("#coffee-claim");
-    const payload = { coffee_level: state.coffeeLevel, coffee_claim: claim.checked && !claim.disabled };
+    const roundsInput = $("#coffee-rounds");
+    const rounds = Math.min(Number(roundsInput.max) || 15, Math.max(1, parseInt(roundsInput.value, 10) || 1));
+    const payload = {
+      coffee_level: state.coffeeLevel,
+      coffee_claim: rounds > 1 ? true : claim.checked && !claim.disabled,
+      coffee_rounds: rounds,
+    };
     state.coffeePending = true;
     delete $(".workshop-board").dataset.changed;
     renderSnapshot(snap);

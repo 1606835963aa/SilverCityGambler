@@ -662,3 +662,148 @@ class TestCoffeeSafety(unittest.TestCase):
                 self.assertEqual(gui.update_config({"activity": "cards"})["activity"], "coffee")
             finally:
                 gui.shutdown()
+
+
+class TestCoffeeLoop(unittest.TestCase):
+    def test_session_rounds_validation(self):
+        for kwargs in ({"rounds": 0}, {"rounds": -1}, {"rounds": 151}, {"rounds": "2"},
+                       {"rounds": True}, {"rounds": 2, "claim": False}):
+            with self.assertRaises(ValueError):
+                CoffeeSession(DAILY_LEVELS[-1], **kwargs)
+        self.assertEqual(CoffeeSession(DAILY_LEVELS[-1]).rounds, 1)
+        self.assertEqual(CoffeeSession(DAILY_LEVELS[-1], True, 15).rounds, 15)
+
+    def _frames(self, rounds):
+        making = ([panel("wine", "large")] * 2
+                  + [panel("caramel", "cream", stage="extras")] * 2
+                  + [heat(), heat(), heat(448)])
+        return (making + [CoffeeFrame("complete")]) * rounds
+
+    def test_continuous_loop_claims_until_stamina_is_insufficient(self):
+        readings = [
+            ("claim", 60), ("claim", 60), ("received", 40),
+            ("received", 40),
+            ("claim", 40), ("claim", 40), ("received", 20),
+            ("received", 20),
+            ("claim", 20), ("claim", 20), ("received", 0),
+        ]
+        driver, source, statuses = FakeInputSink(), Mock(), []
+        assistant = CoffeeAssistant(
+            source, driver, dry_run=False, session=CoffeeSession(DAILY_LEVELS[-1], True, 5),
+            on_telemetry=lambda data: statuses.append(data["coffee"]["stage"]),
+        )
+        with patch.object(assistant, "_enter_level", return_value=True) as enter, \
+                patch.object(assistant.stop, "wait", return_value=False), \
+                patch("scarlet_gambit.runner.coffee.read_coffee_frame", side_effect=self._frames(3)), \
+                patch("scarlet_gambit.runner.coffee.read_settlement", side_effect=readings), \
+                patch("scarlet_gambit.runner.coffee.menu_action", return_value="start"):
+            assistant.run()
+        self.assertEqual(enter.call_count, 3)
+        self.assertEqual(driver.physical_clicks.count((1299, 989)), 3)
+        self.assertEqual(driver.physical_clicks.count((706, 990)), 2)
+        self.assertEqual(statuses.count("claimed"), 3)
+        self.assertEqual(statuses[-1], "stamina_empty")
+
+    def test_loop_stops_after_configured_rounds(self):
+        readings = [
+            ("claim", 100), ("claim", 100), ("received", 80),
+            ("received", 80),
+            ("claim", 80), ("claim", 80), ("received", 60),
+        ]
+        driver, source, statuses = FakeInputSink(), Mock(), []
+        assistant = CoffeeAssistant(
+            source, driver, dry_run=False, session=CoffeeSession(DAILY_LEVELS[-1], True, 2),
+            on_telemetry=lambda data: statuses.append(data["coffee"]["stage"]),
+        )
+        with patch.object(assistant, "_enter_level", return_value=True) as enter, \
+                patch.object(assistant.stop, "wait", return_value=False), \
+                patch("scarlet_gambit.runner.coffee.read_coffee_frame", side_effect=self._frames(2)), \
+                patch("scarlet_gambit.runner.coffee.read_settlement", side_effect=readings), \
+                patch("scarlet_gambit.runner.coffee.menu_action", return_value="start"):
+            assistant.run()
+        self.assertEqual(enter.call_count, 2)
+        self.assertEqual(driver.physical_clicks.count((1299, 989)), 2)
+        self.assertEqual(driver.physical_clicks.count((706, 990)), 1)
+        self.assertEqual(statuses[-1], "loop_done")
+
+    def test_uncertain_claim_stops_loop_without_another_round(self):
+        readings = [("claim", 60), ("claim", 60)] + [("claim", 60)] * 12
+        driver, source, statuses = FakeInputSink(), Mock(), []
+        assistant = CoffeeAssistant(
+            source, driver, dry_run=False, session=CoffeeSession(DAILY_LEVELS[-1], True, 5),
+            on_telemetry=lambda data: statuses.append(data["coffee"]["stage"]),
+        )
+        with patch.object(assistant, "_enter_level", return_value=True) as enter, \
+                patch.object(assistant.stop, "wait", return_value=False), \
+                patch("scarlet_gambit.runner.coffee.read_coffee_frame", side_effect=self._frames(1)), \
+                patch("scarlet_gambit.runner.coffee.read_settlement", side_effect=readings):
+            assistant.run()
+        self.assertEqual(enter.call_count, 1)
+        self.assertEqual(driver.physical_clicks.count((1299, 989)), 1)
+        self.assertEqual(driver.physical_clicks.count((706, 990)), 0)
+        self.assertEqual(statuses[-1], "uncertain")
+
+    def test_leave_settlement_requires_confirmed_result_and_menu(self):
+        driver, source = FakeInputSink(), Mock()
+        assistant = CoffeeAssistant(source, driver, dry_run=False,
+                                    session=CoffeeSession(DAILY_LEVELS[-1], True, 2))
+        assistant._last_balance = 80
+        with patch.object(assistant.stop, "wait", return_value=False), \
+                patch("scarlet_gambit.runner.coffee.read_settlement", return_value=("received", 80)), \
+                patch("scarlet_gambit.runner.coffee.menu_action", return_value="start"):
+            self.assertTrue(assistant._leave_settlement(CoffeeSession(DAILY_LEVELS[-1], True, 2)))
+        self.assertEqual(driver.physical_clicks, [(706, 990)])
+
+        driver2 = FakeInputSink()
+        assistant2 = CoffeeAssistant(Mock(), driver2, dry_run=False,
+                                     session=CoffeeSession(DAILY_LEVELS[-1], True, 2))
+        assistant2._last_balance = 80
+        with patch("scarlet_gambit.runner.coffee.read_settlement", return_value=("claim", 80)):
+            self.assertFalse(assistant2._leave_settlement(CoffeeSession(DAILY_LEVELS[-1], True, 2)))
+        self.assertEqual(driver2.physical_clicks, [])
+
+    def test_leave_settlement_stops_when_menu_is_not_confirmed(self):
+        driver, source, statuses = FakeInputSink(), Mock(), []
+        session = CoffeeSession(DAILY_LEVELS[-1], True, 2)
+        assistant = CoffeeAssistant(source, driver, dry_run=False, session=session,
+                                    on_telemetry=lambda data: statuses.append(data["coffee"]["stage"]))
+        assistant._last_balance = 80
+        clock = iter([0.0, 0.0, 9.0, 9.0, 9.0])
+        with patch.object(assistant.stop, "wait", return_value=False), \
+                patch("scarlet_gambit.runner.coffee.time.monotonic", side_effect=lambda: next(clock)), \
+                patch("scarlet_gambit.runner.coffee.read_settlement", return_value=("received", 80)), \
+                patch("scarlet_gambit.runner.coffee.menu_action", return_value=""):
+            self.assertFalse(assistant._leave_settlement(session))
+        self.assertEqual(driver.physical_clicks, [(706, 990)])
+        self.assertEqual(statuses[-1], "menu_error")
+
+    @patch("scarlet_gambit.gui.controller.detect_game_window", return_value={"found": False})
+    def test_gui_validates_and_passes_coffee_rounds(self, _detect):
+        seen = []
+
+        def factory(*_args):
+            class Runner:
+                def run(self):
+                    seen.append(gui.get_state_snapshot()["telemetry"].get("coffee_session"))
+            return Runner()
+
+        with tempfile.TemporaryDirectory() as root:
+            gui = GuiController(enable_hotkeys=False, enable_env_monitor=False, runner_factory=factory,
+                                settings_path=Path(root) / "settings.json")
+            try:
+                gui.update_config({"dry_run": True, "auto_focus_game": False})
+                gui.update_config({"activity": "coffee"})
+                for bad in ({"coffee_level": "theory", "coffee_claim": True, "coffee_rounds": 0},
+                            {"coffee_level": "theory", "coffee_claim": True, "coffee_rounds": 2.0},
+                            {"coffee_level": "theory", "coffee_claim": True, "coffee_rounds": "2"},
+                            {"coffee_level": "theory", "coffee_claim": False, "coffee_rounds": 2},
+                            {"coffee_level": "theory", "coffee_rounds": 2}):
+                    self.assertEqual(gui.start_runner(**bad)["error"], "invalid_coffee_session")
+                self.assertTrue(gui.start_runner(coffee_level="theory", coffee_claim=True, coffee_rounds=3)["ok"])
+                thread = gui._runner_thread
+                if thread:
+                    thread.join(2)
+                self.assertFalse(gui.is_runner_active())
+            finally:
+                gui.shutdown()
+        self.assertEqual(seen, [{"level": "theory", "claim": True, "rounds": 3}])

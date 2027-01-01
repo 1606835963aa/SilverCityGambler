@@ -24,9 +24,12 @@ from scarlet_gambit.vision.coffee_menu import (
 class CoffeeSession:
     level: CoffeeLevel
     claim: bool = False
+    rounds: int = 1
 
     def __post_init__(self):
-        if self.level not in LEVELS or type(self.claim) is not bool:
+        if (self.level not in LEVELS or type(self.claim) is not bool
+                or type(self.rounds) is not int or not 1 <= self.rounds <= 150
+                or (self.rounds > 1 and not self.claim)):
             raise ValueError("Invalid coffee session")
 
 
@@ -160,6 +163,9 @@ class CoffeeAssistant:
         self._hold = ExitStack()
         self._last_update = 0.0
         self._last_stage = ""
+        self._round_index = 1
+        self._round_total = 1
+        self._last_balance: int | None = None
 
     def close(self) -> None:
         self._hold.close()
@@ -170,7 +176,10 @@ class CoffeeAssistant:
         if self.logger:
             self.logger("咖啡工坊 · " + message)
         if self.on_telemetry:
-            self.on_telemetry({"screen_state": "coffee_" + stage, "coffee": {"stage": stage}})
+            self.on_telemetry({
+                "screen_state": "coffee_" + stage,
+                "coffee": {"stage": stage, "round": self._round_index, "rounds": self._round_total},
+            })
 
     def _guard(self) -> None:
         self.driver.check_failsafe()
@@ -240,10 +249,10 @@ class CoffeeAssistant:
             expected, previous = (selected - 1, maximum), None
         return False
 
-    def _claim_once(self, session: CoffeeSession) -> None:
+    def _claim_once(self, session: CoffeeSession) -> str:
         """No re-clicks, accepting popups or buying Free Time."""
         if self.dry_run or not session.claim:
-            return
+            return "unclaimed"
 
         def observe(reader, rgb):
             return read_settlement(reader, rgb, session.level)
@@ -253,7 +262,7 @@ class CoffeeAssistant:
             previous = None
             for _ in range(10):
                 if self.stop.wait(0.18):
-                    return
+                    return "stopped"
                 summary = self._read(read_peak_summary)
                 if summary and previous == summary:
                     self.driver.click(960, 825, reason="coffee_peak_summary")
@@ -261,30 +270,54 @@ class CoffeeAssistant:
                 previous = summary
             else:
                 self._status("unclaimed", "未确认峰值营业评分页，未领奖")
-                return
+                return "unclaimed"
             if not self._select_one_peak_unit():
                 self._status("unclaimed", "未确认峰值营业奖励已选 1 份，未领奖")
-                return
+                return "unclaimed"
         previous = None
         for _ in range(10):
             if self.stop.wait(0.15):
-                return
+                return "stopped"
             current = self._read(observe)
             if current and current == previous and current[0] == "claim":
                 break
             previous = current
         else:
             self._status("unclaimed", "未确认领奖按钮、消耗或行程余额，未领奖")
-            return
+            return "unclaimed"
         self.driver.click(1299, 989, reason="coffee_claim")
         for _ in range(12):
             if self.stop.wait(0.18):
-                return
+                return "stopped"
             after = self._read(observe)
             if after == ("received", current[1] - session.level.cost):
+                self._last_balance = after[1]
                 self._status("claimed", f"已领取本局奖励，消耗 {session.level.cost} 空闲行程")
-                return
+                return "claimed"
         self._status("uncertain", "已点一次领取，未确认到账，请检查游戏结算页")
+        return "uncertain"
+
+    def _leave_settlement(self, session: CoffeeSession) -> bool:
+        """Return from the claimed result page to the workshop menu, confirmed by OCR."""
+        if self.dry_run:
+            return False
+        self._status("exiting", "正在返回选关页")
+        current = self._read(lambda reader, rgb: read_settlement(reader, rgb, session.level))
+        if current != ("received", self._last_balance):
+            self._status("unclaimed", "未确认已领奖的结算页，未返回选关页")
+            return False
+        self.driver.click(706, 990, reason="coffee_exit")
+        deadline = time.monotonic() + 8
+        previous = ""
+        while time.monotonic() < deadline:
+            if self.stop.wait(0.15):
+                return False
+            action = self._read(lambda reader, rgb: menu_action(reader, rgb, session.level))
+            if action and action == previous:
+                return True
+            previous = action
+        self._status("menu_error", "未确认咖啡工坊选关页，已停止")
+        return False
 
     def step_once(self, frame: CoffeeFrame, now: float) -> CoffeeAction:
         action = self.plan.next(frame, now)
@@ -310,13 +343,15 @@ class CoffeeAssistant:
                 "screen_state": "coffee_" + frame.stage,
                 "coffee": {"stage": frame.stage, "order": frame.order or self.plan.order,
                            "selected": sorted(frame.selected), "position": frame.position,
-                           "target": frame.target},
+                           "target": frame.target, "round": self._round_index,
+                           "rounds": self._round_total},
             })
         return action
 
-    def run(self) -> None:
+    def _run_round(self, session: CoffeeSession | None) -> str:
+        self.plan = CoffeePlan()
+        self._hold = ExitStack()
         started = False
-        session, self.session = self.session, None
         brewed = False
         launch_deadline = None
         last_progress = time.monotonic()
@@ -329,48 +364,78 @@ class CoffeeAssistant:
             self._last_stage = "paused_unfocused"
             self.stop.wait(0.15)
 
+        if session:
+            if not self._enter_level(session.level):
+                self._status("menu_error", f"未能确认「{session.level.zh}」可开局，请检查游戏选关页和解锁状态")
+                return "menu_error"
+            launch_deadline = time.monotonic() + 30
+            self._status("loading", "已点击「开始制作」，等待第一张订单")
+        while not self.stop.is_set():
+            self.driver.check_failsafe()
+            if launch_deadline is not None and not started and time.monotonic() >= launch_deadline:
+                self._status("timeout", "等待首张订单超时，未重复开局")
+                return "timeout"
+            if not self.driver.is_game_focused():
+                wait_for_focus()
+                continue
+            rgb = self.source.capture_rgb()
+            frame = read_coffee_frame(rgb)
+            if self.stop.is_set():
+                break
+            if not self.driver.is_game_focused():
+                wait_for_focus()
+                continue
+            now = time.monotonic()
+            if not started and frame.stage != "unknown":
+                started, last_progress = True, now
+            action = self.step_once(frame, now)
+            if action.kind == "release" and action.item == "heat" and frame.stage == "heat":
+                brewed = True
+            if action.kind == "stop":
+                if session and session.claim and not self.dry_run and (brewed or self.plan.served_directly):
+                    return self._claim_once(session)
+                if session and session.claim:
+                    self._status("unclaimed", "未确认本局制作记录，未领奖")
+                    return "unclaimed"
+                if self.logger:
+                    self.logger("咖啡工坊 · 营业完成，已停止")
+                return "complete"
+            if action.kind != "wait":
+                last_progress = now
+            if started and not self.dry_run and now - last_progress > 12:
+                self._status("stalled", "未确认下一步，已停止。请检查当前订单和选项")
+                return "stalled"
+            self.stop.wait(0.008 if frame.stage in ("heat", "froth") else 0.04)
+        return "stopped"
+
+    def run(self) -> None:
+        session, self.session = self.session, None
         try:
-            if session:
-                if not self._enter_level(session.level):
-                    self._status("menu_error", f"未能确认「{session.level.zh}」可开局，请检查游戏选关页和解锁状态")
-                    return
-                launch_deadline = time.monotonic() + 30
-                self._status("loading", "已点击「开始制作」，等待第一张订单")
-            while not self.stop.is_set():
-                self.driver.check_failsafe()
-                if launch_deadline is not None and not started and time.monotonic() >= launch_deadline:
-                    self._status("timeout", "等待首张订单超时，未重复开局")
-                    break
-                if not self.driver.is_game_focused():
-                    wait_for_focus()
-                    continue
-                rgb = self.source.capture_rgb()
-                frame = read_coffee_frame(rgb)
+            if not session:
+                self._run_round(None)
+                return
+            self._round_total = session.rounds
+            for index in range(session.rounds):
                 if self.stop.is_set():
                     break
-                if not self.driver.is_game_focused():
-                    wait_for_focus()
-                    continue
-                now = time.monotonic()
-                if not started and frame.stage != "unknown":
-                    started, last_progress = True, now
-                action = self.step_once(frame, now)
-                if action.kind == "release" and action.item == "heat" and frame.stage == "heat":
-                    brewed = True
-                if action.kind == "stop":
-                    if session and session.claim and not self.dry_run and (brewed or self.plan.served_directly):
-                        self._claim_once(session)
-                    elif session and session.claim:
-                        self._status("unclaimed", "未确认本局制作记录，未领奖")
-                    elif self.logger:
-                        self.logger("咖啡工坊 · 营业完成，已停止")
+                self._round_index = index + 1
+                outcome = self._run_round(session)
+                self._hold.close()
+                if outcome != "claimed":
                     break
-                if action.kind != "wait":
-                    last_progress = now
-                if started and not self.dry_run and now - last_progress > 12:
-                    self._status("stalled", "未确认下一步，已停止。请检查当前订单和选项")
+                if session.rounds <= 1:
                     break
-                self.stop.wait(0.008 if frame.stage in ("heat", "froth") else 0.04)
+                balance = self._last_balance
+                if balance is None or balance < session.level.cost:
+                    remaining = "未知" if balance is None else str(balance)
+                    self._status("stamina_empty", f"空闲行程不足 {session.level.cost}，已结束（剩余 {remaining}）")
+                    break
+                if index + 1 >= session.rounds:
+                    self._status("loop_done", f"已完成 {session.rounds} 局，已停止")
+                    break
+                self._status("round_wait", f"第 {index + 1}/{session.rounds} 局完成，准备下一局")
+                if not self._leave_settlement(session):
+                    break
         except InterruptedError:
             pass
         except (FailsafeTriggered, FocusLost, UnsupportedViewport) as exc:
