@@ -567,13 +567,17 @@ class GuiController:
             self._bump()
             return dict(self._config)
 
-    def start_runner(self, *, coffee_level: str = "", coffee_claim: bool = False) -> dict[str, Any]:
+    def start_runner(self, *, coffee_level: str = "", coffee_claim: bool = False,
+                     coffee_rounds: int = 1) -> dict[str, Any]:
         session = None
-        if coffee_level != "" or coffee_claim is not False:
+        if coffee_level != "" or coffee_claim is not False or coffee_rounds != 1:
             level = next((item for item in LEVELS if item.id == coffee_level), None)
-            if level is None or type(coffee_claim) is not bool:
+            if level is None or type(coffee_claim) is not bool or type(coffee_rounds) is not int:
                 return {"ok": False, "error": "invalid_coffee_session"}
-            session = CoffeeSession(level, coffee_claim)
+            try:
+                session = CoffeeSession(level, coffee_claim, coffee_rounds)
+            except ValueError:
+                return {"ok": False, "error": "invalid_coffee_session"}
         with self._lock:
             if session and (self._config["activity"] != "coffee" or self._config["dry_run"]):
                 return {"ok": False, "error": "coffee_live_required"}
@@ -641,7 +645,10 @@ class GuiController:
             self._last_focus_paused_logged = False
             self._telemetry = self._empty_telemetry()
             if session:
-                self._telemetry["coffee_session"] = {"level": session.level.id, "claim": session.claim}
+                coffee_session = {"level": session.level.id, "claim": session.claim}
+                if session.rounds > 1:
+                    coffee_session["rounds"] = session.rounds
+                self._telemetry["coffee_session"] = coffee_session
             eff_tier = resolve_effective_difficulty_tier(rcfg.opponent_id, rcfg.difficulty, self.rules)
             self._telemetry["total_rounds"] = int(
                 self.rules["difficulties"].get(eff_tier, {}).get("regular_rounds", 8)
@@ -710,8 +717,12 @@ class GuiController:
         stage_range = f"{avail_stages[0]}→{avail_stages[-1]}"
         diff_desc = f"自动顺序推关 ({stage_range})" if rcfg.auto_progress else f"难度={rcfg.difficulty}"
         if session:
-            reward = f"本局领奖一次，消耗 {session.level.cost} 空闲行程" if session.claim else "不领奖"
-            description = f"咖啡工坊 · {session.level.zh} · {reward}"
+            if session.rounds > 1:
+                description = (f"咖啡工坊 · {session.level.zh} · 连续 {session.rounds} 局，"
+                               f"每局领奖消耗 {session.level.cost} 空闲行程")
+            else:
+                reward = f"本局领奖一次，消耗 {session.level.cost} 空闲行程" if session.claim else "不领奖"
+                description = f"咖啡工坊 · {session.level.zh} · {reward}"
         elif rcfg.activity == "coffee":
             description = "咖啡工坊 · 单局制作，营业完成后停止"
         elif rcfg.dry_run:
